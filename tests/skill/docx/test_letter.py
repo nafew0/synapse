@@ -250,6 +250,15 @@ def test_tables_without_readable_rules_share_the_widths_found_elsewhere(tmp_path
     assert [block['widths_cm'] for block in spec['blocks']] == [[1.0, 5.0, 3.0], [1.0, 5.0, 3.0]]
 
 
+def test_a_missing_source_is_reported_as_missing_not_damaged(tmp_path):
+    sys.path.insert(0, str(SCRIPTS))
+    import scan_to_docx
+
+    with pytest.raises(SystemExit) as stopped:
+        scan_to_docx.render_pages(tmp_path / "order.pdf", tmp_path)
+    assert "is not in /mnt/data" in str(stopped.value)
+
+
 def test_a_picture_is_not_clipped_by_tight_leading(scan):
     sys.path.insert(0, str(SCRIPTS))
     from docx.enum.text import WD_LINE_SPACING

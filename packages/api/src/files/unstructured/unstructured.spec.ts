@@ -380,13 +380,36 @@ describe('read_document', () => {
     expect(artifact?.files.map((f) => f.name)).toContain('photo.png');
   });
 
-  it('copies a PDF no further, since it reached the sandbox at upload', async () => {
+  it('copies a PDF no further when the upload already put it in the sandbox', async () => {
     const copySource = jest.fn(async () => null);
     const bytes = await threePagePdf();
-    const { reader } = build({ copySource, readBytes: async () => bytes });
+    const { reader } = build({
+      copySource,
+      readBytes: async () => bytes,
+      listFiles: async () => [{ ...pdf, metadata: { codeEnvRef: { file_id: 'x' } } }, png],
+    });
     const { content } = await invoke(reader, 'order.pdf');
     expect(copySource).not.toHaveBeenCalled();
-    expect(content).toContain('<source file>');
+    expect(content).toContain(
+      'scan_to_docx.py document-abcdef12.elements.json /mnt/data/order.pdf',
+    );
+  });
+
+  it('copies a scanned PDF that skipped the sandbox at upload, and names it', async () => {
+    const copySource = jest.fn(async (file: { filename: string }) => ({
+      id: 'sandbox-order',
+      name: file.filename,
+      storage_session_id: 'storage-1',
+      kind: 'user' as const,
+    }));
+    const bytes = await threePagePdf();
+    const { reader } = build({ copySource, readBytes: async () => bytes });
+    const { content, artifact } = await invoke(reader, 'order.pdf');
+    expect(copySource).toHaveBeenCalledWith(pdf, bytes);
+    expect(content).toContain(
+      'scan_to_docx.py document-abcdef12.elements.json /mnt/data/order.pdf',
+    );
+    expect(artifact?.files.map((f) => f.name)).toContain('order.pdf');
   });
 
   it('sends only the pages that need OCR and keeps the parser text of the rest', async () => {

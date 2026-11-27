@@ -457,7 +457,24 @@ def line_elements(elements):
     return lines
 
 
+def one_box(element):
+    """The element with a single box. A table the reader joined across pages carries a list of
+    boxes, one per page; its first page's box places it, as every reader of boxes here expects."""
+    metadata = element.get("metadata") or {}
+    boxes = metadata.get("coordinates")
+    if not isinstance(boxes, list):
+        return element
+    first = boxes[0] if boxes else {}
+    page = first.get("page_number", metadata.get("page_number"))
+    return {**element, "metadata": {**metadata, "coordinates": first or None, "page_number": page}}
+
+
+def load_elements(path):
+    return [one_box(element) for element in json.loads(Path(path).read_text(encoding="utf-8"))]
+
+
 def prepare(elements):
+    elements = [one_box(e) for e in elements]
     elements = [e for e in elements if e.get("type") not in DROPPED_TYPES and not is_speck(e)]
     return [block for element in without_echoes(elements) for block in split_element(element)]
 
@@ -1251,7 +1268,7 @@ def main(argv):
     parser.add_argument("--crops", default=DEFAULT_CROPS, help="where crop.py writes the pictures")
     args = parser.parse_args(argv)
 
-    elements = json.loads(Path(args.elements).read_text(encoding="utf-8"))
+    elements = load_elements(args.elements)
     spec, crops = convert(elements, image_size(args.scan) if args.scan else None, args.crops)
     Path(args.spec).write_text(json.dumps(spec, ensure_ascii=False, indent=1), encoding="utf-8")
 
