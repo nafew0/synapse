@@ -238,6 +238,18 @@ def test_a_wide_page_becomes_landscape():
     assert spec["page"]["landscape"] is True
 
 
+def test_a_table_joined_across_pages_keeps_its_first_page_box():
+    from elements_spec import one_box
+
+    box = lambda page: {"points": [[0, 0], [0, 9], [9, 9], [9, 0]], "layout_width": 99, "layout_height": 99, "page_number": page}
+    table = {"type": "Table", "text": "x", "metadata": {"page_number": 1, "coordinates": [box(1), box(2)]}}
+    single = one_box(table)
+    assert single["metadata"]["coordinates"] == box(1)
+    assert single["metadata"]["page_number"] == 1
+    plain = el("NarrativeText", "লাইন")
+    assert one_box(plain) is plain
+
+
 def test_mostly_short_lines_stay_apart_and_a_heading_is_not_repeated():
     long_line = "ফোন : ০৩১-২৫১৬৩০২, পিবিএক্স : ০৩১-৭১৪৯২০-২২এর (৮৫০০), Email: dsw@cuet.example.bd এবং আরও"
     spec, _ = convert([
