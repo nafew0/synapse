@@ -21,6 +21,23 @@ export interface DocumentFile {
   filename: string;
   type: string;
   updatedAt?: Date | string;
+  /** Set when the upload already put the file in the sandbox. */
+  metadata?: { codeEnvRef?: object | null } | null;
+}
+
+/**
+ * Whether the rebuild needs the source copied in. An image never has a copy until a call needs it,
+ * and a scanned PDF sent to the model as a document skips the sandbox at upload.
+ */
+const needsSourceCopy = (file: DocumentFile): boolean =>
+  IMAGE_TYPES.test(file.type) || file.metadata?.codeEnvRef == null;
+
+/** Where the rebuild finds the source: the copy just made, the one from upload, or unknown. */
+function sourcePath(file: DocumentFile, copied: SandboxFileRef | null): string {
+  if (copied) {
+    return `/mnt/data/${copied.name}`;
+  }
+  return file.metadata?.codeEnvRef != null ? `/mnt/data/${file.filename}` : '<source file>';
 }
 
 export interface SandboxFileRef {
@@ -314,11 +331,11 @@ export function createDocumentReadTool(deps: DocumentReadDeps): DynamicStructure
       const [elementsRef, markdownRef, sourceRef] = await Promise.all([
         deps.uploadToSandbox(`${base}.elements.json`, JSON.stringify(reading.elements)),
         deps.uploadToSandbox(`${base}.md`, markdown),
-        IMAGE_TYPES.test(file.type) && deps.copySource
+        deps.copySource && needsSourceCopy(file)
           ? deps.copySource(file, buffer)
           : Promise.resolve(null),
       ]);
-      const source = sourceRef ? `/mnt/data/${sourceRef.name}` : '<source file>';
+      const source = sourcePath(file, sourceRef);
 
       const notes = [
         `Read "${file.filename}". Saved as /mnt/data/${elementsRef.name} and /mnt/data/${markdownRef.name} for this request only; on a later request call read_document again, which is free. For Word, load the docx skill and run: cd /mnt/data && python3 /mnt/data/skills/docx/scripts/scan_to_docx.py ${elementsRef.name} ${source} /mnt/data/<name>.docx with the final file name; do not copy or rename it afterwards, because every file in /mnt/data is delivered. "Doc" and "Word" both mean this .docx: never convert it to .doc, which drops the embedded Bangla font.`,
