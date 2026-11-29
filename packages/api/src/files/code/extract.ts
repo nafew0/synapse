@@ -3,7 +3,6 @@ import * as path from 'path';
 import * as fs from 'fs/promises';
 import { randomUUID } from 'crypto';
 import { logger } from '@librechat/data-schemas';
-import type { PdfConverter } from '~/files/documents/sandbox';
 import type { CodeArtifactCategory } from './classify';
 import { bufferToOfficeHtml, officeHtmlBucket } from '~/files/documents/html';
 import { createConcurrencyLimiter, withTimeout } from '~/utils/promise';
@@ -63,8 +62,6 @@ export const MAX_TEXT_EXTRACT_BYTES: number = resolveMaxTextExtractBytes(
 );
 const DOCUMENT_PARSE_TIMEOUT_MS = 8_000;
 const OFFICE_HTML_TIMEOUT_MS = 12_000;
-/** A sandbox conversion pays a sandbox boot and LibreOffice's start; fits the 60s finalize cap. */
-const SANDBOX_OFFICE_HTML_TIMEOUT_MS = 50_000;
 const TRUNCATION_MARKER = '\n\n…[truncated]';
 const TRUNCATION_MARKER_BYTES = Buffer.byteLength(TRUNCATION_MARKER, 'utf-8');
 
@@ -251,15 +248,13 @@ const renderOfficeHtml = async (
   buffer: Buffer,
   name: string,
   mimeType: string,
-  convertToPdf?: PdfConverter,
 ): Promise<string | null> => {
-  const timeoutMs = convertToPdf ? SANDBOX_OFFICE_HTML_TIMEOUT_MS : OFFICE_HTML_TIMEOUT_MS;
   try {
     const html = await officeHtmlLimit(() =>
       withTimeout(
-        bufferToOfficeHtml(buffer, name, mimeType, convertToPdf),
-        timeoutMs,
-        `bufferToOfficeHtml exceeded ${timeoutMs}ms`,
+        bufferToOfficeHtml(buffer, name, mimeType),
+        OFFICE_HTML_TIMEOUT_MS,
+        `bufferToOfficeHtml exceeded ${OFFICE_HTML_TIMEOUT_MS}ms`,
       ),
     );
     if (html == null) {
@@ -298,7 +293,6 @@ export async function extractCodeArtifactText(
   name: string,
   mimeType: string,
   category: CodeArtifactCategory,
-  convertToPdf?: PdfConverter,
 ): Promise<string | null> {
   if (buffer.length > MAX_TEXT_EXTRACT_BYTES) {
     return null;
@@ -325,7 +319,7 @@ export async function extractCodeArtifactText(
      * text gate keep the artifact off the panel and fall back to the
      * regular download UI, matching what PPTX already does. */
     if (hasOfficeHtmlPath(name, mimeType)) {
-      const html = await renderOfficeHtml(buffer, name, mimeType, convertToPdf);
+      const html = await renderOfficeHtml(buffer, name, mimeType);
       return html;
     }
     if (category === 'other') {
