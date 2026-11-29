@@ -62,15 +62,18 @@ export interface PictureUnit extends UnitBase {
 /** A piece of the read the layout plan cites by id; the sandbox copies its text as read. */
 export type LayoutUnit = LineUnit | CellUnit | TableUnit | PictureUnit;
 
-const planSchema = z
+/** The model's layout plan. Its blocks are checked and built in the sandbox by `layout.py`. */
+export interface LayoutPlan {
+  blocks: Record<string, unknown>[];
+  omit?: Record<string, unknown>[];
+}
+
+const planSchema: z.ZodType<LayoutPlan> = z
   .object({
     blocks: z.array(z.record(z.string(), z.unknown())).min(1),
     omit: z.array(z.record(z.string(), z.unknown())).optional(),
   })
   .passthrough();
-
-/** The model's layout plan. Its blocks are checked and built in the sandbox by `layout.py`. */
-export type LayoutPlan = z.infer<typeof planSchema>;
 
 export interface LayoutResult {
   units: LayoutUnit[];
