@@ -208,9 +208,16 @@ fileConfig:
   #
   # Left out on purpose: .pkl (opening a pickle runs code in it); archives on single models
   # (nothing opens them without the sandbox); video (nothing reads it).
+  # Size limits, in MB (decided 2026-11-29): 50 MB per file, the same as Institution KB, and
+  # 50 MB for all files on one message. serverFileSizeLimit makes the upload route refuse a larger
+  # file outright; the per-endpoint limits give the user a clear message before it is sent. nginx
+  # (client_max_body_size 210M) stays above these so the app, not nginx, does the refusing.
+  serverFileSizeLimit: 50
   endpoints:
     # Office Assistant: the code sandbox, LibreOffice and the document skills.
     agents:
+      fileSizeLimit: 50
+      totalSizeLimit: 50
       supportedExtensions: [pdf, doc, docx, odt, rtf, epub, pptx,
                             txt, md, html, htm, tex,
                             csv, tsv, xls, xlsx, json, xml, yaml, yml,
@@ -233,6 +240,8 @@ fileConfig:
     # Single models: no sandbox. They read what the parser or the RAG API can turn into text,
     # plus images for vision.
     custom: &chatUploads
+      fileSizeLimit: 50
+      totalSizeLimit: 50
       supportedExtensions: [pdf, doc, docx, odt, rtf, epub, pptx,
                             txt, md, html, htm, tex,
                             csv, tsv, xls, xlsx, json, xml, yaml, yml,
@@ -250,6 +259,8 @@ fileConfig:
     # The single models and the Transcriber share this endpoint, so it takes the single-model
     # types plus the audio formats verified with the STT model.
     OpenRouter:
+      fileSizeLimit: 50
+      totalSizeLimit: 50
       supportedExtensions: [pdf, doc, docx, odt, rtf, epub, pptx,
                             txt, md, html, htm, tex,
                             csv, tsv, xls, xlsx, json, xml, yaml, yml,
@@ -268,6 +279,8 @@ fileConfig:
 
     # Image generation takes pictures and nothing else.
     OpenRouter Image:
+      fileSizeLimit: 50
+      totalSizeLimit: 50
       supportedExtensions: [jpg, jpeg, png, gif, webp, heic, heif]
       supportedMimeTypes:
         - '^image/(jpeg|png|gif|webp|heic|heif)$'
