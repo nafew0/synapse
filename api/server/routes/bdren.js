@@ -3,6 +3,7 @@ const { KbLimits } = require('@librechat/data-schemas');
 const { createBdrenRouter } = require('@librechat/api');
 const { grantPermission } = require('~/server/services/PermissionService');
 const { store, index } = require('~/server/services/kb');
+const { bdrenUsage } = require('~/server/services/bdrenUsage');
 const db = require('~/models');
 
 const productKey = () => process.env.BDREN_PRODUCT_KEY;
@@ -42,4 +43,5 @@ module.exports = createBdrenRouter({
   grantPermission,
   findRoleByIdentifier: db.findRoleByIdentifier,
   deleteConfig: db.deleteConfig,
+  usage: bdrenUsage,
 });

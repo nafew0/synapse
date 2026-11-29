@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { RequestHandler } from 'express';
 import type { KnowledgeDeps } from './knowledge';
+import type { UsageReportDeps } from './usage';
 import type { GroupDeps } from './groups';
 import { createProductKeyGuard, createTaskCostHandlers } from '~/usage/costs';
 import { createKnowledgeHandlers } from './knowledge';
@@ -27,6 +28,8 @@ export interface InstitutionAdminRouterDeps {
   grantPermission: GroupDeps['grantPermission'];
   findRoleByIdentifier: GroupDeps['findRoleByIdentifier'];
   deleteConfig: GroupDeps['deleteConfig'];
+  /** synapse-admin's institution-admin token tables, for `/usage/models` and `/usage/members`. */
+  usage: UsageReportDeps;
 }
 
 /**
@@ -55,7 +58,7 @@ export function createBdrenRouter(deps: InstitutionAdminRouterDeps): Router {
     deleteConfig: deps.deleteConfig,
     issuer: deps.issuer,
   });
-  const usage = createUsageHandlers();
+  const usage = createUsageHandlers(deps.usage);
   const costs = createTaskCostHandlers();
 
   const router = Router();
@@ -83,6 +86,8 @@ export function createBdrenRouter(deps: InstitutionAdminRouterDeps): Router {
   institution.get('/agents', groups.agents as RequestHandler);
   institution.get('/members', groups.members as RequestHandler);
   institution.get('/usage/daily', usage.daily as RequestHandler);
+  institution.get('/usage/models', usage.models as RequestHandler);
+  institution.get('/usage/members', usage.members as RequestHandler);
   router.use('/institutions/:orgId', institution);
   return router;
 }

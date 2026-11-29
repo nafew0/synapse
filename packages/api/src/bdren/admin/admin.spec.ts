@@ -17,6 +17,7 @@ import {
 import type { AllMethods } from '@librechat/data-schemas';
 import type { RequestHandler } from 'express';
 import type { AddressInfo } from 'net';
+import type { MemberUsageRow, ModelUsageRow, UsageQuery, UsageRange } from './usage';
 import { createLocalKbFileStore } from '~/kb/store';
 import { recordKbStorage } from '~/kb/disk';
 import { dhakaDay } from '~/usage/rollup';
@@ -52,6 +53,33 @@ const oneFile: RequestHandler = (req, res, next) => {
     }
     next();
   });
+};
+
+/**
+ * Stands in for synapse-admin's `listUsageByModel` / `listUsageByMember` (tested against real
+ * ledger rows in api/server/services/bdrenUsage.spec.js): rows per tenant, in any order.
+ */
+const usageRows: Record<string, { models: ModelUsageRow[]; members: MemberUsageRow[] }> = {};
+const usageCalls: UsageQuery[] = [];
+let usageFailure: Error | null = null;
+const usageRange = ({ start, end }: UsageQuery): UsageRange => {
+  const next = new Date(`${end}T00:00:00+06:00`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return { start: new Date(`${start}T00:00:00+06:00`), end: next, timezone: 'Asia/Dhaka' };
+};
+const usageReport = {
+  byModel: async (query: UsageQuery) => {
+    usageCalls.push(query);
+    if (usageFailure) throw usageFailure;
+    const models = usageRows[query.tenantId]?.models ?? [];
+    return { range: usageRange(query), models, total: models.length };
+  },
+  byMember: async (query: UsageQuery) => {
+    usageCalls.push(query);
+    if (usageFailure) throw usageFailure;
+    const members = usageRows[query.tenantId]?.members ?? [];
+    return { range: usageRange(query), members, total: members.length };
+  },
 };
 
 const ids = {
@@ -179,6 +207,7 @@ beforeAll(async () => {
         _id: id === AccessRoleIds.REMOTE_AGENT_VIEWER ? REMOTE_VIEWER_ROLE : AGENT_VIEWER_ROLE,
       }),
       deleteConfig: async () => null,
+      usage: usageReport,
     }),
   );
   await new Promise<void>((resolve) => {
@@ -197,6 +226,9 @@ afterAll(async () => {
 beforeEach(async () => {
   productKey = KEY;
   ttl = 300;
+  usageCalls.length = 0;
+  usageFailure = null;
+  for (const key of Object.keys(usageRows)) delete usageRows[key];
   testStart = new Date();
   const names = [
     'Institution',
@@ -278,6 +310,8 @@ const READ_ROUTES: [string, string][] = [
   ['GET', '/agents'],
   ['GET', '/members'],
   ['GET', '/usage/daily?start=2026-11-01&end=2026-11-02'],
+  ['GET', '/usage/models?start=2026-11-01&end=2026-11-02'],
+  ['GET', '/usage/members?start=2026-11-01&end=2026-11-02'],
 ];
 
 describe('authentication', () => {
@@ -307,6 +341,11 @@ describe('authentication', () => {
       'access-groups',
       'usage',
     ]);
+    expect(body.sections[2].paths).toEqual({
+      daily: 'GET /api/bdren/institutions/{orgId}/usage/daily?start&end',
+      models: 'GET /api/bdren/institutions/{orgId}/usage/models?start&end',
+      members: 'GET /api/bdren/institutions/{orgId}/usage/members?start&end',
+    });
   });
 
   it('404 for an organization that is not mapped, 400 for malformed ids and a missing subject', async () => {
@@ -771,5 +810,136 @@ describe('usage', () => {
     expect(b.body.rows[0].member.subject).toBe('sub-admin-b');
     expect((await call('GET', '/usage/daily?start=2026-11-01')).status).toBe(400);
     expect((await call('GET', '/usage/daily?start=2026-01-01&end=2026-12-31')).status).toBe(400);
+  });
+
+  const model = (displayName: string, totalTokens: number, over: Partial<ModelUsageRow> = {}) => ({
+    displayName,
+    modelKey: `${displayName.toLowerCase()}-model`,
+    promptTokens: totalTokens - 10,
+    completionTokens: 10,
+    totalTokens,
+    eventCount: 3,
+    memberCount: 2,
+    lastUsedAt: new Date('2026-11-20T08:00:00.000Z'),
+    ...over,
+  });
+
+  it("lists models busiest first with each one's share of the tokens", async () => {
+    usageRows['tenant-a'] = {
+      models: [model('Claude', 250), model('Office Assistant', 600), model('Coding Expert', 150)],
+      members: [],
+    };
+    usageRows['tenant-b'] = { models: [model('B Secret Model', 9999)], members: [] };
+
+    const a = await call('GET', '/usage/models?start=2026-11-01&end=2026-11-30');
+    expect(a.status).toBe(200);
+    expect(a.body).toMatchObject({
+      start: '2026-11-01',
+      end: '2026-11-30',
+      timezone: 'Asia/Dhaka',
+      from: '2026-10-31T18:00:00.000Z',
+      to: '2026-11-30T18:00:00.000Z',
+      total: 1000,
+      truncated: false,
+    });
+    expect(a.body.models.map((m: { name: string }) => m.name)).toEqual([
+      'Office Assistant',
+      'Claude',
+      'Coding Expert',
+    ]);
+    expect(a.body.models[0]).toEqual({
+      name: 'Office Assistant',
+      tokens: 600,
+      promptTokens: 590,
+      completionTokens: 10,
+      requests: 3,
+      members: 2,
+      share: 0.6,
+      lastUsedAt: '2026-11-20T08:00:00.000Z',
+    });
+    const shares = a.body.models.map((m: { share: number }) => m.share);
+    expect(shares).toEqual([0.6, 0.25, 0.15]);
+    expect(JSON.stringify(a.body)).not.toContain('B Secret Model');
+    expect(usageCalls).toEqual([{ tenantId: 'tenant-a', start: '2026-11-01', end: '2026-11-30' }]);
+
+    const b = await call('GET', '/usage/models?start=2026-11-01&end=2026-11-30', {
+      org: 'org-b',
+      sub: 'sub-admin-b',
+    });
+    expect(b.body.models.map((m: { name: string }) => m.name)).toEqual(['B Secret Model']);
+    expect(b.body.models[0].share).toBe(1);
+    expect(usageCalls[1].tenantId).toBe('tenant-b');
+  });
+
+  it('reports an empty range as zero, not as a division by zero', async () => {
+    const empty = await call('GET', '/usage/models?start=2026-11-01&end=2026-11-01');
+    expect(empty.status).toBe(200);
+    expect(empty.body).toMatchObject({ total: 0, models: [] });
+    usageRows['tenant-a'] = { models: [model('Claude', 0, { lastUsedAt: null })], members: [] };
+    const idle = await call('GET', '/usage/models?start=2026-11-01&end=2026-11-01');
+    expect(idle.body.models[0]).toMatchObject({ share: 0, lastUsedAt: null });
+  });
+
+  it("keys members by their bdren.ai subject and never resolves another tenant's user", async () => {
+    const row = (userId: string, name: string, totalTokens: number) => ({
+      userId,
+      name,
+      email: `${name}@x.test`,
+      promptTokens: totalTokens,
+      completionTokens: 0,
+      totalTokens,
+      eventCount: 1,
+      lastUsedAt: '2026-11-03T00:00:00.000Z',
+    });
+    usageRows['tenant-a'] = {
+      models: [],
+      members: [
+        row(ids.memberA, 'member', 500),
+        row(ids.adminA, 'admin', 100),
+        row(ids.adminB, 'foreign', 50),
+      ],
+    };
+    const a = await call('GET', '/usage/members?start=2026-11-01&end=2026-11-30');
+    expect(a.status).toBe(200);
+    expect(a.body).toMatchObject({
+      start: '2026-11-01',
+      end: '2026-11-30',
+      timezone: 'Asia/Dhaka',
+    });
+    expect(a.body.members.map((m: { subject: string | null }) => m.subject)).toEqual([
+      'sub-member-a',
+      'sub-admin-a',
+      null,
+    ]);
+    expect(a.body.members[0]).toEqual({
+      subject: 'sub-member-a',
+      name: 'member',
+      email: 'member@x.test',
+      tokens: 500,
+      promptTokens: 500,
+      completionTokens: 0,
+      requests: 1,
+      lastUsedAt: '2026-11-03T00:00:00.000Z',
+    });
+    expect(usageCalls).toEqual([{ tenantId: 'tenant-a', start: '2026-11-01', end: '2026-11-30' }]);
+  });
+
+  it('refuses a bad range on both tables before reading anything, and passes report errors on', async () => {
+    for (const table of ['models', 'members']) {
+      for (const query of [
+        'start=2026-11-01',
+        'start=2026-11-30&end=2026-11-01',
+        'start=2026-01-01&end=2026-12-31',
+        'start=2026-11-1&end=2026-11-30',
+      ]) {
+        expect((await call('GET', `/usage/${table}?${query}`)).status).toBe(400);
+      }
+    }
+    expect(usageCalls).toHaveLength(0);
+    usageFailure = Object.assign(new Error('Institution not found'), { statusCode: 404 });
+    expect((await call('GET', '/usage/models?start=2026-11-01&end=2026-11-30')).status).toBe(404);
+    usageFailure = new Error('boom');
+    const crash = await call('GET', '/usage/members?start=2026-11-01&end=2026-11-30');
+    expect(crash).toEqual({ status: 500, body: { error: 'Failed to load member usage' } });
   });
 });
