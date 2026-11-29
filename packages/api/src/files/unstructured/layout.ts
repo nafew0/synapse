@@ -134,6 +134,9 @@ Rules:
 - Cite every text unit exactly once, or list it in "omit" with a short reason (handwriting already
   shown as a picture, a stray mark). Never type text yourself: the document copies each unit's text
   exactly as read, so you only decide structure.
+- Printed text is always cited as text, even where it sits beside, under or inside a logo, signature or
+  stamp: never omit it because a picture covers it. The picture is cut without the printed lines you
+  cite, so draw a logo's or signature's box over the mark and let the printed name stay text.
 - Cite picture units by "ref" for logos and stamps; give your own box_2d for signatures and
   handwriting the reader did not return as a picture.`;
 

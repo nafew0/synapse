@@ -381,9 +381,14 @@ export function createDocumentReadTool(deps: DocumentReadDeps): DynamicStructure
       const source = sourcePath(file, sourceRef);
 
       const notes = [
-        `Read "${file.filename}". Saved as /mnt/data/${elementsRef.name} and /mnt/data/${markdownRef.name} for this request only; on a later request call read_document again, which is free.`,
+        `Read "${file.filename}". Saved as ${[elementsRef, markdownRef, layoutRef]
+          .filter((ref): ref is SandboxFileRef => ref !== null)
+          .map((ref) => `/mnt/data/${ref.name}`)
+          .join(
+            ', ',
+          )} for this request only; on a later request call read_document again, which is free.`,
         layoutRef
-          ? `For Word, load the docx skill and run: cd /mnt/data && python3 /mnt/data/skills/docx/scripts/layout.py build ${layoutRef.name} ${elementsRef.name} ${source} /mnt/data/<name>.docx with the final file name. ${layoutRef.name} is the page layout planned from the scan; never edit it. If the run ends in "check: FAILED" or an error, run python3 /mnt/data/skills/docx/scripts/scan_to_docx.py ${elementsRef.name} ${source} /mnt/data/<name>.docx instead, with the same file name.`
+          ? `The page layout was planned from the scan (${layoutRef.name}). For Word, load the docx skill and run this command, not scan_to_docx.py: cd /mnt/data && python3 /mnt/data/skills/docx/scripts/layout.py build ${layoutRef.name} ${elementsRef.name} ${source} /mnt/data/<name>.docx with the final file name. Never edit ${layoutRef.name}. Only if the run ends in "check: FAILED" or an error, run python3 /mnt/data/skills/docx/scripts/scan_to_docx.py ${elementsRef.name} ${source} /mnt/data/<name>.docx instead, with the same file name.`
           : `For Word, load the docx skill and run: cd /mnt/data && python3 /mnt/data/skills/docx/scripts/scan_to_docx.py ${elementsRef.name} ${source} /mnt/data/<name>.docx with the final file name.`,
         'Do not copy or rename the .docx afterwards, because every file in /mnt/data is delivered. "Doc" and "Word" both mean this .docx: never convert it to .doc, which drops the embedded Bangla font.',
       ];

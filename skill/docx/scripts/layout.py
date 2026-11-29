@@ -29,7 +29,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from elements_spec import table_rows, with_colons  # noqa: E402
@@ -54,6 +54,13 @@ MIN_COLUMN_CM = 1.0
 MIN_MARGIN_CM, MAX_MARGIN_CM = 1.0, 3.0
 PICTURE_TYPES = {"Image", "Picture", "Figure"}
 BLOCK_TYPES = {"text", "list", "table", "picture", "spacer", "row", "page_break"}
+# Pictures cut from among printed lines: any line the plan places as text is painted out of them,
+# so a signature does not carry the name printed under it, or a logo the office name beside it.
+MASKED_KINDS = {"signature", "handwriting", "initials", "logo", "figure"}
+MASK_PAD = 2
+HAND_KINDS = {"signature", "handwriting", "initials"}
+# A handwriting box that loses more than this share of its ink to masked print was drawn over print.
+KEPT_INK = 0.4
 INK = 200
 
 
@@ -122,6 +129,62 @@ def units(elements, size):
             lines = [line.strip() for line in text.split("\n") if line.strip()]
             for number, line in enumerate(lines):
                 found.append({"id": f"e{index}.l{number}", "kind": "line", "text": line, "page": page, "box": box})
+    return found
+
+
+def ink_pixels(image):
+    return sum(ImageOps.grayscale(image).histogram()[:INK])
+
+
+def cited_refs(blocks):
+    """Every unit id the plan places as text, a split ref counted as its unit."""
+    found = set()
+    for block in blocks if isinstance(blocks, list) else []:
+        block = normal_block(block)
+        if block is None:
+            continue
+        refs = list(block.get("refs") or []) if isinstance(block.get("refs"), list) else []
+        for item in block.get("items") or [] if isinstance(block.get("items"), list) else []:
+            refs += item.get("refs") or [] if isinstance(item, dict) else [item]
+        for row in block.get("rows") or [] if isinstance(block.get("rows"), list) else []:
+            for cell in as_row(row):
+                refs += as_cell(cell).get("refs") or []
+        found.update(SPLIT_REF.sub(r"\1", ref) for ref in refs if isinstance(ref, str))
+        for column in block.get("columns") or [] if isinstance(block.get("columns"), list) else []:
+            if isinstance(column, dict):
+                found |= cited_refs(column.get("blocks"))
+    return found
+
+
+def printed_lines(elements, pages):
+    """Unit id -> (page, box on the 0-1000 grid) for each read line found where it printed. A block
+    of several lines is split with the rules path's line finder; one that cannot be matched to the
+    scan gives no boxes, and its pictures are cut as drawn."""
+    try:
+        from scan_to_docx import place_lines
+    except ImportError:
+        return {}
+    found = {}
+    for index, element in enumerate(elements):
+        metadata = element.get("metadata") or {}
+        coordinates = metadata.get("coordinates")
+        lines = [line.strip() for line in (element.get("text") or "").split("\n") if line.strip()]
+        page = int(metadata.get("page_number") or 1)
+        if not lines or not isinstance(coordinates, dict) or element.get("type") in PICTURE_TYPES or page > len(pages):
+            continue
+        with Image.open(pages[page - 1]) as image:
+            size = image.size
+            placed = [element] if len(lines) == 1 else place_lines(element, image.convert("RGB")) if element.get("type") != "Table" else None
+        boxes = [box_of(line, *size) for line in (placed or [])][: len(lines)]
+        for number, box in enumerate(boxes):
+            below = boxes[number + 1] if number + 1 < len(boxes) else None
+            if box is None and below:
+                # The finder gave this line's pieces to handwriting beside it (a signer's name under
+                # the handwritten date): it sits one line above the line under it.
+                height = below[3] - below[1]
+                box = [below[0], below[1] - height - 1, below[2], below[1] - 1]
+            if box:
+                found[f"e{index}.l{number}"] = (page, box)
     return found
 
 
@@ -226,12 +289,15 @@ def shares(values, count):
 
 
 class Builder:
-    def __init__(self, spec, unit_list, pages, qa):
+    def __init__(self, spec, unit_list, pages, qa, lines=None):
         self.spec = spec
+        cited = cited_refs(spec.get("blocks"))
+        self.masks = [(page, box) for unit_id, (page, box) in (lines or {}).items() if unit_id in cited]
         self.units = {u["id"]: u for u in unit_list}
         self.used = []
         self.unknown = []
         self.bad = []
+        self.notes = []
         self.dropped = set()
         self.cells = {}
         for unit in unit_list:
@@ -400,14 +466,32 @@ class Builder:
             return None, None
         return page, box
 
+    def cut(self, image, page, box, kind):
+        """The box cut from the page with cited print painted out, and its ink before and after."""
+        w, h = image.size
+        x0, y0, x1, y1 = (int(v) for v in box)
+        left, top = x0 * w // 1000, y0 * h // 1000
+        crop = image.crop((left, top, x1 * w // 1000, y1 * h // 1000))
+        before = ink_pixels(crop)
+        if kind in MASKED_KINDS:
+            crop = self.without_print(crop, page, (left, top), (w, h))
+        return crop, before, ink_pixels(crop)
+
     def picture(self, container, block, width_cm):
         page, box = self.picture_place(block)
         if box is None:
             return
         image = self.page_image(int(page))
-        w, h = image.size
-        x0, y0, x1, y1 = (int(v) for v in box)
-        crop = image.crop((x0 * w // 1000, y0 * h // 1000, x1 * w // 1000, y1 * h // 1000))
+        w = image.width
+        kind = block.get("kind")
+        crop, before, after = self.cut(image, page, box, kind)
+        if kind in HAND_KINDS and block.get("box_2d") and after < KEPT_INK * before:
+            # Drawn over print: models sometimes give box_2d as [x0, y0, x1, y1]; try that reading.
+            swapped = [box[1], box[0], box[3], box[2]]
+            crop, before, after = self.cut(image, page, swapped, kind)
+            if after < KEPT_INK * before or not before:
+                self.notes.append(f"{kind} picture on page {page} left out: its box {block['box_2d']} covers printed lines, not handwriting")
+                return
         gray = ImageOps.grayscale(crop)
         ink = gray.point(lambda v: 255 if v < INK else 0).getbbox()
         if ink:
@@ -419,6 +503,22 @@ class Builder:
         paragraph = plain(container.add_paragraph(), 0)
         paragraph.alignment = ALIGN.get(block.get("align", "center"), WD_ALIGN_PARAGRAPH.CENTER)
         paragraph.add_run().add_picture(str(path), width=Cm(size_cm))
+
+    def without_print(self, crop, page, origin, size):
+        """The crop with every line the plan places as text painted white."""
+        draw = None
+        for line_page, (lx0, ly0, lx1, ly1) in self.masks:
+            if line_page != page:
+                continue
+            box = (
+                lx0 * size[0] // 1000 - origin[0] - MASK_PAD, ly0 * size[1] // 1000 - origin[1] - MASK_PAD,
+                lx1 * size[0] // 1000 - origin[0] + MASK_PAD, ly1 * size[1] // 1000 - origin[1] + MASK_PAD,
+            )
+            if box[2] <= 0 or box[3] <= 0 or box[0] >= crop.width or box[1] >= crop.height:
+                continue
+            draw = draw or ImageDraw.Draw(crop)
+            draw.rectangle(box, fill="white")
+        return crop
 
     def leaf(self, container, block, width_cm):
         block = normal_block(block)
@@ -535,23 +635,25 @@ def main(argv):
         report_path, argv = argv[6], argv[:5]
     if command == "build" and len(argv) == 5:
         layout = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
+        elements = json.loads(Path(argv[2]).read_text(encoding="utf-8"))
         qa = Path(argv[4]).resolve().parent / "qa"
         pages = page_images(argv[3], qa)
         if isinstance(layout, dict) and isinstance(layout.get("plan"), dict) and isinstance(layout.get("units"), list):
             spec, unit_list = layout["plan"], layout["units"]
         else:
             spec = layout
-            elements = json.loads(Path(argv[2]).read_text(encoding="utf-8"))
             with Image.open(pages[0]) as image:
                 unit_list = units(elements, image.size)
-        builder = Builder(spec, unit_list, pages, qa)
+        builder = Builder(spec, unit_list, pages, qa, printed_lines(elements, pages))
         builder.build(argv[4])
         problems = check(spec, unit_list, builder, argv[4])
         print(f"file: {argv[4]}")
         print(f"pictures placed: {builder.pictures}")
+        for note in builder.notes:
+            print(f"note: {note}")
         print("check: passed" if not problems else "check: FAILED\n" + "\n".join(f"- {p}" for p in problems))
         if report_path:
-            report = {"passed": not problems, "problems": problems, "pictures": builder.pictures}
+            report = {"passed": not problems, "problems": problems, "notes": builder.notes, "pictures": builder.pictures}
             Path(report_path).write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
         return 0 if not problems else 2
     print(__doc__)

@@ -180,3 +180,53 @@ def test_the_build_command_takes_the_units_the_backend_numbered(page, tmp_path):
     document = Document(out)
     assert document.paragraphs[0].text == "শিরোনাম"
     assert [[c.text for c in row.cells] for row in document.tables[0].rows] == [["ক্রমিক", "টাকা"], ["০১", "৩০০/-"]]
+
+
+def test_a_signature_crop_loses_the_printed_line_the_plan_places_as_text(page, tmp_path):
+    from layout import printed_lines
+
+    ink = Image.open(page)
+    ink.paste((0, 0, 0), (150, 420, 850, 462))
+    ink.paste((0, 0, 0), (300, 476, 500, 540))
+    ink.save(page)
+    name = line("মোঃ নজরুল ইসলাম", x0=150, y0=420, x1=850, y1=462)
+    signature = {"type": "picture", "kind": "signature", "page": 1, "box_2d": [290, 90, 400, 900]}
+
+    def crop_height(spec):
+        elements = [name]
+        unit_list = units(elements, (1000, 1400))
+        builder = Builder(spec, unit_list, [page], tmp_path / "qa", printed_lines(elements, [page]))
+        builder.build(tmp_path / "out.docx")
+        with Image.open(tmp_path / "qa" / "picture1.png") as crop:
+            return crop.height
+
+    cited = crop_height({"blocks": [signature, {"type": "text", "refs": ["e0.l0"]}], "omit": []})
+    omitted = crop_height({"blocks": [signature], "omit": [{"ref": "e0.l0", "why": "handwriting"}]})
+    assert cited <= 66
+    assert omitted >= 118
+
+
+def test_a_handwriting_box_drawn_over_print_is_read_the_other_way_or_left_out(page, tmp_path):
+    from layout import printed_lines
+
+    ink = Image.open(page)
+    ink.paste((0, 0, 0), (150, 420, 850, 462))
+    ink.paste((0, 0, 0), (300, 900, 330, 1000))
+    ink.save(page)
+    elements = [line("মোঃ নজরুল ইসলাম", x0=150, y0=420, x1=850, y1=462)]
+    text = {"type": "text", "refs": ["e0.l0"]}
+
+    def build_with(box_2d):
+        spec = {"blocks": [text, {"type": "picture", "kind": "signature", "page": 1, "box_2d": box_2d}], "omit": []}
+        unit_list = units(elements, (1000, 1400))
+        builder = Builder(spec, unit_list, [page], tmp_path / "qa", printed_lines(elements, [page]))
+        builder.build(tmp_path / "out.docx")
+        return builder
+
+    swapped = build_with([295, 600, 335, 800])
+    assert swapped.pictures == 1 and not swapped.notes
+    with Image.open(tmp_path / "qa" / "picture1.png") as crop:
+        assert (crop.width, crop.height) == (30, 100)
+    on_print = build_with([295, 160, 335, 300])
+    assert on_print.pictures == 0
+    assert any("left out" in note for note in on_print.notes)

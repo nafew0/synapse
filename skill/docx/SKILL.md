@@ -67,7 +67,7 @@ Every tool call spends part of a fixed step budget for the whole request. A run 
 
 When `read_document` has saved `document-<id>.elements.json` for this request, do not read any reference or transcribe.
 
-If it also saved `document-<id>.layout.json` (the page layout planned from the scan), build from it first:
+When its note names `layout.py` and a `document-<id>.layout.json` (the page layout planned from the scan), run that command first:
 
 ```bash
 cd /mnt/data && python3 /mnt/data/skills/docx/scripts/layout.py build document-<id>.layout.json document-<id>.elements.json <source file> /mnt/data/<name>.docx

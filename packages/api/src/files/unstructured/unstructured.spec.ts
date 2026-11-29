@@ -474,6 +474,10 @@ describe('read_document', () => {
       'layout.py build document-fedcba65.layout.json document-fedcba65.elements.json <source file> /mnt/data/<name>.docx',
     );
     expect(content).toContain('"check: FAILED" or an error, run python3');
+    expect(content).toContain(
+      'Saved as /mnt/data/document-fedcba65.elements.json, /mnt/data/document-fedcba65.md, /mnt/data/document-fedcba65.layout.json for this request only',
+    );
+    expect(content).toContain('run this command, not scan_to_docx.py');
     expect(recordCharge).toHaveBeenCalledTimes(1);
     expect(recordCharge).toHaveBeenCalledWith(
       expect.objectContaining({ pages: 2, visionCostUsd: 0.002 }),
