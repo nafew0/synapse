@@ -1,6 +1,5 @@
 import yauzl from 'yauzl';
 import { excelMimeTypes, megabyte } from 'librechat-data-provider';
-import type { PdfConverter } from './sandbox';
 import { tryLibreOfficePreview } from './libreoffice';
 import { assertSafeZipSize } from './zipSafety';
 import { previewChartTitles } from './charts';
@@ -838,26 +837,10 @@ function escapeHtml(input: string): string {
     .replace(/'/g, '&#39;');
 }
 
-const ODS_TYPE_MARKER = Buffer.from('application/vnd.oasis.opendocument.spreadsheet');
-const ODS_MARKER_WINDOW = 4096;
-
-/**
- * The workbook's real format from its bytes, so LibreOffice is handed the right extension even
- * for an extensionless upload. `.xls` is a CFB file; an `.ods` names its type in its stored
- * `mimetype` or manifest entry near the start of the ZIP.
- */
-export function workbookFormat(buffer: Buffer): 'xlsx' | 'xls' | 'ods' {
-  if (buffer.length >= 4 && buffer.readUInt32BE(0) === 0xd0cf11e0) {
-    return 'xls';
-  }
-  return buffer.subarray(0, ODS_MARKER_WINDOW).includes(ODS_TYPE_MARKER) ? 'ods' : 'xlsx';
-}
-
 /**
  * Convert a workbook buffer (`.xlsx`, `.xls`, `.ods`) to a sandboxed HTML
- * document. When LibreOffice is enabled for the format, each sheet is shown as it prints, with
- * its fills, fonts, borders and widths. Otherwise each sheet is rendered as its own `<table>`
- * and the document carries a pure-CSS tab strip for sheet switching.
+ * document. Each sheet is rendered as its own `<table>` and the document
+ * carries a pure-CSS tab strip for sheet switching.
  *
  * Pre-flights ZIP-backed formats (`.xlsx`/`.ods`) through
  * `assertSafeZipSize` to reject zip bombs before SheetJS reaches them.
@@ -865,25 +848,13 @@ export function workbookFormat(buffer: Buffer): 'xlsx' | 'xls' | 'ods' {
  * decompression-amplification attack surface, so the safety check is
  * skipped for it (yauzl would reject it as malformed anyway).
  */
-export async function excelSheetToHtml(
-  buffer: Buffer,
-  convertToPdf?: PdfConverter,
-): Promise<string> {
+export async function excelSheetToHtml(buffer: Buffer): Promise<string> {
   /* Cheap magic-byte check so we only run the ZIP validator on actual
    * ZIP-backed inputs. `.xls` (BIFF/CFB) starts with `D0 CF 11 E0`; ZIPs
    * start with `PK\x03\x04`. Skipping the validator on a non-ZIP input
    * also avoids confusing yauzl errors leaking out as ZipBombError. */
   if (buffer.length >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b) {
     await assertSafeZipSize(buffer, { name: 'spreadsheet' });
-  }
-  const lo = await tryLibreOfficePreview(
-    buffer,
-    workbookFormat(buffer),
-    OFFICE_HTML_OUTPUT_CAP,
-    convertToPdf,
-  );
-  if (lo) {
-    return lo;
   }
   const XLSX = await import('xlsx');
   const workbook = XLSX.read(buffer, { type: 'buffer' });
@@ -1769,14 +1740,12 @@ export function officeHtmlBucket(name: string, mimeType: string): OfficeHtmlBuck
 /**
  * Route an office-format buffer to the matching HTML producer. Returns `null`
  * if the file isn't a recognized office type — caller should fall through to
- * its existing text/binary handling. `convertToPdf` lets spreadsheets reach a
- * LibreOffice that is not on this host, such as the code sandbox's.
+ * its existing text/binary handling.
  */
 export async function bufferToOfficeHtml(
   buffer: Buffer,
   name: string,
   mimeType: string,
-  convertToPdf?: PdfConverter,
 ): Promise<string | null> {
   const bucket = officeHtmlBucket(name, mimeType);
   switch (bucket) {
@@ -1785,7 +1754,7 @@ export async function bufferToOfficeHtml(
     case 'csv':
       return csvToHtml(buffer);
     case 'spreadsheet':
-      return excelSheetToHtml(buffer, convertToPdf);
+      return excelSheetToHtml(buffer);
     case 'presentation':
       return pptxToHtml(buffer);
     default:

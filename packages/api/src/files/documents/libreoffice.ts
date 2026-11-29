@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 /**
  * LibreOffice-backed office preview pipeline.
  *
- * Convert a DOCX / PPTX / XLSX / XLS / ODS buffer to PDF via
+ * Convert a DOCX / PPTX (eventually XLSX, ODT) buffer to PDF via
  * `soffice --headless --convert-to pdf`, base64-encode it into a sandboxed
  * HTML document, and let pdf.js render each page to `<canvas>` inside the
  * Sandpack iframe. Result: high-fidelity rendering for any format
@@ -198,19 +198,6 @@ export const LIBREOFFICE_TIMEOUT_MS = 30_000;
 /** Maximum PDF output size; refuse anything larger so a runaway doc can't fill the disk. */
 export const MAX_LIBREOFFICE_PDF_BYTES: number = 50 * 1024 * 1024;
 
-const SPREADSHEET_FORMATS: ReadonlySet<string> = new Set(['xlsx', 'xls', 'ods']);
-
-/**
- * The `--convert-to` target for a format. Spreadsheets print each sheet as one page sized to its
- * content, so a wide sheet stays one grid instead of breaking across paper-sized pages.
- */
-export function pdfConvertTarget(format: string): string {
-  if (!SPREADSHEET_FORMATS.has(format.toLowerCase())) {
-    return 'pdf';
-  }
-  return 'pdf:calc_pdf_Export:{"SinglePageSheets":{"type":"boolean","value":"true"}}';
-}
-
 /** Tag-distinct error so callers can distinguish "binary missing" from "conversion failed". */
 export class LibreOfficeUnavailableError extends Error {
   override readonly name = 'LibreOfficeUnavailableError';
@@ -251,7 +238,7 @@ export async function convertOfficeToPdf(buffer: Buffer, extensionHint: string):
   try {
     const inputPath = join(tempDir, `input.${safeExt}`);
     await writeFile(inputPath, buffer);
-    await runConversion(probe.binary, inputPath, tempDir, pdfConvertTarget(safeExt));
+    await runConversion(probe.binary, inputPath, tempDir);
     const outputPath = join(tempDir, 'input.pdf');
     const pdf = await readFile(outputPath);
     if (pdf.length > MAX_LIBREOFFICE_PDF_BYTES) {
@@ -267,12 +254,7 @@ export async function convertOfficeToPdf(buffer: Buffer, extensionHint: string):
   }
 }
 
-function runConversion(
-  binary: string,
-  inputPath: string,
-  tempDir: string,
-  target: string,
-): Promise<void> {
+function runConversion(binary: string, inputPath: string, tempDir: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const userProfile = `file://${join(tempDir, 'userprof')}`;
     const proc = spawn(
@@ -286,7 +268,7 @@ function runConversion(
         '--nolockcheck',
         `-env:UserInstallation=${userProfile}`,
         '--convert-to',
-        target,
+        'pdf',
         '--outdir',
         tempDir,
         inputPath,
@@ -374,15 +356,7 @@ const PDF_JS_CDN = {
   worker: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js',
 } as const;
 
-/**
- * Largest enlargement for a spreadsheet page. A sheet exported as one page is only as wide as its
- * cells, so filling the panel would blow a two-column sheet up to poster size.
- */
-export const SPREADSHEET_MAX_PAGE_SCALE = 1.5;
-
-/** `maxScale` caps how far a page is enlarged to fill the panel; pages are always shrunk to fit. */
-export function buildPdfEmbedDocument(pdfBase64: string, maxScale = Infinity): string {
-  const scaleCap = Number.isFinite(maxScale) ? String(maxScale) : 'Infinity';
+export function buildPdfEmbedDocument(pdfBase64: string): string {
   /* CSP scoping:
    *   - `default-src 'none'`: lock everything down.
    *   - `script-src https://cdn.jsdelivr.net 'unsafe-inline'`: load
@@ -496,7 +470,7 @@ html, body { margin: 0; padding: 0; min-height: 100vh; background: var(--bg); co
       function renderPage(pageNum) {
         return pdf.getPage(pageNum).then(function (page) {
           var unscaledViewport = page.getViewport({ scale: 1 });
-          var cssScale = Math.max(0.1, Math.min(${scaleCap}, panelWidth / unscaledViewport.width));
+          var cssScale = Math.max(0.1, panelWidth / unscaledViewport.width);
           var viewport = page.getViewport({ scale: cssScale * dpr });
           var canvas = document.createElement('canvas');
           canvas.width = viewport.width;
@@ -549,7 +523,6 @@ html, body { margin: 0; padding: 0; min-height: 100vh; background: var(--bg); co
  * caller falls through to the existing pipeline. Never throws.
  *
  * `extensionHint`: `docx` / `pptx` / `xlsx` / `odt` / `odp` / `ods` etc.
- * `convert` defaults to the local `soffice`; pass the sandbox converter to run it remotely.
  *
  * Output-size guarantee: returns `null` if the embedded HTML would exceed
  * the 512 KB `attachment.text` cache cap. Base64 inflates by ~33% so the
@@ -560,18 +533,14 @@ export async function tryLibreOfficePreview(
   buffer: Buffer,
   extensionHint: string,
   outputCap: number,
-  convert: (buffer: Buffer, format: string) => Promise<Buffer> = convertOfficeToPdf,
 ): Promise<string | null> {
   if (!isLibreOfficeEnabledFor(extensionHint)) {
     return null;
   }
   try {
-    const pdf = await convert(buffer, extensionHint);
+    const pdf = await convertOfficeToPdf(buffer, extensionHint);
     const base64 = pdf.toString('base64');
-    const maxScale = SPREADSHEET_FORMATS.has(extensionHint.toLowerCase())
-      ? SPREADSHEET_MAX_PAGE_SCALE
-      : Infinity;
-    const html = buildPdfEmbedDocument(base64, maxScale);
+    const html = buildPdfEmbedDocument(base64);
     if (Buffer.byteLength(html, 'utf-8') > outputCap) {
       return null;
     }

@@ -18,7 +18,6 @@ const {
   codeServerHttpAgent,
   codeServerHttpsAgent,
   extractCodeArtifactText,
-  createSandboxPdfConverter,
   getExtractedTextFormat,
   getStorageSource,
   getStorageMetadata,
@@ -139,8 +138,6 @@ const PREVIEW_FINALIZE_TIMEOUT_MS = 60_000;
  *   the revision before this render finishes, `updateFile` returns
  *   null and the stale render is silently discarded rather than
  *   overwriting the newer record.
- * @param {import('@librechat/api').PdfConverter} [params.convertToPdf] - Runs
- *   LibreOffice for spreadsheet previews, in the code sandbox.
  * @returns {Promise<MongoFile | null>} The post-update record on
  *   success; `null` if the DB update itself failed (extraction failure
  *   is reflected as `status: 'failed'`, not a thrown error) or if the
@@ -153,13 +150,12 @@ const finalizePreview = async ({
   category,
   file_id,
   previewRevision,
-  convertToPdf,
 }) => {
   let text = null;
   let previewError;
   try {
     text = await withTimeout(
-      extractCodeArtifactText(buffer, leafName, mimeType, category, convertToPdf),
+      extractCodeArtifactText(buffer, leafName, mimeType, category),
       PREVIEW_FINALIZE_TIMEOUT_MS,
       `Preview extraction exceeded ${PREVIEW_FINALIZE_TIMEOUT_MS}ms`,
     );
@@ -703,15 +699,7 @@ const processCodeOutput = async ({
       return {
         file: Object.assign(file, { messageId, toolCallId, agentId }),
         finalize: () =>
-          finalizePreview({
-            buffer,
-            leafName,
-            mimeType,
-            category,
-            file_id,
-            previewRevision,
-            convertToPdf: createSandboxPdfConverter(req),
-          }),
+          finalizePreview({ buffer, leafName, mimeType, category, file_id, previewRevision }),
         previewRevision,
       };
     }
