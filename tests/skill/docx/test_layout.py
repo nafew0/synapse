@@ -1,0 +1,151 @@
+"""layout.py copies the reader's text by citation and checks that every unit is placed once."""
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[3] / "skill" / "docx" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+pytest.importorskip("docx")
+from PIL import Image  # noqa: E402
+from docx import Document  # noqa: E402
+
+from layout import Builder, check, units  # noqa: E402
+
+
+def line(text, x0=100, y0=100, x1=900, y1=140):
+    return {"type": "NarrativeText", "text": text, "metadata": {"coordinates": {
+        "points": [[x0, y0], [x0, y1], [x1, y1], [x1, y0]], "layout_width": 1000, "layout_height": 1400,
+    }}}
+
+
+@pytest.fixture
+def page(tmp_path):
+    path = tmp_path / "page.png"
+    Image.new("RGB", (1000, 1400), "white").save(path)
+    return path
+
+
+def build(spec, elements, page, tmp_path):
+    unit_list = units(elements, (1000, 1400))
+    builder = Builder(spec, unit_list, [page], tmp_path / "qa")
+    out = tmp_path / "out.docx"
+    builder.build(out)
+    return builder, check(spec, unit_list, builder, out), out
+
+
+def test_text_is_copied_as_read_and_a_line_can_be_split_at_a_word(page, tmp_path):
+    elements = [line("স্মারক নং- ৯১৬৮ তারিখ : ১৬ সেপ্টেম্বর ২০২৬")]
+    spec = {"blocks": [{"type": "row", "columns": [
+        {"width": 2, "blocks": [{"type": "text", "refs": ["e0.l0<তারিখ"]}]},
+        {"width": 1, "blocks": [{"type": "text", "refs": ["e0.l0>তারিখ"], "align": "right"}]},
+    ]}], "omit": []}
+    _, problems, out = build(spec, elements, page, tmp_path)
+    cells = Document(out).tables[0].rows[0].cells
+    assert [cell.text for cell in cells] == ["স্মারক নং- ৯১৬৮", "তারিখ : ১৬ সেপ্টেম্বর ২০২৬"]
+    assert not [p for p in problems if not p.startswith("validation")]
+
+
+def test_a_unit_left_out_or_placed_twice_is_reported(page, tmp_path):
+    elements = [line("প্রথম লাইন\nদ্বিতীয় লাইন\nতৃতীয় লাইন")]
+    spec = {"blocks": [{"type": "text", "refs": ["e0.l0", "e0.l0"]}], "omit": [{"ref": "e0.l2", "why": "stray mark"}]}
+    _, problems, _ = build(spec, elements, page, tmp_path)
+    assert any("missing" in p and "e0.l1" in p for p in problems)
+    assert any("more than once" in p and "e0.l0" in p for p in problems)
+    assert not any("e0.l2" in p for p in problems)
+
+
+def test_half_of_a_split_line_left_out_is_reported(page, tmp_path):
+    elements = [line("স্মারক নং- ৯১৬৮ তারিখ : ১৬")]
+    spec = {"blocks": [{"type": "text", "refs": ["e0.l0<তারিখ"]}], "omit": []}
+    _, problems, _ = build(spec, elements, page, tmp_path)
+    assert any("one side of a split" in p for p in problems)
+
+
+def test_a_narrow_column_and_an_unknown_id_are_reported(page, tmp_path):
+    elements = [line("বাম"), line("ডান", y0=200, y1=240)]
+    spec = {"blocks": [{"type": "row", "columns": [
+        {"width": 0.01, "blocks": [{"type": "text", "refs": ["e0.l0"]}]},
+        {"width": 0.99, "blocks": [{"type": "text", "refs": ["e1.l0", "e9.l0"]}]},
+    ]}], "omit": []}
+    _, problems, _ = build(spec, elements, page, tmp_path)
+    assert any("narrower than" in p for p in problems)
+    assert any("unknown" in p and "e9.l0" in p for p in problems)
+
+
+def table(rows, y0=300):
+    cells = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in row) + "</tr>" for row in rows)
+    element = line("", y0=y0, y1=y0 + 200)
+    element.update({"type": "Table", "text": " ".join(c for row in rows for c in row)})
+    element["metadata"]["text_as_html"] = f"<table>{cells}</table>"
+    return element
+
+
+def test_a_whole_table_citation_copies_the_reader_grid_and_drops_a_repeated_header(page, tmp_path):
+    elements = [table([["ক্রমিক", "বিবরণ"], ["০১", "ফি ৩০০/-"]]), table([["ক্রমিক", "বিবরণ"], ["০২", "ফি ২৫০/-"]], y0=600)]
+    spec = {"blocks": [{"type": "table", "table": ["e0", "e1"], "drop_rows": ["e1.r0"], "header_rows": 1, "widths": [1, 3]}], "omit": []}
+    _, problems, out = build(spec, elements, page, tmp_path)
+    rows = [[cell.text for cell in row.cells] for row in Document(out).tables[0].rows]
+    assert rows == [["ক্রমিক", "বিবরণ"], ["০১", "ফি ৩০০/-"], ["০২", "ফি ২৫০/-"]]
+    assert not [p for p in problems if not p.startswith("validation")]
+
+
+def test_a_table_id_cited_as_text_is_reported(page, tmp_path):
+    elements = [table([["ক", "খ"]])]
+    spec = {"blocks": [{"type": "text", "refs": ["e0"]}, {"type": "table", "table": "e0"}], "omit": []}
+    _, problems, _ = build(spec, elements, page, tmp_path)
+    assert any("unknown" in p and "e0" in p for p in problems)
+
+
+def test_a_picture_is_placed_from_a_reader_ref_or_a_box_2d_and_a_bad_ref_is_reported(page, tmp_path):
+    Image.new("RGB", (1000, 1400), "white").save(page)
+    ink = Image.open(page)
+    ink.paste((0, 0, 0), (100, 100, 200, 150))
+    ink.paste((0, 0, 0), (600, 700, 800, 760))
+    ink.save(page)
+    logo = line("", x0=100, y0=100, x1=200, y1=150)
+    logo["type"] = "Image"
+    spec = {"blocks": [
+        {"type": "picture", "ref": "e0", "kind": "logo"},
+        {"type": "picture", "page": 1, "box_2d": [490, 590, 550, 810], "kind": "signature"},
+        {"type": "picture", "ref": "e9", "kind": "stamp"},
+    ], "omit": []}
+    builder, problems, _ = build(spec, [logo], page, tmp_path)
+    assert builder.pictures == 2
+    assert any("unknown" in p and "e9" in p for p in problems)
+
+
+def test_a_malformed_plan_is_reported_not_crashed(page, tmp_path):
+    elements = [line("প্রথম"), line("দ্বিতীয়", y0=200, y1=240)]
+    spec = {"blocks": [
+        {"text": {"refs": ["e0.l0", 7], "indent": "wide"}},
+        {"type": "table", "rows": [{"cells": ["e1.l0"]}], "widths": ["a"]},
+        {"type": "picture", "kind": "signature", "page": 1, "box_2d": [900, 100, 800, 300]},
+        {"type": "picture", "kind": "stamp", "page": 4, "box_2d": [10, 10, 50, 50]},
+        "stray text",
+        {"type": "spacer", "lines": "two"},
+    ], "omit": ["e9"]}
+    builder, problems, out = build(spec, elements, page, tmp_path)
+    assert builder.pictures == 0
+    assert Document(out).tables[0].rows[0].cells[0].text == "দ্বিতীয়"
+    assert any("unknown" in p and "7" in p for p in problems)
+    assert sum("is not on the page" in p for p in problems) == 2
+    assert not any("missing" in p for p in problems)
+
+
+def test_the_build_command_exits_2_and_writes_a_report_when_a_check_fails(page, tmp_path):
+    import json
+
+    from layout import main
+
+    elements_path = tmp_path / "elements.json"
+    elements_path.write_text(json.dumps([line("একা"), line("বাকি", y0=200, y1=240)]), encoding="utf-8")
+    spec_path = tmp_path / "spec.json"
+    spec_path.write_text(json.dumps({"blocks": [{"type": "text", "refs": ["e0.l0"]}], "omit": []}), encoding="utf-8")
+    report = tmp_path / "report.json"
+    code = main(["build", str(spec_path), str(elements_path), str(page), str(tmp_path / "out.docx"), "--report", str(report)])
+    result = json.loads(report.read_text(encoding="utf-8"))
+    assert code == 2
+    assert result["passed"] is False
+    assert any("e1.l0" in p for p in result["problems"])
