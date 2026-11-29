@@ -11,7 +11,9 @@ import {
   LibreOfficeUnavailableError,
   LIBREOFFICE_TIMEOUT_MS,
   MAX_LIBREOFFICE_PDF_BYTES,
+  pdfConvertTarget,
   probeLibreOfficeBinary,
+  SPREADSHEET_MAX_PAGE_SCALE,
   tryLibreOfficePreview,
 } from './libreoffice';
 
@@ -274,6 +276,33 @@ describe('libreoffice (env gating + wrapper)', () => {
     });
   });
 
+  describe('page scale cap', () => {
+    it('lets document and deck pages fill the panel', () => {
+      expect(buildPdfEmbedDocument('AAAA')).toContain('Math.min(Infinity, panelWidth');
+    });
+
+    it('caps how far a spreadsheet page is enlarged', () => {
+      expect(buildPdfEmbedDocument('AAAA', SPREADSHEET_MAX_PAGE_SCALE)).toContain(
+        `Math.min(${SPREADSHEET_MAX_PAGE_SCALE}, panelWidth`,
+      );
+    });
+  });
+
+  describe('pdfConvertTarget', () => {
+    it('prints each spreadsheet sheet as one page', () => {
+      for (const format of ['xlsx', 'XLS', 'ods']) {
+        expect(pdfConvertTarget(format)).toBe(
+          'pdf:calc_pdf_Export:{"SinglePageSheets":{"type":"boolean","value":"true"}}',
+        );
+      }
+    });
+
+    it('uses the plain PDF export for documents and decks', () => {
+      expect(pdfConvertTarget('docx')).toBe('pdf');
+      expect(pdfConvertTarget('pptx')).toBe('pdf');
+    });
+  });
+
   describe('error tagging', () => {
     it('LibreOfficeUnavailableError preserves the .name tag for callers', () => {
       const err = new LibreOfficeUnavailableError('binary missing');
@@ -343,6 +372,17 @@ describe('libreoffice integration (skipped unless LibreOffice is on $PATH)', () 
       const buf = readFixture('sample.pptx');
       const pdf = await convertOfficeToPdf(buf, 'pptx');
       expect(pdf.subarray(0, 4).toString('ascii')).toBe('%PDF');
+    },
+    35_000,
+  );
+
+  itIfLibreOffice(
+    'convertOfficeToPdf converts each XLSX sheet to a single PDF page',
+    async () => {
+      const pdf = await convertOfficeToPdf(readFixture('sample.xlsx'), 'xlsx');
+      expect(pdf.subarray(0, 4).toString('ascii')).toBe('%PDF');
+      const pages = pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? [];
+      expect(pages).toHaveLength(2);
     },
     35_000,
   );

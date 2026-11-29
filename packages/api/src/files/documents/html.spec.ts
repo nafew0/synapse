@@ -1,6 +1,7 @@
 import path from 'path';
 import * as fs from 'fs';
 import JSZip from 'jszip';
+import { spawnSync } from 'child_process';
 import { megabyte } from 'librechat-data-provider';
 import {
   _internal,
@@ -12,12 +13,18 @@ import {
   pptxToSlideListHtml,
   sanitizeOfficeHtml,
   wordDocToHtml,
+  workbookFormat,
 } from './html';
 import { MAX_OFFICE_HTML_CACHE_BYTES } from '~/files/code/extract';
+import { _resetLibreOfficeProbeCache } from './libreoffice';
 import { ZipBombError } from './zipSafety';
 
 const fixturesDir = __dirname;
 const readFixture = (name: string): Buffer => fs.readFileSync(path.join(fixturesDir, name));
+const hasLibreOffice = ['soffice', 'libreoffice'].some(
+  (binary) => spawnSync(binary, ['--version'], { stdio: 'ignore' }).status === 0,
+);
+const itIfLibreOffice = hasLibreOffice ? it : it.skip;
 
 describe('Office HTML producers', () => {
   describe('wordDocToHtml', () => {
@@ -296,6 +303,53 @@ describe('Office HTML producers', () => {
       const html = await excelSheetToHtml(readFixture('sample.ods'));
       expect(html).toContain('Sheet One');
       expect(html).toContain('Second Sheet');
+    });
+    describe('LibreOffice route', () => {
+      const ORIGINAL_FLAG = process.env.OFFICE_PREVIEW_LIBREOFFICE;
+      const ORIGINAL_PATH = process.env.PATH;
+
+      afterEach(() => {
+        _resetLibreOfficeProbeCache();
+        process.env.PATH = ORIGINAL_PATH;
+        if (ORIGINAL_FLAG === undefined) {
+          delete process.env.OFFICE_PREVIEW_LIBREOFFICE;
+        } else {
+          process.env.OFFICE_PREVIEW_LIBREOFFICE = ORIGINAL_FLAG;
+        }
+      });
+
+      test('falls back to the sheet tables when LibreOffice is enabled but not installed', async () => {
+        process.env.OFFICE_PREVIEW_LIBREOFFICE = 'true';
+        process.env.PATH = '';
+        _resetLibreOfficeProbeCache();
+        const html = await excelSheetToHtml(readFixture('sample.xlsx'));
+        expect(html).toContain('lc-sheet-panel-0');
+        expect(html).not.toContain('id="lc-pdf-data"');
+      });
+
+      /* eslint-disable jest/no-standalone-expect -- `itIfLibreOffice` is an `it` alias */
+      itIfLibreOffice(
+        'shows the workbook as a PDF when LibreOffice is enabled and installed',
+        async () => {
+          process.env.OFFICE_PREVIEW_LIBREOFFICE = 'xlsx';
+          _resetLibreOfficeProbeCache();
+          const html = await excelSheetToHtml(readFixture('sample.xlsx'));
+          expect(html).toContain('id="lc-pdf-data"');
+          expect(html).not.toContain('lc-sheet-panel-0');
+        },
+        35_000,
+      );
+      /* eslint-enable jest/no-standalone-expect */
+    });
+  });
+
+  describe('workbookFormat', () => {
+    test.each([
+      ['sample.xlsx', 'xlsx'],
+      ['sample.xls', 'xls'],
+      ['sample.ods', 'ods'],
+    ])('reads %s as %s from its bytes', (fixture, format) => {
+      expect(workbookFormat(readFixture(fixture))).toBe(format);
     });
   });
 
