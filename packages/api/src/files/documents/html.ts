@@ -1,5 +1,6 @@
 import yauzl from 'yauzl';
 import { excelMimeTypes, megabyte } from 'librechat-data-provider';
+import type { PdfConverter } from './sandbox';
 import { tryLibreOfficePreview } from './libreoffice';
 import { assertSafeZipSize } from './zipSafety';
 import { previewChartTitles } from './charts';
@@ -864,7 +865,10 @@ export function workbookFormat(buffer: Buffer): 'xlsx' | 'xls' | 'ods' {
  * decompression-amplification attack surface, so the safety check is
  * skipped for it (yauzl would reject it as malformed anyway).
  */
-export async function excelSheetToHtml(buffer: Buffer): Promise<string> {
+export async function excelSheetToHtml(
+  buffer: Buffer,
+  convertToPdf?: PdfConverter,
+): Promise<string> {
   /* Cheap magic-byte check so we only run the ZIP validator on actual
    * ZIP-backed inputs. `.xls` (BIFF/CFB) starts with `D0 CF 11 E0`; ZIPs
    * start with `PK\x03\x04`. Skipping the validator on a non-ZIP input
@@ -872,7 +876,12 @@ export async function excelSheetToHtml(buffer: Buffer): Promise<string> {
   if (buffer.length >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b) {
     await assertSafeZipSize(buffer, { name: 'spreadsheet' });
   }
-  const lo = await tryLibreOfficePreview(buffer, workbookFormat(buffer), OFFICE_HTML_OUTPUT_CAP);
+  const lo = await tryLibreOfficePreview(
+    buffer,
+    workbookFormat(buffer),
+    OFFICE_HTML_OUTPUT_CAP,
+    convertToPdf,
+  );
   if (lo) {
     return lo;
   }
@@ -1760,12 +1769,14 @@ export function officeHtmlBucket(name: string, mimeType: string): OfficeHtmlBuck
 /**
  * Route an office-format buffer to the matching HTML producer. Returns `null`
  * if the file isn't a recognized office type — caller should fall through to
- * its existing text/binary handling.
+ * its existing text/binary handling. `convertToPdf` lets spreadsheets reach a
+ * LibreOffice that is not on this host, such as the code sandbox's.
  */
 export async function bufferToOfficeHtml(
   buffer: Buffer,
   name: string,
   mimeType: string,
+  convertToPdf?: PdfConverter,
 ): Promise<string | null> {
   const bucket = officeHtmlBucket(name, mimeType);
   switch (bucket) {
@@ -1774,7 +1785,7 @@ export async function bufferToOfficeHtml(
     case 'csv':
       return csvToHtml(buffer);
     case 'spreadsheet':
-      return excelSheetToHtml(buffer);
+      return excelSheetToHtml(buffer, convertToPdf);
     case 'presentation':
       return pptxToHtml(buffer);
     default:

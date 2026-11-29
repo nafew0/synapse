@@ -43,6 +43,8 @@ mockAxios.isAxiosError = jest.fn(() => false);
 
 const mockClassifyCodeArtifact = jest.fn(() => 'other');
 const mockExtractCodeArtifactText = jest.fn(async () => null);
+const mockSandboxConverter = jest.fn();
+const mockCreateSandboxPdfConverter = jest.fn(() => mockSandboxConverter);
 const mockGetExtractedTextFormat = jest.fn((_name, _mime, text) => (text == null ? null : 'text'));
 /* `hasOfficeHtmlPath` gates the persist-then-render split: when true, processCodeOutput
  * returns `{ file, finalize }` with the file persisted at `status: 'pending'`
@@ -87,6 +89,7 @@ jest.mock('@librechat/api', () => {
      */
     classifyCodeArtifact: (...args) => mockClassifyCodeArtifact(...args),
     extractCodeArtifactText: (...args) => mockExtractCodeArtifactText(...args),
+    createSandboxPdfConverter: (...args) => mockCreateSandboxPdfConverter(...args),
     /* `processCodeOutput` derives the `textFormat` trust flag for
      * `IMongoFile` from this helper — Codex P1 review on PR #12934.
      * The mock returns 'text' for non-null extractor output and null
@@ -1354,6 +1357,14 @@ describe('Code Process', () => {
         await finalize();
 
         expect(mockExtractCodeArtifactText).toHaveBeenCalledTimes(1);
+        expect(mockCreateSandboxPdfConverter).toHaveBeenCalledWith(baseParams.req);
+        expect(mockExtractCodeArtifactText).toHaveBeenCalledWith(
+          expect.any(Buffer),
+          'data.xlsx',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          expect.any(String),
+          mockSandboxConverter,
+        );
         /* Update is conditional on `previewRevision` so an older render
          * can't overwrite a newer turn's record on cross-turn filename
          * reuse. The uuid mock returns the same value for every v4()

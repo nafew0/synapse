@@ -549,6 +549,7 @@ html, body { margin: 0; padding: 0; min-height: 100vh; background: var(--bg); co
  * caller falls through to the existing pipeline. Never throws.
  *
  * `extensionHint`: `docx` / `pptx` / `xlsx` / `odt` / `odp` / `ods` etc.
+ * `convert` defaults to the local `soffice`; pass the sandbox converter to run it remotely.
  *
  * Output-size guarantee: returns `null` if the embedded HTML would exceed
  * the 512 KB `attachment.text` cache cap. Base64 inflates by ~33% so the
@@ -559,12 +560,13 @@ export async function tryLibreOfficePreview(
   buffer: Buffer,
   extensionHint: string,
   outputCap: number,
+  convert: (buffer: Buffer, format: string) => Promise<Buffer> = convertOfficeToPdf,
 ): Promise<string | null> {
   if (!isLibreOfficeEnabledFor(extensionHint)) {
     return null;
   }
   try {
-    const pdf = await convertOfficeToPdf(buffer, extensionHint);
+    const pdf = await convert(buffer, extensionHint);
     const base64 = pdf.toString('base64');
     const maxScale = SPREADSHEET_FORMATS.has(extensionHint.toLowerCase())
       ? SPREADSHEET_MAX_PAGE_SCALE
