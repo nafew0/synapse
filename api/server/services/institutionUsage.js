@@ -67,11 +67,12 @@ async function resolveRange(tenantId, { start, end } = {}) {
   return { start: startDate, end: endDate, timezone: defaults.timezone };
 }
 
-function parsePagination({ limit, offset } = {}) {
+/** `maxLimit` is set by server code only (the bdren.ai report reads every row), never a query. */
+function parsePagination({ limit, offset, maxLimit = 100 } = {}) {
   const parsedLimit = Number.parseInt(String(limit ?? '25'), 10);
   const parsedOffset = Number.parseInt(String(offset ?? '0'), 10);
   return {
-    limit: Math.min(Math.max(Number.isNaN(parsedLimit) ? 25 : parsedLimit, 1), 100),
+    limit: Math.min(Math.max(Number.isNaN(parsedLimit) ? 25 : parsedLimit, 1), maxLimit),
     offset: Math.max(Number.isNaN(parsedOffset) ? 0 : parsedOffset, 0),
   };
 }
@@ -427,11 +428,21 @@ function idleMemberRow(user) {
  * range, then everyone who can sign in (active or suspended) with zero usage.
  * Former members and deleted accounts with usage in the range stay listed, so
  * the rows add up to the summary. One row per member keeps the set small enough
- * to search, sort and page in memory.
+ * to search, sort and page in memory. `activeOnly` leaves out the idle members.
  */
-async function listUsageByMember({ tenantId, start, end, limit, offset, query, labels }) {
+async function listUsageByMember({
+  tenantId,
+  start,
+  end,
+  limit,
+  offset,
+  maxLimit,
+  query,
+  labels,
+  activeOnly = false,
+}) {
   const range = await resolveRange(tenantId, { start, end });
-  const pagination = parsePagination({ limit, offset });
+  const pagination = parsePagination({ limit, offset, maxLimit });
   const Transaction = getTransactionModel();
   const search = typeof query === 'string' && query.trim() ? query.trim() : null;
   const regex = search ? new RegExp(escapeRegex(search), 'i') : null;
@@ -474,10 +485,12 @@ async function listUsageByMember({ tenantId, start, end, limit, offset, query, l
           },
         },
       ]),
-      models.User.find({ tenantId, ...visibleMembershipFilter() })
-        .select('_id name email username role membershipStatus')
-        .lean()
-        .exec(),
+      activeOnly
+        ? []
+        : models.User.find({ tenantId, ...visibleMembershipFilter() })
+            .select('_id name email username role membershipStatus')
+            .lean()
+            .exec(),
     ]),
   );
 
@@ -572,9 +585,9 @@ async function aggregateModelUsage({ tenantId, range, labels }) {
   return merged.filter((row) => row.totalCost > 0);
 }
 
-async function listUsageByModel({ tenantId, start, end, limit, offset, query, labels }) {
+async function listUsageByModel({ tenantId, start, end, limit, offset, maxLimit, query, labels }) {
   const range = await resolveRange(tenantId, { start, end });
-  const pagination = parsePagination({ limit, offset });
+  const pagination = parsePagination({ limit, offset, maxLimit });
   const merged = await aggregateModelUsage({ tenantId, range, labels });
 
   const search = typeof query === 'string' && query.trim() ? query.trim() : null;
