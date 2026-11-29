@@ -1,9 +1,9 @@
 import { Types } from 'mongoose';
+import { SystemRoles } from 'librechat-data-provider';
 import type { mongo } from 'mongoose';
 import type { IInstitution, IUser } from '@librechat/data-schemas';
 import type { HumanUserInput, ZitadelClient, ZitadelUser } from './zitadel';
 import { normalizeOpenIdIssuer } from '~/auth/openid';
-import { PLATFORM_ROLES } from '~/bdren/scope';
 
 export type MigratingUser = Pick<
   IUser,
@@ -18,11 +18,21 @@ export type MigratingUser = Pick<
   | 'tenantId'
   | 'twoFactorEnabled'
   | 'totpSecret'
-  | 'ssoMigratedAt'
-  | 'bdrenHoldTenantId'
-> & { _id: Types.ObjectId; openidId?: string | null };
+> &
+  SsoUserFields & { _id: Types.ObjectId; openidId?: string | null };
 
-type InstitutionRef = Pick<IInstitution, 'tenantId' | 'status' | 'bdrenOrganizationId'>;
+/** Fields the bdren.ai link adds to users; this release's schema does not declare them yet. */
+type SsoUserFields = { ssoMigratedAt?: Date; bdrenHoldTenantId?: string };
+
+/** Set by hand (or by synapse-admin once released) to the institution's bdren.ai organization id. */
+export type BdrenInstitutionLink = { bdrenOrganizationId?: string | null };
+
+type InstitutionRef = Pick<IInstitution, 'tenantId' | 'status'> & BdrenInstitutionLink;
+
+const PLATFORM_ROLES: ReadonlySet<string> = new Set<string>([
+  SystemRoles.ADMIN,
+  'PLATFORM_SUPERADMIN',
+]);
 
 export type UserStatus =
   | 'created'
@@ -304,8 +314,11 @@ function judgeExisting(
   return match.organizationId === organizationId ? null : 'email_in_other_organization';
 }
 
+/** The ZITADEL calls that only read users. */
+export type ZitadelUserReader = Pick<ZitadelClient, 'getUser' | 'findUsersByEmail'>;
+
 async function planIdentity(
-  zitadel: ZitadelClient,
+  zitadel: ZitadelUserReader,
   userId: string,
   email: string,
   organizationId: string,
@@ -325,6 +338,20 @@ async function planIdentity(
   }
   const reason = judgeExisting(matches[0], email, organizationId);
   return reason ? { kind: 'conflict', reason } : { kind: 'link', userId: matches[0].userId };
+}
+
+/** The ZITADEL user an unmigrated account would sign in as (its own id or a linkable account), without writing anything. */
+export async function findZitadelSubject(
+  zitadel: ZitadelUserReader,
+  userId: string,
+  email: string,
+  organizationId: string,
+): Promise<{ subject: string } | { missing: true } | { conflict: ConflictReason }> {
+  const plan = await planIdentity(zitadel, userId, normalizeEmail(email), organizationId);
+  if (plan.kind === 'conflict') {
+    return { conflict: plan.reason };
+  }
+  return plan.kind === 'create' ? { missing: true } : { subject: plan.userId };
 }
 
 /** After ZITADEL said "already exists": an earlier run's user, the same person by username, or a conflict. */

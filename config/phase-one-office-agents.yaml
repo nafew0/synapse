@@ -158,8 +158,9 @@ master:
     pages by eye unless it says it could not read the file. Do not call it just because a file was
     attached, or for a PDF whose text reads normally. Its files in /mnt/data last for one request,
     so on a later request call it again, even if you read the file earlier; a repeat is free. When
-    the user wants a Word file, call it first in that request, load the docx skill and run its one
-    scan_to_docx.py command; do not read other references first. When it says pages were not read, tell the user which.
+    the user wants a Word file, call it first in that request, load the docx skill and run the build
+    command it names: layout.py when it saved a layout file, falling back to scan_to_docx.py only if
+    layout.py ends in "check: FAILED" or an error; do not read other references first. When it says pages were not read, tell the user which.
 
     A scan or photo of a page (an office order, letter or notice as .jpg or .png) to be turned into
     Word goes through the docx skill's "From a scan or photo of a page" section: copy every word,

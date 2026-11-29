@@ -1,11 +1,14 @@
 import http from 'http';
 import { PDFDocument } from 'pdf-lib';
 import type { AddressInfo } from 'net';
-import type { DocumentReadDeps, DocumentReading } from './tool';
+import type { DocumentFile, DocumentReadDeps, DocumentReading } from './tool';
 import type { UnstructuredElement } from './types';
+import type { LayoutResult } from './layout';
 import { buildDocumentReadContext, createDocumentReadTool, isDocumentOcrAllowed } from './tool';
 import { createLimiter, createUnstructuredClient } from './client';
 import { elementsToMarkdown, mergePages } from './merge';
+import { readPdfPages } from '../scan/read';
+import { layoutUnits } from './layout';
 import { subsetPdf } from './pages';
 
 jest.mock('../scan/read', () => ({
@@ -446,6 +449,71 @@ describe('read_document', () => {
         file: expect.objectContaining({ file_id: pdf.file_id }),
       }),
     );
+  });
+
+  const plannedLayout = (plan: LayoutResult['plan'], costUsd = 0.002) =>
+    jest.fn(async (_file: DocumentFile, _buffer: Buffer, elements: UnstructuredElement[]) => ({
+      units: layoutUnits(elements),
+      plan,
+      model: 'openai/gpt-6-luna',
+      costUsd,
+      attempts: 1,
+    }));
+
+  it('puts the layout plan in the sandbox, names layout.py first and charges its cost once', async () => {
+    const planLayout = plannedLayout({ blocks: [{ type: 'text', refs: ['e0.l0'] }] });
+    const { reader, uploads, recordCharge } = build({ planLayout });
+    const { content, artifact } = await invoke(reader, 'photo.png');
+    await invoke(reader, 'photo.png');
+    expect(planLayout).toHaveBeenCalledTimes(1);
+    const layout = JSON.parse(uploads['document-fedcba65.layout.json']);
+    expect(layout.plan.blocks).toHaveLength(1);
+    expect(layout.units[0]).toMatchObject({ id: 'e0.l0', text: 'OCR title' });
+    expect(artifact?.files.map((f) => f.name)).toContain('document-fedcba65.layout.json');
+    expect(content).toContain(
+      'layout.py build document-fedcba65.layout.json document-fedcba65.elements.json <source file> /mnt/data/<name>.docx',
+    );
+    expect(content).toContain('"check: FAILED" or an error, run python3');
+    expect(content).toContain(
+      'Saved as /mnt/data/document-fedcba65.elements.json, /mnt/data/document-fedcba65.md, /mnt/data/document-fedcba65.layout.json for this request only',
+    );
+    expect(content).toContain('run this command, not scan_to_docx.py');
+    expect(recordCharge).toHaveBeenCalledTimes(1);
+    expect(recordCharge).toHaveBeenCalledWith(
+      expect.objectContaining({ pages: 2, visionCostUsd: 0.002 }),
+    );
+  });
+
+  it('rebuilds by the rules, but still charges the call, when the model gave no plan', async () => {
+    const { reader, uploads, recordCharge } = build({ planLayout: plannedLayout(null, 0.001) });
+    const { content } = await invoke(reader, 'photo.png');
+    expect(uploads['document-fedcba65.layout.json']).toBeUndefined();
+    expect(content).toContain('scan_to_docx.py document-fedcba65.elements.json');
+    expect(content).not.toContain('layout.py');
+    expect(recordCharge).toHaveBeenCalledWith(expect.objectContaining({ visionCostUsd: 0.001 }));
+  });
+
+  it('keeps the read when the layout call throws, and makes none for typed pages only', async () => {
+    const failing = jest.fn(async () => {
+      throw new Error('model down');
+    });
+    const { reader } = build({ planLayout: failing });
+    const { content } = await invoke(reader, 'photo.png');
+    expect(content).toContain('# OCR title');
+    expect(content).toContain('scan_to_docx.py');
+
+    (readPdfPages as jest.Mock).mockResolvedValueOnce({
+      texts: ['typed page one', 'typed page two', 'typed page three'],
+      kinds: ['text', 'text', 'text'],
+    });
+    const planLayout = plannedLayout({ blocks: [{ type: 'text' }] });
+    const { reader: typedReader, partition } = build({
+      planLayout,
+      readBytes: async () => threePagePdf(),
+    });
+    await invoke(typedReader, 'order.pdf');
+    expect(partition).not.toHaveBeenCalled();
+    expect(planLayout).not.toHaveBeenCalled();
   });
 
   it('does not charge when the service returns nothing', async () => {

@@ -1939,6 +1939,21 @@ export const documentOcrStructureSchema = z.object({
 
 export type TDocumentOcrStructureConfig = z.infer<typeof documentOcrStructureSchema>;
 
+/**
+ * A vision model that plans a scanned document's Word layout by citing the read lines, cells,
+ * tables and pictures by id; the sandbox builds the file from the plan. Off unless configured.
+ */
+export const documentOcrLayoutSchema = z.object({
+  apiUrl: z.string().default('https://openrouter.ai/api/v1'),
+  apiKey: z.string(),
+  model: z.string().default('openai/gpt-6-luna'),
+  timeoutMs: z.number().int().min(1000).default(90000),
+  /** Documents with more pages than this get no plan and are rebuilt by the rules. */
+  maxPages: z.number().int().min(1).default(10),
+});
+
+export type TDocumentOcrLayoutConfig = z.infer<typeof documentOcrLayoutSchema>;
+
 export const documentOcrSchema = z.object({
   apiUrl: z.string().default('https://transform.unstructured.io'),
   apiKey: z.string(),
@@ -1948,6 +1963,7 @@ export const documentOcrSchema = z.object({
   agents: z.array(z.string()).default([]),
   pricePerPageUsd: z.number().nonnegative().default(0.015),
   structure: documentOcrStructureSchema.optional(),
+  layout: documentOcrLayoutSchema.optional(),
 });
 
 export type TDocumentOcrConfig = z.infer<typeof documentOcrSchema>;
