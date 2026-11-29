@@ -837,10 +837,26 @@ function escapeHtml(input: string): string {
     .replace(/'/g, '&#39;');
 }
 
+const ODS_TYPE_MARKER = Buffer.from('application/vnd.oasis.opendocument.spreadsheet');
+const ODS_MARKER_WINDOW = 4096;
+
+/**
+ * The workbook's real format from its bytes, so LibreOffice is handed the right extension even
+ * for an extensionless upload. `.xls` is a CFB file; an `.ods` names its type in its stored
+ * `mimetype` or manifest entry near the start of the ZIP.
+ */
+export function workbookFormat(buffer: Buffer): 'xlsx' | 'xls' | 'ods' {
+  if (buffer.length >= 4 && buffer.readUInt32BE(0) === 0xd0cf11e0) {
+    return 'xls';
+  }
+  return buffer.subarray(0, ODS_MARKER_WINDOW).includes(ODS_TYPE_MARKER) ? 'ods' : 'xlsx';
+}
+
 /**
  * Convert a workbook buffer (`.xlsx`, `.xls`, `.ods`) to a sandboxed HTML
- * document. Each sheet is rendered as its own `<table>` and the document
- * carries a pure-CSS tab strip for sheet switching.
+ * document. When LibreOffice is enabled for the format, each sheet is shown as it prints, with
+ * its fills, fonts, borders and widths. Otherwise each sheet is rendered as its own `<table>`
+ * and the document carries a pure-CSS tab strip for sheet switching.
  *
  * Pre-flights ZIP-backed formats (`.xlsx`/`.ods`) through
  * `assertSafeZipSize` to reject zip bombs before SheetJS reaches them.
@@ -855,6 +871,10 @@ export async function excelSheetToHtml(buffer: Buffer): Promise<string> {
    * also avoids confusing yauzl errors leaking out as ZipBombError. */
   if (buffer.length >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b) {
     await assertSafeZipSize(buffer, { name: 'spreadsheet' });
+  }
+  const lo = await tryLibreOfficePreview(buffer, workbookFormat(buffer), OFFICE_HTML_OUTPUT_CAP);
+  if (lo) {
+    return lo;
   }
   const XLSX = await import('xlsx');
   const workbook = XLSX.read(buffer, { type: 'buffer' });
