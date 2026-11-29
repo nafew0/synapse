@@ -149,3 +149,34 @@ def test_the_build_command_exits_2_and_writes_a_report_when_a_check_fails(page, 
     assert code == 2
     assert result["passed"] is False
     assert any("e1.l0" in p for p in result["problems"])
+
+
+def test_the_build_command_takes_the_units_the_backend_numbered(page, tmp_path):
+    import json
+
+    from layout import main
+
+    layout = {
+        "units": [
+            {"id": "e0.l0", "kind": "line", "page": 1, "box": [100, 100, 900, 140], "text": "শিরোনাম"},
+            {"id": "e1", "kind": "table", "page": 1, "box": [100, 200, 900, 400], "rows": 2, "cols": 2},
+            {"id": "e1.r0c0", "kind": "cell", "page": 1, "box": [100, 200, 900, 400], "text": "ক্রমিক", "row": 0, "col": 0, "rowspan": 1, "colspan": 1},
+            {"id": "e1.r0c1", "kind": "cell", "page": 1, "box": [100, 200, 900, 400], "text": "টাকা", "row": 0, "col": 1, "rowspan": 1, "colspan": 1},
+            {"id": "e1.r1c0", "kind": "cell", "page": 1, "box": [100, 200, 900, 400], "text": "০১", "row": 1, "col": 0, "rowspan": 1, "colspan": 1},
+            {"id": "e1.r1c1", "kind": "cell", "page": 1, "box": [100, 200, 900, 400], "text": "৩০০/-", "row": 1, "col": 1, "rowspan": 1, "colspan": 1},
+        ],
+        "plan": {"blocks": [{"type": "text", "refs": ["e0.l0"]}, {"type": "table", "table": "e1", "header_rows": 1}], "omit": []},
+    }
+    layout_path = tmp_path / "doc.layout.json"
+    layout_path.write_text(json.dumps(layout, ensure_ascii=False), encoding="utf-8")
+    elements_path = tmp_path / "doc.elements.json"
+    elements_path.write_text("[]", encoding="utf-8")
+    out = tmp_path / "out.docx"
+    report = tmp_path / "report.json"
+    code = main(["build", str(layout_path), str(elements_path), str(page), str(out), "--report", str(report)])
+    problems = [p for p in json.loads(report.read_text(encoding="utf-8"))["problems"] if not p.startswith("validation")]
+    assert problems == []
+    assert code in (0, 2)
+    document = Document(out)
+    assert document.paragraphs[0].text == "শিরোনাম"
+    assert [[c.text for c in row.cells] for row in document.tables[0].rows] == [["ক্রমিক", "টাকা"], ["০১", "৩০০/-"]]

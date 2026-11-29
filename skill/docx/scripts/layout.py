@@ -1,7 +1,11 @@
 """Build a Word file from a layout spec that cites the reader's text instead of retyping it.
 
     python3 layout.py units <elements.json> <source pdf or image> > units.json
-    python3 layout.py build <spec.json> <elements.json> <source pdf or image> <out.docx> [--report r.json]
+    python3 layout.py build <layout.json> <elements.json> <source pdf or image> <out.docx> [--report r.json]
+
+read_document writes <name>.layout.json as {"units": [...], "plan": {...}}: the backend numbered the
+units and the vision model cited them. A bare plan ({"blocks": ...}) is also taken; its units are
+then numbered here from the elements.
 
 A model sees the page image and the numbered units (lines, table cells, pictures) and writes the
 spec: which units form a heading, paragraph, list or table, what sits side by side, and where to
@@ -530,12 +534,16 @@ def main(argv):
     if command == "build" and len(argv) == 7 and argv[5] == "--report":
         report_path, argv = argv[6], argv[:5]
     if command == "build" and len(argv) == 5:
-        spec = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
-        elements = json.loads(Path(argv[2]).read_text(encoding="utf-8"))
+        layout = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
         qa = Path(argv[4]).resolve().parent / "qa"
         pages = page_images(argv[3], qa)
-        with Image.open(pages[0]) as image:
-            unit_list = units(elements, image.size)
+        if isinstance(layout, dict) and isinstance(layout.get("plan"), dict) and isinstance(layout.get("units"), list):
+            spec, unit_list = layout["plan"], layout["units"]
+        else:
+            spec = layout
+            elements = json.loads(Path(argv[2]).read_text(encoding="utf-8"))
+            with Image.open(pages[0]) as image:
+                unit_list = units(elements, image.size)
         builder = Builder(spec, unit_list, pages, qa)
         builder.build(argv[4])
         problems = check(spec, unit_list, builder, argv[4])

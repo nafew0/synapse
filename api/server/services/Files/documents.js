@@ -6,6 +6,8 @@ const {
   bringDeferredCodeFile,
   createDocumentReadTool,
   isDocumentOcrAllowed,
+  createLayoutPlanner,
+  resolveLayoutOptions,
   createStructureLabeller,
   resolveStructureOptions,
   createUnstructuredClient,
@@ -93,12 +95,15 @@ async function createDocumentReader(req, agentId) {
       }
       return streamToBuffer(await getDownloadStream(req, file.filepath));
     },
+    planLayout: config.layout
+      ? createLayoutPlanner(resolveLayoutOptions(config.layout))
+      : undefined,
     labelStructure: config.structure
       ? createStructureLabeller(resolveStructureOptions(config.structure))
       : undefined,
     getCached: (hash) => cache.get(cacheKey(hash)),
     setCached: (hash, reading) => cache.set(cacheKey(hash), reading, Time.ONE_DAY * 7),
-    recordCharge: ({ file, pages, contentHash }) =>
+    recordCharge: ({ file, pages, contentHash, visionCostUsd }) =>
       db.createOcrTransaction({
         user: userId,
         tenantId: req.user.tenantId,
@@ -107,6 +112,7 @@ async function createDocumentReader(req, agentId) {
         contentHash,
         profile: config.profile,
         pricePerPageUsd: config.pricePerPageUsd,
+        visionCostUsd,
       }),
     copySource: async (file, bytes) => {
       try {
