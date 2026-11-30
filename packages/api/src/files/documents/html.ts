@@ -1,6 +1,8 @@
 import yauzl from 'yauzl';
 import { excelMimeTypes, megabyte } from 'librechat-data-provider';
 import { tryLibreOfficePreview } from './libreoffice';
+import { workbookGridHtml } from './grid';
+import { SHEET_MAX_ROWS } from './grid/model';
 import { assertSafeZipSize } from './zipSafety';
 import { previewChartTitles } from './charts';
 
@@ -16,7 +18,7 @@ const PPTX_MAX_SLIDES = 500;
 
 /** Per-sheet row cap for spreadsheet rendering. Above this we truncate with a
  *  visible banner so a 100k-row sheet doesn't blow the 512KB cache cap. */
-const SPREADSHEET_MAX_ROWS_PER_SHEET = 5_000;
+const SPREADSHEET_MAX_ROWS_PER_SHEET = SHEET_MAX_ROWS;
 
 /** Lazy-loaded `sanitize-html` module (commonjs interop). */
 let sanitizeHtmlModule: typeof import('sanitize-html') | null = null;
@@ -838,12 +840,17 @@ function escapeHtml(input: string): string {
 }
 
 /**
- * Convert a workbook buffer (`.xlsx`, `.xls`, `.ods`) to a sandboxed HTML
- * document. Each sheet is rendered as its own `<table>` and the document
- * carries a pure-CSS tab strip for sheet switching.
+ * Convert a workbook buffer (`.xlsx`, `.xls`, `.ods`) to a read-only, Excel-like grid page:
+ * column letters, row numbers, the workbook's fills, fonts, borders, widths, merges and frozen
+ * panes, and sheet tabs. `.xls`/`.ods` and unreadable `.xlsx` files get the same grid with
+ * values only. See `./grid` and `docs/excel-preview-plan.md`.
+ *
+ * The page is built by our own renderer, which escapes every piece of cell text and only emits
+ * checked style values, so it is not passed through `sanitizeOfficeHtml` (that would strip the
+ * grid's inline script and style classes).
  *
  * Pre-flights ZIP-backed formats (`.xlsx`/`.ods`) through
- * `assertSafeZipSize` to reject zip bombs before SheetJS reaches them.
+ * `assertSafeZipSize` to reject zip bombs before any reader reaches them.
  * `.xls` is a binary CFB format, not a ZIP — it doesn't have the
  * decompression-amplification attack surface, so the safety check is
  * skipped for it (yauzl would reject it as malformed anyway).
@@ -856,16 +863,7 @@ export async function excelSheetToHtml(buffer: Buffer): Promise<string> {
   if (buffer.length >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b) {
     await assertSafeZipSize(buffer, { name: 'spreadsheet' });
   }
-  const XLSX = await import('xlsx');
-  const workbook = XLSX.read(buffer, { type: 'buffer' });
-  const sheets = await renderWorkbookSheets(workbook, XLSX);
-  /* The per-sheet HTML from `sheet_to_html` is generally well-formed but we
-   * still sanitize it (defense in depth). The chrome (tab strip, banners) is
-   * our own code and doesn't need sanitization. */
-  const sanitizedSheets = await Promise.all(
-    sheets.map(async (s) => ({ ...s, html: await sanitizeOfficeHtml(s.html) })),
-  );
-  return renderSpreadsheetHtml(sanitizedSheets);
+  return workbookGridHtml(buffer, OFFICE_HTML_OUTPUT_CAP);
 }
 
 /* =============================================================================

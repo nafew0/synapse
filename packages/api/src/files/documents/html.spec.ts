@@ -268,34 +268,31 @@ describe('Office HTML producers', () => {
   });
 
   describe('excelSheetToHtml', () => {
-    test('renders all sheets of a multi-sheet workbook into the HTML document', async () => {
+    test('renders all sheets of a multi-sheet workbook as grid panels with tabs', async () => {
       const html = await excelSheetToHtml(readFixture('sample.xlsx'));
       expect(html).toMatch(/^<!DOCTYPE html>/);
-      // Each sheet name should appear as a tab label.
-      expect(html).toContain('Sheet One');
-      expect(html).toContain('Second Sheet');
-      // Cell values from both sheets should render.
+      expect(html).toContain('<label for="lc-t0">Sheet One</label>');
+      expect(html).toContain('<label for="lc-t1">Second Sheet</label>');
       expect(html).toContain('first');
       expect(html).toContain('Second');
-      // Tab strip uses pure-CSS radio inputs — verify the chrome wired up.
-      expect(html).toContain('lc-sheet-tab-radio');
-      expect(html).toContain('lc-sheet-panel-0');
-      expect(html).toContain('lc-sheet-panel-1');
+      expect(html).toContain('id="lc-p0"');
+      expect(html).toContain('id="lc-p1"');
+      expect(html).toContain('<th>A</th>');
     });
 
-    test('omits the tab strip when only one sheet is present', async () => {
+    test('shows an .xls workbook in the same grid, values only', async () => {
       const html = await excelSheetToHtml(readFixture('sample.xls'));
-      // Cell content should render even though there's no tab strip.
       expect(html).toContain('first');
-      expect(html).toContain('<table');
-      // Single sheet — no <nav class="lc-sheet-tabs">.
-      expect(html).not.toContain('class="lc-sheet-tabs"');
+      expect(html).toContain('<table data-cols="');
+      expect(html).toContain('<label for="lc-t0">');
+      expect(html).not.toContain('<label for="lc-t1">');
+      expect(html).not.toContain('.s0{');
     });
 
     test('renders ods workbooks the same way', async () => {
       const html = await excelSheetToHtml(readFixture('sample.ods'));
-      expect(html).toContain('Sheet One');
-      expect(html).toContain('Second Sheet');
+      expect(html).toContain('<label for="lc-t0">Sheet One</label>');
+      expect(html).toContain('<label for="lc-t1">Second Sheet</label>');
     });
   });
 
@@ -895,7 +892,7 @@ describe('Office HTML producers', () => {
       await expect(wordDocToHtml(bomb)).rejects.toThrow(ZipBombError);
     });
 
-    test('excelSheetToHtml rejects a zip-bomb XLSX before SheetJS touches it', async () => {
+    test('excelSheetToHtml rejects a zip-bomb XLSX before any reader touches it', async () => {
       const bomb = await buildBombArchive([
         { name: 'xl/worksheets/sheet1.xml', decompressedBytes: 50 * megabyte },
       ]);
