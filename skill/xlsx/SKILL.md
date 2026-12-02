@@ -47,6 +47,27 @@ It recalculates (writing only the computed values into your file), runs the calc
 
 Special cases live in reference files, read only when the task needs them: `references/charts.md` before adding or changing a chart, `references/finance.md` for a financial model or a statement built from a source document.
 
+## A table copied from a picture, scan or PDF
+
+A printed table often gives one record several lines: one serial and one university over two
+rows, one for each person. Keep that shape. Splitting it into independent rows, each repeating
+or missing the shared value, is not what the paper shows.
+
+- **A cell that spans rows on the paper becomes one merged range.** Write its value once, in the
+  record's first row, then merge it down over the record's rows: `ws.merge_cells(start_row=r,
+  start_column=c, end_row=r + n - 1, end_column=c)`. Do the same for a header that spans
+  columns. Never repeat the value in each row, and never leave the rows below it empty and
+  unmerged.
+- **Give a merged cell `Alignment(vertical="center", wrap_text=True)`** and put a thin border on
+  every cell of the range, so the record reads as one block.
+- **Read spans from the reader's HTML when there is one.** In `text_as_html`, `rowspan="2"` and
+  `colspan="2"` are the spans; in a photo, a cell with no line under it runs on into the next
+  row.
+- **Count the records before you deliver.** The number of merged serial ranges must match the
+  serials on the paper, and every record must cover as many rows as it does there.
+- **Split a record into plain rows only when the user asks** for one row per person, for
+  example to sort or filter. Then repeat the shared value in every row, never leave it blank.
+
 ## Editing a user's workbook
 
 A file the user gave you is usually a form they depend on. Change only what they asked for, and
