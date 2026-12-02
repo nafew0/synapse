@@ -1949,7 +1949,9 @@ export const documentOcrLayoutSchema = z.object({
   model: z.string().default('openai/gpt-6-luna'),
   timeoutMs: z.number().int().min(1000).default(90000),
   /** Documents with more pages than this get no plan and are rebuilt by the rules. */
-  maxPages: z.number().int().min(1).default(10),
+  maxPages: z.number().int().min(1).default(50),
+  /** Pages sent to the model in one call; a longer document is planned in batches. */
+  pagesPerCall: z.number().int().min(1).default(5),
 });
 
 export type TDocumentOcrLayoutConfig = z.infer<typeof documentOcrLayoutSchema>;

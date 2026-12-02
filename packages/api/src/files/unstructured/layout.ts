@@ -13,6 +13,8 @@ const axios = createAxiosInstance();
 const GRID = 1000;
 const MAX_TOKENS = 32000;
 const ATTEMPTS = 2;
+/** Batches asked at once for a long document. */
+const BATCHES_AT_ONCE = 3;
 const PICTURE_TYPES: ReadonlySet<string> = new Set(['Image', 'Picture', 'Figure']);
 
 export interface LayoutOptions {
@@ -21,7 +23,10 @@ export interface LayoutOptions {
   apiKey: string;
   model: string;
   timeoutMs: number;
+  /** Documents with more pages than this get no plan and are rebuilt by the rules. */
   maxPages: number;
+  /** Pages sent in one call; a longer document is planned in batches of this many pages. */
+  pagesPerCall: number;
 }
 
 type Box = [number, number, number, number];
@@ -82,7 +87,10 @@ export interface LayoutResult {
   model: string;
   /** OpenRouter's reported cost of every attempt, failed ones included. */
   costUsd: number;
+  /** The most attempts any one call needed. */
   attempts: number;
+  /** Calls made: one per batch of pages. */
+  calls: number;
 }
 
 interface TableCell {
@@ -113,7 +121,8 @@ Return a JSON spec, top to bottom in reading order:
   when the reader's grid is wrong, give "rows" of cells instead, each cell citing its units, with
   rowspan/colspan and header.
 - "picture": "kind" one of logo, signature, stamp, handwriting, figure. For a reader picture unit, cite
-  it: {"type": "picture", "ref": "e0", "kind": "logo"}. Otherwise give "page" (1 = first image) and
+  it: {"type": "picture", "ref": "e0", "kind": "logo"}. Otherwise give "page" (the page number, as the
+  units' p numbers give it) and
   "box_2d" [ymin, xmin, ymax, xmax] on a 0-1000 grid, drawn tight around the ink. A signature or a
   handwritten note is a picture; do not also cite its read text, put that unit in "omit".
 - "row": blocks side by side, as printed (a signature beside an addressee, a memo number beside a
@@ -326,6 +335,7 @@ async function ask(
   images: Buffer[],
   listing: string,
   options: LayoutOptions,
+  batch?: string,
 ): Promise<{ plan: LayoutPlan | null; cost: number }> {
   const { data } = await axios.post<ChatReply>(
     `${options.apiUrl.replace(/\/$/, '')}/chat/completions`,
@@ -342,7 +352,7 @@ async function ask(
               type: 'image_url',
               image_url: { url: `data:image/jpeg;base64,${image.toString('base64')}` },
             })),
-            { type: 'text', text: `Units:\n${listing}` },
+            { type: 'text', text: `${batch ? `${batch}\n\n` : ''}Units:\n${listing}` },
           ],
         },
       ],
@@ -360,10 +370,182 @@ async function ask(
 const pageCount = (elements: UnstructuredElement[]): number =>
   Math.max(1, ...elements.map((element) => element.metadata?.page_number ?? 1));
 
+interface Batch {
+  first: number;
+  last: number;
+}
+
+/** First and last page of each element: a table the reader joined across pages has one box per page. */
+function pageSpans(elements: UnstructuredElement[]): Batch[] {
+  return elements.map((element) => {
+    const first = element.metadata?.page_number ?? 1;
+    const coordinates: unknown = element.metadata?.coordinates;
+    const extra = Array.isArray(coordinates) ? Math.max(coordinates.length - 1, 0) : 0;
+    return { first, last: first + extra };
+  });
+}
+
 /**
- * Asks the vision model for the document's layout plan, once more if the first answer is not a
- * usable plan. Never throws: a failed or skipped call gives a null plan, and the sandbox then
- * rebuilds by its rules.
+ * Pages in runs of `size`. A run is stretched to the last page of any element that starts in it,
+ * so a table the reader joined across pages is planned in one call, with all its rows.
+ */
+export function batchesOf(pages: number, size: number, spans: Batch[] = []): Batch[] {
+  const batches: Batch[] = [];
+  let first = 1;
+  while (first <= pages) {
+    let last = Math.min(first + Math.max(1, size) - 1, pages);
+    let reach = last;
+    do {
+      last = reach;
+      reach = Math.min(
+        Math.max(
+          last,
+          ...spans
+            .filter((span) => span.first <= last && span.first >= first)
+            .map((span) => span.last),
+        ),
+        pages,
+      );
+    } while (reach > last);
+    batches.push({ first, last });
+    first = last + 1;
+  }
+  return batches;
+}
+
+/** What a batch's call is told about where its pages sit in the document. */
+function batchNote({ first, last }: Batch, pages: number): string | undefined {
+  if (first === 1 && last === pages) {
+    return undefined;
+  }
+  const where = `These images are pages ${first} to ${last} of a ${pages}-page document; lay out only these pages.`;
+  return first === 1
+    ? where
+    : `${where} Do not start with a page_break. If the first table on page ${first} continues a table from page ${first - 1}, give that table block "continues": true and name the heading rows the scan repeats in "drop_rows".`;
+}
+
+type Block = Record<string, unknown>;
+
+function asList(value: unknown): unknown[] {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  return value == null ? [] : [value];
+}
+
+/** A table that goes on from the last batch joins it, when both cite the reader's tables whole. */
+function joinTable(previous: Block | undefined, next: Block): Block | null {
+  if (previous?.type !== 'table' || next.type !== 'table' || next.continues !== true) {
+    return null;
+  }
+  if (!previous.table || !next.table) {
+    return null;
+  }
+  return {
+    ...previous,
+    table: [...asList(previous.table), ...asList(next.table)],
+    drop_rows: [...asList(previous.drop_rows), ...asList(next.drop_rows)],
+  };
+}
+
+/**
+ * A table the model said continues, with nothing before it to join: its heading rows are the only
+ * ones it has, so they stay.
+ */
+function standalone(block: Block): Block {
+  if (block.continues !== true) {
+    return block;
+  }
+  const { continues: _continues, drop_rows: _dropRows, ...rest } = block;
+  return rest;
+}
+
+/** The batches' plans as one plan, in page order: a page break between batches, or a table joined across them. */
+export function joinPlans(plans: LayoutPlan[]): LayoutPlan {
+  const blocks: Block[] = [];
+  const omit: Block[] = [];
+  plans.forEach((plan, index) => {
+    const own = plan.blocks.filter(
+      (block, at) => !(index > 0 && at === 0 && block.type === 'page_break'),
+    );
+    let last = blocks.length - 1;
+    while (last >= 0 && blocks[last].type === 'page_break') {
+      last--;
+    }
+    const joined = index > 0 && own[0] ? joinTable(blocks[last], own[0]) : null;
+    if (joined) {
+      blocks.splice(last, blocks.length - last, joined, ...own.slice(1));
+    } else {
+      if (index > 0) {
+        blocks.push({ type: 'page_break' });
+      }
+      blocks.push(...own.map((block, at) => (at === 0 ? standalone(block) : block)));
+    }
+    omit.push(...(plan.omit ?? []));
+  });
+  return { blocks, omit };
+}
+
+/** One batch's plan, asking once more if the first answer is not a usable plan. */
+async function planBatch({
+  batch,
+  pages,
+  units,
+  render,
+  options,
+}: {
+  batch: Batch;
+  pages: number;
+  units: LayoutUnit[];
+  render: RenderPage;
+  options: LayoutOptions;
+}): Promise<{ plan: LayoutPlan | null; costUsd: number; attempts: number }> {
+  const numbers = Array.from({ length: batch.last - batch.first + 1 }, (_, i) => batch.first + i);
+  const images = await Promise.all(numbers.map((page) => render(page)));
+  const listing = unitListing(
+    units.filter((unit) => unit.page >= batch.first && unit.page <= batch.last),
+  );
+  const note = batchNote(batch, pages);
+  let costUsd = 0;
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+    try {
+      const answer = await ask(images, listing, options, note);
+      costUsd += answer.cost;
+      if (answer.plan) {
+        return { plan: answer.plan, costUsd, attempts: attempt };
+      }
+      logger.warn(
+        `[read_document] layout call ${attempt} for pages ${batch.first}-${batch.last} gave no usable plan`,
+      );
+    } catch (error) {
+      logger.warn(
+        `[read_document] layout call ${attempt} for pages ${batch.first}-${batch.last} failed`,
+        error,
+      );
+    }
+  }
+  return { plan: null, costUsd, attempts: ATTEMPTS };
+}
+
+/** Runs the tasks with at most `limit` running at once, keeping their order. */
+async function inTurns<T>(tasks: (() => Promise<T>)[], limit: number): Promise<T[]> {
+  const results: T[] = new Array(tasks.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < tasks.length) {
+      const index = next++;
+      results[index] = await tasks[index]();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
+  return results;
+}
+
+/**
+ * Asks the vision model for the document's layout plan, in batches of pages for a long document.
+ * Never throws: a failed or skipped call gives a null plan, and the sandbox then rebuilds by its
+ * rules. One batch without a plan leaves the whole document to the rules, since a Word file
+ * cannot mix the two.
  */
 export async function planLayout({
   elements,
@@ -380,28 +562,22 @@ export async function planLayout({
     return null;
   }
   const units = layoutUnits(elements);
-  let images: Buffer[];
+  const batches = batchesOf(pages, options.pagesPerCall, pageSpans(elements));
+  let answers: Awaited<ReturnType<typeof planBatch>>[];
   try {
-    images = await Promise.all(Array.from({ length: pages }, (_, page) => render(page + 1)));
+    answers = await inTurns(
+      batches.map((batch) => () => planBatch({ batch, pages, units, render, options })),
+      BATCHES_AT_ONCE,
+    );
   } catch (error) {
     logger.warn('[read_document] layout call: the pages could not be drawn', error);
     return null;
   }
-  const listing = unitListing(units);
-  let costUsd = 0;
-  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
-    try {
-      const answer = await ask(images, listing, options);
-      costUsd += answer.cost;
-      if (answer.plan) {
-        return { units, plan: answer.plan, model: options.model, costUsd, attempts: attempt };
-      }
-      logger.warn(`[read_document] layout call ${attempt} gave no usable plan`);
-    } catch (error) {
-      logger.warn(`[read_document] layout call ${attempt} failed`, error);
-    }
-  }
-  return { units, plan: null, model: options.model, costUsd, attempts: ATTEMPTS };
+  const costUsd = answers.reduce((sum, answer) => sum + answer.costUsd, 0);
+  const attempts = Math.max(...answers.map((answer) => answer.attempts));
+  const plans = answers.map((answer) => answer.plan);
+  const plan = plans.every((one): one is LayoutPlan => one != null) ? joinPlans(plans) : null;
+  return { units, plan, model: options.model, costUsd, attempts, calls: batches.length };
 }
 
 export const resolveLayoutOptions = (config: TDocumentOcrLayoutConfig): LayoutOptions => ({
@@ -410,6 +586,7 @@ export const resolveLayoutOptions = (config: TDocumentOcrLayoutConfig): LayoutOp
   model: config.model,
   timeoutMs: config.timeoutMs,
   maxPages: config.maxPages,
+  pagesPerCall: config.pagesPerCall,
 });
 
 const isPdfFile = (file: DocumentFile): boolean =>
@@ -429,7 +606,7 @@ export function createLayoutPlanner(options: LayoutOptions): LayoutPlanner {
     const result = await planLayout({ elements, render, options });
     if (result) {
       logger.info(
-        `[read_document] layout call: ${options.model}, ${result.costUsd.toFixed(4)} USD, ${((Date.now() - started) / 1000).toFixed(1)} s, attempts ${result.attempts}, ${result.plan ? `${result.plan.blocks.length} blocks` : 'no plan'}`,
+        `[read_document] layout call: ${options.model}, ${result.costUsd.toFixed(4)} USD, ${((Date.now() - started) / 1000).toFixed(1)} s, ${result.calls} calls, attempts ${result.attempts}, ${result.plan ? `${result.plan.blocks.length} blocks` : 'no plan'}`,
       );
     }
     return result;

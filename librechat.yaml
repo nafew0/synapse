@@ -365,7 +365,8 @@ documentOcr:
   # layout:
   #   apiKey: '${OPENROUTER_KEY}'
   #   model: 'openai/gpt-6-luna'
-  #   maxPages: 10
+  #   maxPages: 50       # longer documents are rebuilt by the rules
+  #   pagesPerCall: 5    # a longer document is planned in batches of this many pages
 
 speech:
   stt:

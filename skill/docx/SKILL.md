@@ -73,7 +73,7 @@ When its note names `layout.py` and a `document-<id>.layout.json` (the page layo
 cd /mnt/data && python3 /mnt/data/skills/docx/scripts/layout.py build document-<id>.layout.json document-<id>.elements.json <source file> /mnt/data/<name>.docx
 ```
 
-It copies every word and number as read. "check: passed" means deliver the file as it is. Never edit the layout file. If it ends in "check: FAILED" or an error, run the rules-based rebuild below with the same file name; it replaces the file.
+It copies every word and number as read. "check: passed" means deliver the file as it is, whatever "note:" or "layout:" lines come before it: they record what the script put right and where a block sits differently from the scan, and need nothing from you. Never edit the layout file. If it ends in "check: FAILED" or an error, run the rules-based rebuild below with the same file name; it replaces the file.
 
 Otherwise run the one command, then read its comparison image:
 
