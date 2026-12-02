@@ -2590,6 +2590,7 @@
   "com_ui_file_image": "Image",
   "com_ui_file_transcribed": "Transcribed",
   "com_ui_file_recognized": "text recognised",
+  "com_ui_file_slow_preparation": "Still preparing \"{{0}}\". Large or scanned files can take a few minutes. You can keep writing your message.",
   "com_ui_file_stage_uploading": "Uploading…",
   "com_ui_file_stage_reading": "Reading…",
   "com_ui_file_stage_recognizing": "Recognising text…",
