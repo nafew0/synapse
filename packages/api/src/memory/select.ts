@@ -1,9 +1,17 @@
-/** Memory keys sent with every message: small, and they shape almost every reply. */
+/** Memory keys sent with every message: small, and they shape almost every reply.
+ *  Name, role and workplace sign every email and letter, so they are always sent. */
 export const CORE_MEMORY_KEYS: readonly string[] = [
   'personal_info',
+  'identity',
+  'profile',
+  'work_info',
   'preferences',
   'communication_style',
 ];
+
+/** Saved memory up to this many characters (about 400 tokens) is sent whole:
+ *  filtering only pays off once there is a lot of it. */
+export const FULL_MEMORY_CHARS = 1600;
 
 /** Words that point a message at a key even when its saved facts use other words. */
 const KEY_CUES: Readonly<Record<string, readonly string[]>> = {
@@ -166,25 +174,37 @@ export interface MemorySelection {
   total: number;
 }
 
+const totalChars = (valuesByKey: ReadonlyMap<string, string>): number => {
+  let chars = 0;
+  for (const value of valuesByKey.values()) {
+    chars += value.length;
+  }
+  return chars;
+};
+
 /**
- * Picks the saved facts worth sending with a message: every fact under the core
- * keys, plus facts under other keys that share a word with the user's recent
- * messages or whose key the messages point at. A question about what is
- * remembered gets every fact.
+ * Picks the saved facts worth sending with a message. Small saved memory is sent
+ * whole. Otherwise: every fact under the core keys, plus facts under other keys
+ * that share a word with the user's recent messages or whose key the messages
+ * point at. A question about what is remembered gets every fact.
  */
 export function selectMemoriesForMessage({
   valuesByKey,
   messages,
   coreKeys = CORE_MEMORY_KEYS,
+  fullChars = FULL_MEMORY_CHARS,
 }: {
   valuesByKey: ReadonlyMap<string, string>;
   /** The user's latest messages, newest last */
   messages: readonly string[];
   coreKeys?: readonly string[];
+  /** Saved memory at or under this many characters is sent whole */
+  fullChars?: number;
 }): MemorySelection {
   const messageText = messages.join('\n').toLowerCase();
   const messageStems = stemsOf(messageText);
-  const wantsEverything = ABOUT_ME.some((phrase) => messageText.includes(phrase));
+  const wantsEverything =
+    totalChars(valuesByKey) <= fullChars || ABOUT_ME.some((phrase) => messageText.includes(phrase));
   const selected: string[] = [];
   let total = 0;
 
@@ -230,6 +250,7 @@ export function memoryTextForPrompt({
   memories,
   keyed,
   recentMessages,
+  fullChars,
 }: {
   memories?: {
     withKeys?: string;
@@ -238,6 +259,7 @@ export function memoryTextForPrompt({
   };
   keyed: boolean;
   recentMessages: readonly string[];
+  fullChars?: number;
 }): PromptMemoryText {
   if (!memories) {
     return { partial: false, hasSaved: false };
@@ -249,6 +271,7 @@ export function memoryTextForPrompt({
   const { text, shown, total } = selectMemoriesForMessage({
     valuesByKey: memories.valuesByKey,
     messages: recentMessages,
+    fullChars,
   });
   return { text: text || undefined, partial: shown < total, hasSaved: total > 0 };
 }
