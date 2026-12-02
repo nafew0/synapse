@@ -65,7 +65,17 @@ Every tool call spends part of a fixed step budget for the whole request. A run 
 
 ## From a scan or photo of a page
 
-When `read_document` has saved `document-<id>.elements.json` for this request, do not read any reference or transcribe. Run the one command, then read its comparison image:
+When `read_document` has saved `document-<id>.elements.json` for this request, do not read any reference or transcribe.
+
+When its note names `layout.py` and a `document-<id>.layout.json` (the page layout planned from the scan), run that command first:
+
+```bash
+cd /mnt/data && python3 /mnt/data/skills/docx/scripts/layout.py build document-<id>.layout.json document-<id>.elements.json <source file> /mnt/data/<name>.docx
+```
+
+It copies every word and number as read. "check: passed" means deliver the file as it is. Never edit the layout file. If it ends in "check: FAILED" or an error, run the rules-based rebuild below with the same file name; it replaces the file.
+
+Otherwise run the one command, then read its comparison image:
 
 ```bash
 cd /mnt/data && python3 /mnt/data/skills/docx/scripts/scan_to_docx.py document-<id>.elements.json <source file> /mnt/data/<name>.docx

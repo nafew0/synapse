@@ -69,6 +69,8 @@ export interface OcrTransactionData {
   contentHash: string;
   profile: string;
   pricePerPageUsd: number;
+  /** What the vision model's calls on this read cost, added to the page price. */
+  visionCostUsd?: number;
   now?: Date;
 }
 
@@ -760,9 +762,10 @@ export function createTransactionMethods(
     contentHash,
     profile,
     pricePerPageUsd,
+    visionCostUsd = 0,
     now = new Date(),
   }: OcrTransactionData): Promise<void> {
-    const costUsd = pages * pricePerPageUsd;
+    const costUsd = pages * pricePerPageUsd + visionCostUsd;
     const modelKey = `unstructured/parse-${profile}`;
     const day = now.toISOString().slice(0, 10);
     try {
@@ -772,6 +775,7 @@ export function createTransactionMethods(
         fileId,
         pages,
         costUsd,
+        ...(visionCostUsd > 0 ? { visionCostUsd } : {}),
         tokenType: 'credits',
         tokenValue: -Math.round(costUsd * OCR_CREDITS_PER_USD),
         context: 'ocr',
