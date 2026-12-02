@@ -9,7 +9,7 @@ const memories = new Map([
 ]);
 
 const select = (...messages: string[]) =>
-  selectMemoriesForMessage({ valuesByKey: memories, messages });
+  selectMemoriesForMessage({ valuesByKey: memories, messages, fullChars: 0 });
 
 describe('selectMemoriesForMessage', () => {
   it('always sends the core facts', () => {
@@ -17,10 +17,10 @@ describe('selectMemoriesForMessage', () => {
     expect(text).toContain("The user's name is Imtiaz.");
     expect(text).toContain('born on 5 March 1995');
     expect(text).toContain('short answers in Bangla');
-    expect(text).not.toContain('BUET');
+    expect(text).toContain('BUET');
     expect(text).not.toContain('thesis');
     expect(text).not.toContain('photography');
-    expect(shown).toBe(3);
+    expect(shown).toBe(4);
     expect(total).toBe(6);
   });
 
@@ -31,12 +31,12 @@ describe('selectMemoriesForMessage', () => {
 
   it('adds a key the message points at by its cue words', () => {
     expect(select('Help me plan my research').text).toContain('MSc thesis');
-    expect(select('Write an email to my department head').text).toContain('BUET');
+    expect(select('What are your hobbies?').text).toContain('photography');
   });
 
   it('understands Bangla cue words and inflected words', () => {
     expect(select('আমার গবেষণার জন্য একটি পরিকল্পনা দাও').text).toContain('MSc thesis');
-    expect(select('আমার বিশ্ববিদ্যালয়ের ছুটির নোটিশ লিখে দাও').text).toContain('BUET');
+    expect(select('আমার প্রজেক্টের অগ্রগতি লিখে দাও').text).toContain('MSc thesis');
   });
 
   it('sends everything when the user asks what is remembered', () => {
@@ -52,6 +52,32 @@ describe('selectMemoriesForMessage', () => {
 
   it('numbers the facts one per line', () => {
     expect(select('Hello').text.split('\n')[0]).toBe("1. The user's name is Imtiaz.");
+  });
+
+  it('sends small saved memory whole', () => {
+    const { shown, total } = selectMemoriesForMessage({
+      valuesByKey: memories,
+      messages: ['What is 17 times 23?'],
+    });
+    expect(shown).toBe(total);
+  });
+
+  it('sends a custom identity key with a Bangla request about a new job (prod 2026-12-02)', () => {
+    const saved = new Map([
+      ['personal_info', "The user is 25 years old. The user's date of birth is 19th December."],
+      [
+        'identity',
+        'I am Imtiaz Ahammed. Currently working as a System Engineer (Innovation) at BdREN.',
+      ],
+    ]);
+    const message =
+      'আমি বিডি রেনের নতুন জয়েন করেছি, আমি পাশে থেকে কাজ করতে চাই, আমি কাকে মেইল করব এবং কীভাবে মেইল করব এবং ইমেইলটা আমাকে কম্পোস্ট করে দাও।';
+    expect(selectMemoriesForMessage({ valuesByKey: saved, messages: [message] }).text).toContain(
+      'System Engineer (Innovation)',
+    );
+    expect(
+      selectMemoriesForMessage({ valuesByKey: saved, messages: [message], fullChars: 0 }).text,
+    ).toContain('Imtiaz Ahammed');
   });
 
   it('returns nothing when nothing is saved', () => {
@@ -71,9 +97,10 @@ describe('memoryTextForPrompt', () => {
       memories: formatted,
       keyed: false,
       recentMessages: ['What is 17 times 23?'],
+      fullChars: 0,
     });
     expect(result.text).toContain('Imtiaz');
-    expect(result.text).not.toContain('BUET');
+    expect(result.text).not.toContain('photography');
     expect(result.partial).toBe(true);
     expect(result.hasSaved).toBe(true);
   });
