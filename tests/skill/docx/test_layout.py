@@ -11,7 +11,7 @@ pytest.importorskip("docx")
 from PIL import Image  # noqa: E402
 from docx import Document  # noqa: E402
 
-from layout import Builder, check, units  # noqa: E402
+from layout import Builder, arrange, check, placement_problems, unit_places, units  # noqa: E402
 
 
 def line(text, x0=100, y0=100, x1=900, y1=140):
@@ -230,3 +230,58 @@ def test_a_handwriting_box_drawn_over_print_is_read_the_other_way_or_left_out(pa
     on_print = build_with([295, 160, 335, 300])
     assert on_print.pictures == 0
     assert any("left out" in note for note in on_print.notes)
+
+
+def picture(x0, y0, x1, y1):
+    element = line("", x0, y0, x1, y1)
+    element["type"] = "Image"
+    return element
+
+
+def places_of(elements):
+    unit_list = units(elements, (1000, 1400))
+    lines = {u["id"]: (1, u["box"]) for u in unit_list if u["kind"] == "line"}
+    return unit_places(unit_list, lines)
+
+
+def test_a_logo_the_plan_stacked_above_the_heading_beside_it_goes_beside_it():
+    elements = [picture(80, 50, 200, 150), line("বাংলাদেশ মেরিটাইম বিশ্ববিদ্যালয়", 260, 80, 800, 120), line("অফিস আদেশ", 340, 300, 540, 340)]
+    spec = {"blocks": [
+        {"type": "picture", "ref": "e0", "kind": "logo"},
+        {"type": "text", "refs": ["e1.l0"], "role": "title", "align": "center"},
+        {"type": "text", "refs": ["e2.l0"]},
+    ]}
+    arranged, notes = arrange(spec, places_of(elements))
+    row = arranged["blocks"][0]
+    assert row["type"] == "row"
+    assert [c["blocks"][0].get("ref") or c["blocks"][0]["refs"][0] for c in row["columns"]] == ["e0", "e1.l0"]
+    assert row["columns"][0]["width"] < row["columns"][1]["width"]
+    assert arranged["blocks"][1] == {"type": "text", "refs": ["e2.l0"], "align": "center"}
+    assert any("side by side" in n for n in notes) and any("aligned" in n for n in notes)
+    assert placement_problems(arranged, places_of(elements)) == []
+
+
+def test_text_already_aligned_or_printed_under_a_picture_is_left_as_planned():
+    elements = [picture(400, 50, 600, 150), line("শিরোনাম", 100, 200, 900, 240)]
+    spec = {"blocks": [{"type": "picture", "ref": "e0", "kind": "logo"}, {"type": "text", "refs": ["e1.l0"], "align": "left"}]}
+    arranged, notes = arrange(spec, places_of(elements))
+    assert arranged["blocks"] == spec["blocks"]
+    assert notes == []
+
+
+def test_blocks_placed_unlike_the_scan_are_reported_without_failing():
+    elements = [
+        line("স্মারক নং ৯১৬৮", 100, 100, 400, 140), line("তারিখ: ১৬/০৯/২০২৬", 600, 100, 900, 140),
+        line("উপরের লাইন", 100, 200, 900, 240), line("নিচের লাইন", 100, 400, 900, 440),
+        line("মাঝখানে", 400, 600, 600, 640),
+    ]
+    spec = {"blocks": [
+        {"type": "text", "refs": ["e0.l0"]}, {"type": "text", "refs": ["e1.l0"], "align": "right"},
+        {"type": "text", "refs": ["e3.l0"]}, {"type": "text", "refs": ["e2.l0"]},
+        {"type": "text", "refs": ["e4.l0"], "align": "left"},
+    ]}
+    problems = placement_problems(spec, places_of(elements))
+    assert any("side by side" in p and "e0.l0" in p and "e1.l0" in p for p in problems)
+    assert any("e2.l0 is printed above" in p for p in problems)
+    assert any("e4.l0 is center-aligned on the scan but placed left" in p for p in problems)
+    assert len(problems) == 3
