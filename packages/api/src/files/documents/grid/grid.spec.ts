@@ -7,7 +7,7 @@ import { applyTint, readThemePalette, resolveColor } from './colors';
 import { createFormatter } from './format';
 import { readGrid, workbookGridHtml } from './index';
 import { buildSheet } from './sheet';
-import { renderGrid } from './render';
+import { renderGrid, withFiller } from './render';
 
 type Ssf = Parameters<typeof createFormatter>[0];
 
@@ -183,7 +183,7 @@ describe('readGrid and renderGrid', () => {
     expect(sheet.frozenColumns).toBe(1);
 
     const html = renderGrid(book);
-    expect(html).toContain('<table data-cols="1,3">');
+    expect(html).toContain('<table data-cols="1,3,4,5,');
     expect(html).toContain('<th>A</th><th>C</th>');
     expect(html).toContain('colspan="2"');
     expect(html).toContain('#lc-p0 .z1>td{position:sticky;top:20px');
@@ -287,6 +287,53 @@ describe('readGrid and renderGrid', () => {
 
   it('rejects a file no reader can open, so the caller shows no preview', async () => {
     await expect(readGrid(Buffer.from('PK\u0003\u0004 not a workbook'))).rejects.toThrow();
+  });
+});
+
+describe('withFiller', () => {
+  const sheet = (rows: number, columns: number, totalRows?: number) => ({
+    name: 'Data',
+    columns: Array.from({ length: columns }, (_, i) => ({ index: i + 1, width: 100 })),
+    rows: Array.from({ length: rows }, (_, i) => ({
+      index: i + 1,
+      height: 20,
+      cells: Array.from({ length: columns }, (_, c) => ({
+        column: c + 1,
+        text: 'x',
+        kind: 'text' as const,
+        style: -1,
+      })),
+    })),
+    frozenRows: 0,
+    frozenColumns: 0,
+    ...(totalRows ? { totalRows } : {}),
+  });
+
+  it('runs a small sheet on to column Z and row 100, as an empty Excel sheet does', () => {
+    const filled = withFiller(sheet(23, 6));
+
+    expect(filled.columns[filled.columns.length - 1].index).toBeGreaterThanOrEqual(26);
+    expect(filled.columns.reduce((sum, c) => sum + c.width, 0)).toBeGreaterThanOrEqual(1920);
+    expect(filled.rows).toHaveLength(100);
+    expect(filled.rows[99].index).toBe(100);
+    expect(filled.rows[0].cells).toHaveLength(filled.columns.length);
+    expect(filled.rows[0].cells[6]).toEqual({ column: 7, text: '', kind: 'empty', style: -1 });
+  });
+
+  it('adds a margin of empty rows after a long sheet, and none after a cut one', () => {
+    expect(withFiller(sheet(300, 30)).rows).toHaveLength(320);
+    expect(withFiller(sheet(300, 30, 9000)).rows).toHaveLength(300);
+  });
+
+  it('draws an empty sheet as an empty grid', async () => {
+    const buffer = await workbookBuffer((book) => {
+      book.addWorksheet('Blank');
+    });
+
+    const html = renderGrid(await readGrid(buffer));
+
+    expect(html).toContain('<th>Z</th>');
+    expect(html).toContain('<th>100</th>');
   });
 });
 
