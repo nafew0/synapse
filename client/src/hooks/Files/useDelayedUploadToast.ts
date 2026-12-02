@@ -6,13 +6,12 @@ import { useLocalize } from '~/hooks';
 
 const UPLOAD_BASE_DELAY_MS = 5000;
 const UPLOAD_DELAY_PER_MB_MS = 2000;
-const PREPARATION_BASE_DELAY_MS = 20000;
-const PREPARATION_DELAY_PER_MB_MS = 1000;
+/** How long one server stage (reading, recognising, indexing) may run before the notice shows. */
+export const PREPARATION_DELAY_MS = 30000;
 const NOTICE_DURATION_MS = 10000;
 
 interface PendingUpload {
   name: string;
-  size: number;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -20,9 +19,6 @@ const sizeInMb = (bytes: number): number => Math.floor(bytes / megabyte);
 
 export const getUploadDelay = (bytes: number): number =>
   UPLOAD_BASE_DELAY_MS + sizeInMb(bytes) * UPLOAD_DELAY_PER_MB_MS;
-
-export const getPreparationDelay = (bytes: number): number =>
-  PREPARATION_BASE_DELAY_MS + sizeInMb(bytes) * PREPARATION_DELAY_PER_MB_MS;
 
 /**
  * Gentle, informational notices for an upload that is taking longer than usual: one while the
@@ -65,7 +61,7 @@ export const useDelayedUploadToast = () => {
       if (previous?.timer) {
         clearTimeout(previous.timer);
       }
-      pendingRef.current.set(fileId, { name: fileName, size: fileSize });
+      pendingRef.current.set(fileId, { name: fileName });
       schedule(fileId, getUploadDelay(fileSize), 'com_ui_upload_delay');
     },
     [schedule],
@@ -85,11 +81,7 @@ export const useDelayedUploadToast = () => {
         clearUploadTimer(fileId);
         return;
       }
-      const pending = pendingRef.current.get(fileId);
-      if (!pending) {
-        return;
-      }
-      schedule(fileId, getPreparationDelay(pending.size), 'com_ui_file_slow_preparation');
+      schedule(fileId, PREPARATION_DELAY_MS, 'com_ui_file_slow_preparation');
     },
     [schedule, clearUploadTimer],
   );

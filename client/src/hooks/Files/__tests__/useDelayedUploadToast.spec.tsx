@@ -5,7 +5,7 @@ import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import {
   getUploadDelay,
-  getPreparationDelay,
+  PREPARATION_DELAY_MS,
   useDelayedUploadToast,
 } from '../useDelayedUploadToast';
 
@@ -45,7 +45,7 @@ describe('useDelayedUploadToast', () => {
 
     act(() => result.current.startUploadTimer('f1', 'big.pdf', SIZE));
     act(() => result.current.markUploadStage('f1', 'reading'));
-    act(() => jest.advanceTimersByTime(getPreparationDelay(SIZE) - 1));
+    act(() => jest.advanceTimersByTime(PREPARATION_DELAY_MS - 1));
     expect(mockShowToast).not.toHaveBeenCalled();
 
     act(() => jest.advanceTimersByTime(1));
@@ -60,9 +60,9 @@ describe('useDelayedUploadToast', () => {
 
     act(() => result.current.startUploadTimer('f1', 'big.pdf', SIZE));
     act(() => result.current.markUploadStage('f1', 'reading'));
-    act(() => jest.advanceTimersByTime(getPreparationDelay(SIZE) - 1000));
+    act(() => jest.advanceTimersByTime(PREPARATION_DELAY_MS - 1000));
     act(() => result.current.markUploadStage('f1', 'indexing'));
-    act(() => jest.advanceTimersByTime(getPreparationDelay(SIZE) - 1000));
+    act(() => jest.advanceTimersByTime(PREPARATION_DELAY_MS - 1000));
 
     expect(mockShowToast).not.toHaveBeenCalled();
   });
