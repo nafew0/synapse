@@ -21,7 +21,9 @@ import {
   compactMemories,
   parseCompactedMemories,
   takeFinishedMemory,
+  selectMemoryWindow,
 } from './memory';
+import { AIMessage, HumanMessage, ToolMessage } from '@librechat/agents/langchain/messages';
 import { GenerationJobManager } from '~/stream/GenerationJobManager';
 
 jest.mock('~/stream/GenerationJobManager');
@@ -1246,5 +1248,47 @@ describe('takeFinishedMemory', () => {
 
   it('returns undefined without a promise', async () => {
     await expect(takeFinishedMemory(null)).resolves.toBeUndefined();
+  });
+});
+
+describe('selectMemoryWindow', () => {
+  const toolTurn = () => [
+    new HumanMessage('I just joined BdREN. Whom should I email, and draft it for me.'),
+    new AIMessage({
+      content: [{ type: 'text', text: '' }],
+      tool_calls: [{ id: 't1', name: 'institution_kb', args: { query: 'team directory' } }],
+    }),
+    new ToolMessage({ tool_call_id: 't1', content: '| 1 | CEO | ceo@bdren.net.bd |\n'.repeat(50) }),
+    new ToolMessage({ tool_call_id: 't2', content: 'Network availability report' }),
+    new AIMessage('Here is a draft: Dear Mr. Sayem, ...'),
+  ];
+
+  it('always ends at the latest user message after a turn with tool calls', () => {
+    const latest = new HumanMessage(
+      'We call everyone except the CEO, CMO and CFO "Vai", in emails too.',
+    );
+    const window = selectMemoryWindow([...toolTurn(), latest], 5);
+    expect(window[window.length - 1]).toBe(latest);
+  });
+
+  it('leaves out tool calls and tool results', () => {
+    const window = selectMemoryWindow([...toolTurn(), new HumanMessage('Thanks')], 5);
+    expect(window.map((message) => message.getType())).toEqual(['human', 'ai', 'human']);
+    expect(window.some((message) => String(message.content).includes('ceo@bdren'))).toBe(false);
+  });
+
+  it('starts the window at a user message', () => {
+    const messages = Array.from({ length: 6 }, (_, i) =>
+      i % 2 === 0 ? new HumanMessage(`question ${i}`) : new AIMessage(`answer ${i}`),
+    );
+    const window = selectMemoryWindow(messages, 3);
+    expect(window[0].getType()).toBe('human');
+    expect(window[window.length - 1]).toBe(messages[5]);
+    expect(window).toHaveLength(4);
+  });
+
+  it('keeps short conversations whole', () => {
+    const messages = [new HumanMessage('hi'), new AIMessage('hello')];
+    expect(selectMemoryWindow(messages, 5)).toEqual(messages);
   });
 });
