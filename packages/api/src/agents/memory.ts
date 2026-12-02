@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { logger } from '@librechat/data-schemas';
 import { tool } from '@librechat/agents/langchain/tools';
 import { Run, Providers, GraphEvents } from '@librechat/agents';
-import { HumanMessage } from '@librechat/agents/langchain/messages';
+import { AIMessage, HumanMessage } from '@librechat/agents/langchain/messages';
 import {
   Tools,
   MemoryScope,
@@ -95,6 +95,66 @@ export function linkMemoryAbort(replySignal: AbortSignal): {
     signal: controller.signal,
     detach: () => replySignal.removeEventListener('abort', stop),
   };
+}
+
+/** Text a person can read in a message; tool-call parts are left out. */
+function readableText(message: BaseMessage): string {
+  const { content } = message;
+  if (typeof content === 'string') {
+    return content;
+  }
+  return content
+    .map((part) =>
+      typeof part === 'object' &&
+      part != null &&
+      part.type === 'text' &&
+      'text' in part &&
+      typeof part.text === 'string'
+        ? part.text
+        : '',
+    )
+    .join('');
+}
+
+/**
+ * Picks the chat turns memory extraction reads: what the user wrote and what the
+ * assistant answered, without tool calls or tool results (search hits, file
+ * text), which are not facts about the user and can crowd out the user's words.
+ * The window always ends at the latest message and starts at a user message.
+ */
+export function selectMemoryWindow(
+  messages: readonly BaseMessage[],
+  windowSize: number,
+): BaseMessage[] {
+  const conversation: BaseMessage[] = [];
+  for (const message of messages) {
+    const type = message.getType();
+    if (type === 'human') {
+      conversation.push(message);
+      continue;
+    }
+    if (type !== 'ai') {
+      continue;
+    }
+    if (typeof message.content === 'string') {
+      if (message.content.trim()) {
+        conversation.push(message);
+      }
+      continue;
+    }
+    const text = readableText(message).trim();
+    if (text) {
+      conversation.push(new AIMessage(text));
+    }
+  }
+  if (conversation.length <= windowSize) {
+    return conversation;
+  }
+  let start = conversation.length - windowSize;
+  while (start > 0 && conversation[start].getType() !== 'human') {
+    start--;
+  }
+  return conversation.slice(start);
 }
 
 const MEMORY_PENDING = Symbol('memory-pending');

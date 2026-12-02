@@ -164,6 +164,8 @@ memory:
       - "Make a lesson plan for my HSC chemistry class" -> the user teaches HSC chemistry.
       - "Check the methods section of my PhD paper on arsenic in groundwater" -> the user is doing a PhD on arsenic in groundwater.
       - "I'm a 2nd-year EEE student at RUET, explain Ohm's law" -> the user is a 2nd-year EEE student at RUET.
+      - "We call everyone except the CEO 'Vai', so write Dear Imam Vai in the mail" -> communication_style: the user addresses colleagues as "Vai" (Dear <name> Vai), except the CEO.
+      How the user writes to or addresses people is a fact about the user, not about those people: save it.
       Save the fact the request reveals, never the request itself: do not store what they asked for (the quiz, the letter, the CV, the explanation).
 
       Do not save:
