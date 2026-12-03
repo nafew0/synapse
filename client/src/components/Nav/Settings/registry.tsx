@@ -11,8 +11,6 @@ import {
 import {
   SpeechToTextSwitch,
   LanguageSTTDropdown,
-  AutoTranscribeAudioSwitch,
-  AutoSendTextSelector,
   DecibelSelector,
 } from '../SettingsTabs/Speech/STT';
 import DisplayUsernameMessages from '../SettingsTabs/Account/DisplayUsernameMessages';
@@ -444,25 +442,11 @@ export const registry: SettingEntry[] = [
     Component: LanguageSTTDropdown,
   },
   {
-    id: 'autoTranscribeAudio',
-    tab: SPEECH,
-    section: 'stt',
-    labelKey: 'com_nav_auto_transcribe_audio',
-    Component: AutoTranscribeAudioSwitch,
-  },
-  {
     id: 'decibelValue',
     tab: SPEECH,
     section: 'stt',
     labelKey: 'com_ui_settings_label_decibel',
     Component: DecibelSelector,
-  },
-  {
-    id: 'autoSendText',
-    tab: SPEECH,
-    section: 'stt',
-    labelKey: 'com_nav_auto_send_text',
-    Component: AutoSendTextSelector,
   },
   // Speech · Text-to-speech
   {

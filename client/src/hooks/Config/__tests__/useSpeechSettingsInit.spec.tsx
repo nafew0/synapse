@@ -249,4 +249,29 @@ describe('useSpeechSettingsInit', () => {
       expect(result.current.speechSettingsInitialized).toBe(false);
     },
   );
+  it('applies the configured auto transcribe and auto send values over saved ones', async () => {
+    localStorage.setItem('autoTranscribeAudio', JSON.stringify(false));
+    localStorage.setItem('autoSendText', JSON.stringify(3));
+    localStorage.setItem('decibelValue', JSON.stringify(-30));
+    mockUseGetCustomConfigSpeechQuery.mockReturnValue({
+      data: { sttExternal: true, autoTranscribeAudio: true, autoSendText: 0, decibelValue: -45 },
+      isFetched: true,
+    });
+
+    const { result } = renderHook(
+      () => {
+        useSpeechSettingsInit(true);
+        return {
+          autoTranscribeAudio: useRecoilValue(store.autoTranscribeAudio),
+          autoSendText: useRecoilValue(store.autoSendText),
+          decibelValue: useRecoilValue(store.decibelValue),
+        };
+      },
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.autoTranscribeAudio).toBe(true));
+    expect(result.current.autoSendText).toBe(0);
+    expect(result.current.decibelValue).toBe(-30);
+  });
 });

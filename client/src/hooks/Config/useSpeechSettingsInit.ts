@@ -7,6 +7,9 @@ import store from '~/store';
 
 const VALID_TTS_ENGINES: string[] = [TTSEndpoints.browser, TTSEndpoints.external];
 
+/** Settings with no control in the UI: the server config always wins over a saved value */
+const CONFIG_ENFORCED_KEYS = new Set(['autoTranscribeAudio', 'autoSendText']);
+
 /**
  * Initializes speech-related Recoil values from the server-side custom
  * configuration on first load (only when the user is authenticated)
@@ -61,7 +64,7 @@ export default function useSpeechSettingsInit(isAuthenticated: boolean) {
       Object.entries(data).forEach(([key, value]) => {
         if (key === 'sttExternal' || key === 'ttsExternal') return;
 
-        if (localStorage.getItem(key) !== null) return;
+        if (!CONFIG_ENFORCED_KEYS.has(key) && localStorage.getItem(key) !== null) return;
 
         const setter = setters[key as keyof typeof setters];
         if (setter) {
