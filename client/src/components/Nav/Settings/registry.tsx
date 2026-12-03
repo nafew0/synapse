@@ -1,11 +1,6 @@
 import { SettingsTabValues } from 'librechat-data-provider';
 import type { SettingEntry } from './types';
-import {
-  SpeechToTextSwitch,
-  LanguageSTTDropdown,
-  AutoTranscribeAudioSwitch,
-  AutoSendTextSelector,
-} from '../SettingsTabs/Speech/STT';
+import { SpeechToTextSwitch, LanguageSTTDropdown } from '../SettingsTabs/Speech/STT';
 import {
   TextToSpeechSwitch,
   VoiceDropdown,
@@ -248,20 +243,6 @@ export const registry: SettingEntry[] = [
     section: 'stt',
     labelKey: 'com_ui_settings_label_language_stt',
     Component: LanguageSTTDropdown,
-  },
-  {
-    id: 'autoTranscribeAudio',
-    tab: SPEECH,
-    section: 'stt',
-    labelKey: 'com_nav_auto_transcribe_audio',
-    Component: AutoTranscribeAudioSwitch,
-  },
-  {
-    id: 'autoSendText',
-    tab: SPEECH,
-    section: 'stt',
-    labelKey: 'com_nav_auto_send_text',
-    Component: AutoSendTextSelector,
   },
   // Speech · Text-to-speech
   {
