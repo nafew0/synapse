@@ -27,6 +27,7 @@ import ApprovalProvider from './ApprovalContext';
 import GeneratingImage from './GeneratingImage';
 import Sources from '~/components/Web/Sources';
 import ToolCallGroup from './ToolCallGroup';
+import ActivityPanel from './ActivityPanel';
 import Container from './Container';
 import Part from './Part';
 
@@ -704,6 +705,25 @@ const ContentPartsBody = memo(function ContentPartsBody({
             return nodes;
           }
           const { groupId } = group;
+          const groupIsLast =
+            group.parts.some((p) => p.idx === lastContentIdx) ||
+            group.labelPart?.idx === lastContentIdx;
+          if (
+            compactActivity &&
+            group.labelPart == null &&
+            !group.parts.some(({ part }) => hasPendingApprovalInPart(part))
+          ) {
+            nodes.push(
+              <ActivityPanel
+                key={`activity-panel-${groupId}`}
+                parts={group.parts}
+                isSubmitting={effectiveIsSubmitting}
+                isLast={groupIsLast}
+                groupAttachments={filesAtEnd ? undefined : group.groupAttachments}
+              />,
+            );
+            return nodes;
+          }
           nodes.push(
             <ToolCallGroup
               key={`tool-group-${groupId}`}
