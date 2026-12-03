@@ -1,11 +1,6 @@
 import { SettingsTabValues } from 'librechat-data-provider';
 import type { SettingEntry } from './types';
-import {
-  SpeechToTextSwitch,
-  LanguageSTTDropdown,
-  AutoTranscribeAudioSwitch,
-  AutoSendTextSelector,
-} from '../SettingsTabs/Speech/STT';
+import { SpeechToTextSwitch, LanguageSTTDropdown } from '../SettingsTabs/Speech/STT';
 import {
   TextToSpeechSwitch,
   VoiceDropdown,
@@ -30,7 +25,6 @@ import { TokenCredits, AutoRefill } from './BillingControls';
 import PlanUsage from '../SettingsTabs/Plan';
 import AdminPanel from '../SettingsTabs/General/AdminPanel';
 import SharedLinks from '../SettingsTabs/Data/SharedLinks';
-import { EngineSTTSetting } from './SpeechControls';
 import ProviderKeys from '../SettingsTabs/ProviderKeys';
 import Avatar from '../SettingsTabs/Account/Avatar';
 import ApiKeys from '../SettingsTabs/ApiKeys';
@@ -236,32 +230,11 @@ export const registry: SettingEntry[] = [
     Component: SpeechToTextSwitch,
   },
   {
-    id: 'engineSTT',
-    tab: SPEECH,
-    section: 'stt',
-    labelKey: 'com_ui_settings_label_engine_stt',
-    Component: EngineSTTSetting,
-  },
-  {
     id: 'languageSTT',
     tab: SPEECH,
     section: 'stt',
     labelKey: 'com_ui_settings_label_language_stt',
     Component: LanguageSTTDropdown,
-  },
-  {
-    id: 'autoTranscribeAudio',
-    tab: SPEECH,
-    section: 'stt',
-    labelKey: 'com_nav_auto_transcribe_audio',
-    Component: AutoTranscribeAudioSwitch,
-  },
-  {
-    id: 'autoSendText',
-    tab: SPEECH,
-    section: 'stt',
-    labelKey: 'com_nav_auto_send_text',
-    Component: AutoSendTextSelector,
   },
   // Speech · Text-to-speech
   {
