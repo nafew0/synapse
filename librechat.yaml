@@ -384,7 +384,7 @@ speech:
       engineSTT: "external"
       autoTranscribeAudio: true
       decibelValue: -45
-      autoSendText: 0
+      autoSendText: -1
 
 # Every chat spec sets max_tokens: without it the usage quota reserves its 4,096-token
 # default and writes that in as the output limit, so a reasoning model can spend it all
