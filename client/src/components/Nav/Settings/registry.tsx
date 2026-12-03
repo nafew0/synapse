@@ -25,7 +25,6 @@ import { TokenCredits, AutoRefill } from './BillingControls';
 import PlanUsage from '../SettingsTabs/Plan';
 import AdminPanel from '../SettingsTabs/General/AdminPanel';
 import SharedLinks from '../SettingsTabs/Data/SharedLinks';
-import { EngineSTTSetting } from './SpeechControls';
 import ProviderKeys from '../SettingsTabs/ProviderKeys';
 import Avatar from '../SettingsTabs/Account/Avatar';
 import ApiKeys from '../SettingsTabs/ApiKeys';
@@ -229,13 +228,6 @@ export const registry: SettingEntry[] = [
     section: 'stt',
     labelKey: 'com_nav_speech_to_text',
     Component: SpeechToTextSwitch,
-  },
-  {
-    id: 'engineSTT',
-    tab: SPEECH,
-    section: 'stt',
-    labelKey: 'com_ui_settings_label_engine_stt',
-    Component: EngineSTTSetting,
   },
   {
     id: 'languageSTT',
