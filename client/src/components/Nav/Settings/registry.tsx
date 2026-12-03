@@ -21,7 +21,7 @@ import ImportConversations from '../SettingsTabs/Data/ImportConversations';
 import { ArchiveAllChats } from '../SettingsTabs/Data/ArchiveAllChats';
 import { toggleControl, ThemeSetting, LangSetting } from './controls';
 import BackupCodesItem from '../SettingsTabs/Account/BackupCodesItem';
-import { EngineSTTSetting, EngineTTSSetting } from './SpeechControls';
+import { EngineTTSSetting } from './SpeechControls';
 import FontSizeSelector from '../SettingsTabs/Chat/FontSizeSelector';
 import ChatTitleInTab from '../SettingsTabs/General/ChatTitleInTab';
 import AdvancedPrompts from '../SettingsTabs/Chat/AdvancedPrompts';
@@ -426,13 +426,6 @@ export const registry: SettingEntry[] = [
     section: 'stt',
     labelKey: 'com_nav_speech_to_text',
     Component: SpeechToTextSwitch,
-  },
-  {
-    id: 'engineSTT',
-    tab: SPEECH,
-    section: 'stt',
-    labelKey: 'com_ui_settings_label_engine_stt',
-    Component: EngineSTTSetting,
   },
   {
     id: 'languageSTT',
