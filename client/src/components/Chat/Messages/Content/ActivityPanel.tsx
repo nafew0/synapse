@@ -1,0 +1,343 @@
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { ChevronDown, ChevronRight, CircleCheck, LoaderCircle, TriangleAlert } from 'lucide-react';
+import type { TAttachment } from 'librechat-data-provider';
+import type { Milestone, StepCall, SubStep } from '~/utils/milestones';
+import type { PartWithIndex } from './ParallelContent';
+import type { TranslationKeys } from '~/hooks';
+import { buildMilestones, argPath } from '~/utils/milestones';
+import { getToolDisplayLabel } from '~/utils/toolLabels';
+import parseJsonField from './Parts/parseJsonField';
+import { parsePageSource, parseSearchSources } from './Parts/sources';
+import { summarizeThought } from './Parts/Reasoning';
+import { getToolCallIntent } from './Parts/intent';
+import { AttachmentGroup } from './Parts';
+import { useLocalize } from '~/hooks';
+import { cn } from '~/utils';
+
+type Localize = (key: TranslationKeys, values?: Record<string, string | number>) => string;
+
+const basename = (path: string): string => path.split('/').pop() || path;
+
+function formatDuration(ms?: number): string {
+  if (ms == null || ms < 1000) {
+    return '';
+  }
+  const seconds = Math.round(ms / 1000);
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+function formatElapsed(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function skillNames(calls: StepCall[]): string[] {
+  const names = calls.map((call) => parseJsonField(call.args, 'skillName')).filter(Boolean);
+  return Array.from(new Set(names));
+}
+
+function sourceCount(calls: StepCall[]): number {
+  return calls.reduce((total, call) => total + parseSearchSources(call.output).length, 0);
+}
+
+function pageName(call: StepCall): string {
+  const page = parsePageSource(call.output, call.args);
+  if (!page) {
+    return '';
+  }
+  return page.title || page.link.replace(/(^\w+:|^)\/\//, '').split('/')[0];
+}
+
+/** One call's own line: the model's label, else what the call did. */
+function callLabel(call: StepCall, kind: Milestone['kind'], localize: Localize): string {
+  const intent = getToolCallIntent(call.args, call.name);
+  if (intent) {
+    return intent;
+  }
+  switch (kind) {
+    case 'skill':
+      return call.name === 'skill'
+        ? localize('com_ui_activity_loaded', { 0: parseJsonField(call.args, 'skillName') })
+        : localize('com_ui_read_file', { 0: argPath(call.args) });
+    case 'search':
+      return localize('com_ui_web_searched');
+    case 'page':
+      return localize('com_ui_read_file', {
+        0: pageName(call) || localize('com_ui_web_page_read'),
+      });
+    case 'code':
+      return localize('com_ui_activity_ran_code');
+    case 'write':
+      return localize(
+        call.name === 'create_file' ? 'com_ui_activity_created' : 'com_ui_activity_edited',
+        {
+          0: basename(argPath(call.args)),
+        },
+      );
+    case 'read':
+      return localize('com_ui_read_file', { 0: basename(argPath(call.args)) });
+    case 'handoff':
+      return localize('com_ui_activity_handed_off');
+    default:
+      return getToolDisplayLabel(call.name, localize);
+  }
+}
+
+function milestoneLabel(milestone: Milestone, localize: Localize): string {
+  const { calls, kind } = milestone;
+  if (kind === 'skill') {
+    return localize('com_ui_activity_loaded', { 0: skillNames(calls).join(', ') });
+  }
+  if (calls.length === 1) {
+    return callLabel(calls[0], kind, localize);
+  }
+  switch (kind) {
+    case 'search':
+      return localize('com_ui_activity_searched_n', { 0: calls.length });
+    case 'page':
+      return localize('com_ui_activity_read_n_pages', { 0: calls.length });
+    case 'read':
+      return localize('com_ui_activity_read_n_files', { 0: calls.length });
+    case 'write':
+      return localize('com_ui_activity_edited_n', {
+        0: new Set(calls.map((call) => argPath(call.args))).size,
+      });
+    default:
+      return callLabel(calls[0], kind, localize);
+  }
+}
+
+function milestoneMeta(milestone: Milestone, localize: Localize): string {
+  const { calls, kind } = milestone;
+  if (kind === 'search') {
+    const count = sourceCount(calls);
+    return count > 0 ? localize('com_ui_web_search_sources', { count }) : '';
+  }
+  if (kind === 'code' && calls.length > 1) {
+    return localize('com_ui_activity_runs', { 0: calls.length });
+  }
+  return '';
+}
+
+function runningLabel(milestone: Milestone, localize: Localize): string {
+  const running = milestone.subs
+    .map((sub) => (sub.type === 'call' ? sub.call : null))
+    .filter((call): call is StepCall => call != null && !call.finished)
+    .pop();
+  const intent = running ? getToolCallIntent(running.args, running.name) : undefined;
+  if (intent) {
+    return intent;
+  }
+  const keys: Record<Milestone['kind'], TranslationKeys> = {
+    skill: 'com_ui_activity_loading_skill',
+    search: 'com_ui_web_searching',
+    page: 'com_ui_web_page_reading',
+    code: 'com_ui_activity_running_code',
+    write: 'com_ui_activity_writing_file',
+    read: 'com_ui_activity_reading_file',
+    handoff: 'com_ui_activity_working',
+    other: 'com_ui_activity_working',
+  };
+  return localize(keys[milestone.kind]);
+}
+
+function subLabel(sub: SubStep, kind: Milestone['kind'], localize: Localize): string {
+  if (sub.type === 'thought') {
+    return summarizeThought(sub.text) || localize('com_ui_thoughts');
+  }
+  const parts = [callLabel(sub.call, kind, localize)];
+  if (kind === 'search') {
+    const count = parseSearchSources(sub.call.output).length;
+    if (count > 0) {
+      parts.push(localize('com_ui_web_search_sources', { count }));
+    }
+  }
+  const duration = formatDuration(sub.call.durationMs);
+  if (duration) {
+    parts.push(duration);
+  }
+  return parts.join(' · ');
+}
+
+/** Seconds since the panel started working, ticking while it is live. */
+function useElapsed(live: boolean): number {
+  const startRef = useRef<number | null>(null);
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!live) {
+      return;
+    }
+    startRef.current ??= Date.now();
+    const update = () =>
+      setSeconds(Math.floor((Date.now() - (startRef.current ?? Date.now())) / 1000));
+    update();
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, [live]);
+  return seconds;
+}
+
+function MilestoneRow({ milestone, localize }: { milestone: Milestone; localize: Localize }) {
+  const [open, setOpen] = useState(false);
+  const toggle = useCallback(() => setOpen((prev) => !prev), []);
+  const count = milestone.subs.length;
+
+  if (milestone.running) {
+    return (
+      <div className="relative flex min-h-[26px] items-center py-0.5 text-sm">
+        <span
+          className="absolute -left-[21px] top-[9px] size-[9px] animate-pulse rounded-full bg-accent-primary motion-reduce:animate-none"
+          aria-hidden="true"
+        />
+        <span className="min-w-0 truncate text-text-primary">
+          {runningLabel(milestone, localize)}
+        </span>
+      </div>
+    );
+  }
+
+  const meta = milestoneMeta(milestone, localize);
+  return (
+    <div className="flex flex-col">
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={open}
+        className="relative flex min-h-[26px] w-full items-center gap-2 py-0.5 text-left text-sm text-text-secondary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-heavy"
+      >
+        <span
+          className={cn(
+            'absolute -left-5 top-[10px] size-[7px] rounded-full',
+            milestone.failed ? 'bg-status-warning' : 'bg-accent-primary',
+          )}
+          aria-hidden="true"
+        />
+        <span className="min-w-0 truncate">{milestoneLabel(milestone, localize)}</span>
+        {meta && <span className="shrink-0 text-text-tertiary">· {meta}</span>}
+        {milestone.failed && (
+          <span className="shrink-0 text-text-warning">· {localize('com_ui_activity_failed')}</span>
+        )}
+        <span className="ml-auto shrink-0 rounded-full bg-surface-tertiary px-2 text-xs text-text-secondary">
+          {count === 1
+            ? localize('com_ui_activity_one_step')
+            : localize('com_ui_activity_n_steps', { 0: count })}
+        </span>
+        {open ? (
+          <ChevronDown className="size-3 shrink-0" aria-hidden="true" />
+        ) : (
+          <ChevronRight className="size-3 shrink-0" aria-hidden="true" />
+        )}
+      </button>
+      {open && (
+        <ul className="flex flex-col gap-1 pb-2 pl-3 pt-0.5 text-xs text-text-secondary">
+          {milestone.subs.map((sub) => (
+            <li key={sub.type === 'thought' ? sub.key : sub.call.key} className="truncate">
+              {subLabel(sub, milestone.kind, localize)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A reply's work as one panel: a live "Working" header, then "Done", over a
+ * rail of the major steps. Each step's thoughts and smaller calls stay hidden
+ * until the step is opened, and the whole panel folds to its header.
+ */
+export default function ActivityPanel({
+  parts,
+  isSubmitting,
+  isLast,
+  groupAttachments,
+}: {
+  parts: PartWithIndex[];
+  isSubmitting: boolean;
+  isLast: boolean;
+  groupAttachments?: TAttachment[];
+}) {
+  const localize = useLocalize() as Localize;
+  const live = isSubmitting && isLast;
+  const milestones = useMemo(() => buildMilestones(parts, live), [parts, live]);
+  const [open, setOpen] = useState(true);
+  const elapsed = useElapsed(live);
+  const skills = useMemo(
+    () => skillNames(milestones.filter((m) => m.kind === 'skill').flatMap((m) => m.calls)),
+    [milestones],
+  );
+  const thinking = live && !milestones.some((m) => m.running);
+  const failed = milestones.some((m) => m.failed);
+  const stepCount =
+    milestones.length === 1
+      ? localize('com_ui_activity_one_step')
+      : localize('com_ui_activity_n_steps', { 0: milestones.length });
+
+  return (
+    <div className="mb-3 mt-1 flex flex-col">
+      <div className="flex flex-col rounded-xl border border-border-light bg-surface-secondary">
+        <button
+          type="button"
+          onClick={() => setOpen((prev) => !prev)}
+          aria-expanded={open}
+          className="flex w-full items-center gap-2.5 rounded-xl px-4 py-3 text-left text-sm text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-heavy"
+        >
+          {live ? (
+            <>
+              <LoaderCircle
+                className="size-4 shrink-0 animate-spin text-accent-primary motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+              <span className="font-medium text-text-primary">
+                {localize('com_ui_activity_working')}
+              </span>
+              <span className="tabular-nums text-text-tertiary">{formatElapsed(elapsed)}</span>
+            </>
+          ) : (
+            <>
+              {failed ? (
+                <TriangleAlert className="size-4 shrink-0 text-text-warning" aria-hidden="true" />
+              ) : (
+                <CircleCheck className="size-4 shrink-0 text-accent-primary" aria-hidden="true" />
+              )}
+              <span className="font-medium text-text-primary">
+                {localize('com_ui_activity_done')}
+              </span>
+              <span className="min-w-0 truncate text-text-tertiary">
+                · {stepCount}
+                {skills.length > 0 && ` · ${skills.join(', ')}`}
+              </span>
+            </>
+          )}
+          {open ? (
+            <ChevronDown className="ml-auto size-4 shrink-0 rotate-180" aria-hidden="true" />
+          ) : (
+            <ChevronDown className="ml-auto size-4 shrink-0" aria-hidden="true" />
+          )}
+        </button>
+        {open && (
+          <div className="relative mx-4 mb-3 flex flex-col border-t border-border-light pl-5 pt-2">
+            <div
+              className="absolute bottom-3 left-[3px] top-[18px] w-px bg-border-medium"
+              aria-hidden="true"
+            />
+            {milestones.map((milestone) => (
+              <MilestoneRow key={milestone.key} milestone={milestone} localize={localize} />
+            ))}
+            {thinking && (
+              <div className="relative flex min-h-[26px] items-center py-0.5 text-sm">
+                <span
+                  className="absolute -left-[21px] top-[9px] size-[9px] animate-pulse rounded-full bg-accent-primary motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+                <span className="text-text-primary">{localize('com_ui_thinking')}</span>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      {groupAttachments && groupAttachments.length > 0 && (
+        <AttachmentGroup attachments={groupAttachments} />
+      )}
+    </div>
+  );
+}
