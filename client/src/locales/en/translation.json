@@ -2546,6 +2546,8 @@
   "com_ui_web_page_read_failed": "Couldn't read the page",
   "com_ui_web_page_read_named": "Read {{0}}",
   "com_ui_web_page_reading": "Reading a web page",
+  "com_ui_web_pages_read": "Read {{count}} web pages",
+  "com_ui_web_pages_reading": "Reading {{count}} web pages",
   "com_ui_web_search_failed": "Couldn't search the web",
   "com_ui_web_search_source": "{{count}} source",
   "com_ui_web_search_sources": "{{count}} sources",

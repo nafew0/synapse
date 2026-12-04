@@ -14,8 +14,9 @@ export const WEB_SEARCH_TOOL_NAMES: ReadonlySet<string> = new Set([
   'firecrawl_search',
 ]);
 
-/** Web page reading tool ids; `firecrawl_scrape` is the former id, still stored on older messages. */
+/** Web page reading tool ids; `read_web_page` and `firecrawl_scrape` are former ids, still stored on older messages. */
 export const WEB_READ_TOOL_NAMES: ReadonlySet<string> = new Set([
+  'webpage_reader',
   'read_web_page',
   'firecrawl_scrape',
 ]);
@@ -29,6 +30,7 @@ export const TOOL_FRIENDLY_NAME_KEYS: Record<string, TranslationKeys> = {
   web_search: 'com_ui_tool_name_web_search',
   search_web: 'com_ui_tool_name_web_search',
   firecrawl_search: 'com_ui_tool_name_web_search',
+  webpage_reader: 'com_ui_tool_name_read_web_page',
   read_web_page: 'com_ui_tool_name_read_web_page',
   firecrawl_scrape: 'com_ui_tool_name_read_web_page',
   image_gen_oai: 'com_ui_tool_name_image_gen',

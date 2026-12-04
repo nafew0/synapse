@@ -354,12 +354,32 @@ describe('Tool Handlers', () => {
       try {
         const { loadedTools } = await loadTools({
           user: fakeUser._id,
-          tools: ['search_web', 'read_web_page'],
+          tools: ['search_web', 'webpage_reader', 'read_web_page'],
           useSpecs: true,
         });
-        expect(loadedTools.map((t) => t.name)).toEqual(['search_web', 'read_web_page']);
+        expect(loadedTools.map((t) => t.name)).toEqual([
+          'search_web',
+          'webpage_reader',
+          'read_web_page',
+        ]);
       } finally {
         delete process.env.FIRECRAWL_API_KEY;
+      }
+    });
+
+    it('loads webpage_reader, and its legacy name, with the reader alone and no Firecrawl key', async () => {
+      delete process.env.FIRECRAWL_API_KEY;
+      process.env.WEB_READER_URL = 'http://127.0.0.1:3088';
+      try {
+        const { loadedTools } = await loadTools({
+          user: fakeUser._id,
+          tools: ['webpage_reader', 'read_web_page'],
+          useSpecs: true,
+        });
+        expect(loadedTools.map((t) => t.name)).toEqual(['webpage_reader', 'read_web_page']);
+        expect(loadedTools[1].description).toBe(loadedTools[0].description);
+      } finally {
+        delete process.env.WEB_READER_URL;
       }
     });
 

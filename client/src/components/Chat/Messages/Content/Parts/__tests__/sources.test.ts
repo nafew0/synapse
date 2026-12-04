@@ -1,4 +1,9 @@
-import { parsePageSource, parseSearchSources } from '../sources';
+import {
+  parsePageSource,
+  parsePageSources,
+  parseSearchSources,
+  parseRequestedUrls,
+} from '../sources';
 
 const searchOutput = [
   '1. BdREN Annual Report 2025',
@@ -46,5 +51,43 @@ describe('parsePageSource', () => {
   it('falls back to the requested URL, and to nothing without one', () => {
     expect(parsePageSource('', '{"url":"https://a.org/y"}')).toEqual({ link: 'https://a.org/y' });
     expect(parsePageSource('')).toBeNull();
+  });
+});
+
+describe('parsePageSources', () => {
+  const output = [
+    '# First\nURL: https://a.org/1\n\nBody\nURL: https://hidden.org in text',
+    "The page at https://b.org/2 can't be read.",
+    '# Third\nURL: https://c.org/3\n\nBody',
+  ].join('\n\n---\n\n');
+
+  it('returns each page block in order, ignoring URL lines inside page text', () => {
+    expect(parsePageSources(output)).toEqual([
+      { link: 'https://a.org/1', title: 'First' },
+      { link: 'https://b.org/2' },
+      { link: 'https://c.org/3', title: 'Third' },
+    ]);
+  });
+
+  it('falls back to the asked-for URLs while there is no output yet', () => {
+    expect(parsePageSources('', { urls: ['https://a.org', 'https://b.org'] })).toEqual([
+      { link: 'https://a.org' },
+      { link: 'https://b.org' },
+    ]);
+  });
+});
+
+describe('parseRequestedUrls', () => {
+  it('reads urls, or the single url of the former shape', () => {
+    expect(parseRequestedUrls('{"urls":["https://a.org","https://b.org"]}')).toEqual([
+      'https://a.org',
+      'https://b.org',
+    ]);
+    expect(parseRequestedUrls({ url: 'https://a.org' })).toEqual(['https://a.org']);
+    expect(parseRequestedUrls(undefined)).toEqual([]);
+  });
+
+  it('uses the first asked-for URL for a single read with no output', () => {
+    expect(parsePageSource('', { urls: ['https://a.org/y'] })).toEqual({ link: 'https://a.org/y' });
   });
 });

@@ -83,20 +83,28 @@ const limitFor = (limits: FirecrawlLimits, call: FirecrawlCall): number =>
   call === 'search' ? limits.maxSearches : limits.maxScrapes;
 
 /**
- * Reserves one call against the scope's budget. Returns the refusal message for the model when
- * the budget is spent, or `null` when the call may proceed.
+ * Reserves one call of `call` against the scope's budget of `limit`. Returns the refusal message
+ * for the model when the budget is spent, or `null` when the call may proceed.
  */
-export function reserveFirecrawlCall(
+export function reserveCall(
   scope: FirecrawlBudgetScope,
   call: FirecrawlCall,
-  limits: FirecrawlLimits,
+  limit: number,
 ): string | null {
   const usage = getUsage(scope);
-  const limit = limitFor(limits, call);
   if (usage[call] >= limit) {
     const tool = call === 'search' ? 'Web search' : 'Reading web pages';
     return `Budget reached: ${tool} has been used ${limit} of ${limit} times for this request. Do not call it again; continue with the sources you already have and say which parts could not be checked.`;
   }
   usage[call] += 1;
   return null;
+}
+
+/** Reserves one call against the Firecrawl limits; see `reserveCall`. */
+export function reserveFirecrawlCall(
+  scope: FirecrawlBudgetScope,
+  call: FirecrawlCall,
+  limits: FirecrawlLimits,
+): string | null {
+  return reserveCall(scope, call, limitFor(limits, call));
 }

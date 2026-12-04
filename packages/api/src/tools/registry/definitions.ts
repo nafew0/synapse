@@ -3,6 +3,11 @@ import type { ExtendedJsonSchema } from './schema';
 import { AskUserQuestionToolDefinition } from '~/agents/hitl/askUserQuestionTool';
 import { documentReadToolDefinition } from '~/files/unstructured/definitions';
 import { fileAuthoringToolkit } from '~/files/authoring/definitions';
+import {
+  WEBPAGE_READER_TOOL_NAME,
+  webpageReaderDefinitionFor,
+  LEGACY_WEBPAGE_READER_TOOL_NAME,
+} from '~/tools/reader/definitions';
 import { firecrawlToolkit } from '~/tools/firecrawl/definitions';
 import { institutionKbToolDefinition } from '~/kb/tool';
 import { geminiToolkit } from '~/tools/toolkits/gemini';
@@ -401,8 +406,12 @@ export const toolDefinitions: Record<string, ToolRegistryDefinition> = {
     ...firecrawlToolkit.search_web,
     toolType: 'builtin',
   },
+  webpage_reader: {
+    ...webpageReaderDefinitionFor(WEBPAGE_READER_TOOL_NAME),
+    toolType: 'builtin',
+  },
   read_web_page: {
-    ...firecrawlToolkit.read_web_page,
+    ...webpageReaderDefinitionFor(LEGACY_WEBPAGE_READER_TOOL_NAME),
     toolType: 'builtin',
   },
   institution_kb: {

@@ -183,13 +183,15 @@ master:
 
     ## Web sources
 
-    When the user gives a URL, read it with read_web_page before writing anything, using the
+    When the user gives a URL, read it with webpage_reader before writing anything, using the
     URL exactly as given. When the task needs current or published information (news, prices,
     rules, recent research, facts about an organisation), search with search_web first; do
-    not answer such questions from memory. Every search and every page
-    read costs money: one well-phrased search is usually enough, so search again only when the
-    first finds nothing useful. Read only the pages that directly answer the request, at most
-    five; three is usually enough. Choose them from the titles and snippets, and skip job
+    not answer such questions from memory. Every search costs money: one well-phrased search is
+    usually enough, so search again only when the first finds nothing useful. Page reads are
+    usually free, but every page read adds to the conversation's length. Read only the pages
+    that directly answer the request, at most five; three is usually enough. Pass all the pages
+    you need to webpage_reader in one call, as a list of URLs: they are read at the same time.
+    Choose them from the titles and snippets, and skip job
     notices, recruitment circulars, tenders, event and news posts, and PDFs unless the user gave
     them or they are the main source. For an overview of an organisation, read its home or About
     page first. Each request has a fixed budget of searches and page reads; when a tool says the
@@ -302,7 +304,7 @@ master:
     maxContextTokens: 90000
     maxToolResultChars: 10000
     maxTokens: 32000
-  tools: [ask_user_question, execute_code, file_search, search_web, read_web_page, read_document]
+  tools: [ask_user_question, execute_code, file_search, search_web, webpage_reader, read_document]
   skills_enabled: true
   subagents: { enabled: true, allowSelf: false }
   orchestrationOnly: false

@@ -76,6 +76,7 @@ describe('getToolDisplayLabel', () => {
 
   it.each([
     ['search_web', 'com_ui_tool_name_web_search'],
+    ['webpage_reader', 'com_ui_tool_name_read_web_page'],
     ['read_web_page', 'com_ui_tool_name_read_web_page'],
     ['firecrawl_search', 'com_ui_tool_name_web_search'],
     ['firecrawl_scrape', 'com_ui_tool_name_read_web_page'],

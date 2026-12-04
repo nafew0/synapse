@@ -16,6 +16,8 @@ jest.mock('~/hooks', () => ({
         com_ui_web_page_read_named: `Read ${values?.[0]}`,
         com_ui_web_page_read_failed: "Couldn't read the page",
         com_ui_web_search_sources: `${values?.count} sources`,
+        com_ui_web_pages_read: `Read ${values?.count} web pages`,
+        com_ui_web_pages_reading: `Reading ${values?.count} web pages`,
       };
       return translations[key] ?? key;
     },
@@ -110,5 +112,44 @@ describe('WebToolCall', () => {
       isSubmitting: true,
     });
     expect(screen.getByText('Reading the tariff page')).toBeInTheDocument();
+  });
+
+  it('shows a read of several pages as a count with the pages listed, never their text', () => {
+    const output = [
+      '# Tariffs 2026\nURL: https://bdren.net.bd/tariffs\n\nTariff text.',
+      "The page at https://example.org/x can't be read.",
+    ].join('\n\n---\n\n');
+    const { container } = renderCall({
+      name: 'webpage_reader',
+      args: '{"urls":["https://bdren.net.bd/tariffs","https://example.org/x"]}',
+      output,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Read 2 web pages - 2 sources/ }));
+    expect(screen.getByRole('link', { name: /Tariffs 2026/ })).toHaveAttribute(
+      'href',
+      'https://bdren.net.bd/tariffs',
+    );
+    expect(container.textContent).not.toContain('Tariff text');
+  });
+
+  it('counts the pages while a multi-page read is running', () => {
+    renderCall({
+      name: 'webpage_reader',
+      args: '{"urls":["https://a.org","https://b.org","https://c.org"]}',
+      output: '',
+      initialProgress: 0.5,
+      isSubmitting: true,
+    });
+    expect(screen.getAllByText('Reading 3 web pages')).toHaveLength(2);
+  });
+
+  it('shows a one-page webpage_reader call like a single read', () => {
+    renderCall({
+      name: 'webpage_reader',
+      args: '{"urls":["https://bdren.net.bd/tariffs"]}',
+      output: '# Tariffs 2026\nURL: https://bdren.net.bd/tariffs\n\nText',
+    });
+    expect(screen.getByRole('link', { name: /Read Tariffs 2026/ })).toBeInTheDocument();
   });
 });

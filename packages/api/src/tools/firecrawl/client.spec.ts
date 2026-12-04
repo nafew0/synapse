@@ -225,20 +225,6 @@ describe('Firecrawl client', () => {
       await expect(searchTool.invoke({ query: 'e' })).resolves.toBe('1. E\nURL: https://e.org');
     });
 
-    it('shares one budget across tools created for the same request', async () => {
-      reply = { status: 200, body: { success: true, data: { markdown: 'Body' } } };
-      const budgetScope = {};
-      const first = createFirecrawlTool('read_web_page', { config, budgetScope });
-      const second = createFirecrawlTool('read_web_page', { config, budgetScope });
-
-      await first.invoke({ url: 'https://f.org/1' });
-      await second.invoke({ url: 'https://f.org/2' });
-      const refused = await second.invoke({ url: 'https://f.org/3' });
-
-      expect(requests).toHaveLength(2);
-      expect(refused).toContain('Budget reached: Reading web pages has been used 2 of 2 times');
-    });
-
     it('counts searches and scrapes separately, and a new request gets a fresh budget', async () => {
       reply = { status: 200, body: { success: true, data: { web: [] } } };
       const scope = {};
@@ -254,6 +240,9 @@ describe('Firecrawl client', () => {
 
     it('rejects names that are not Firecrawl tools', () => {
       expect(() => createFirecrawlTool('web_search', { config })).toThrow('Unknown Firecrawl tool');
+      expect(() => createFirecrawlTool('read_web_page', { config })).toThrow(
+        'Unknown Firecrawl tool',
+      );
     });
   });
 });

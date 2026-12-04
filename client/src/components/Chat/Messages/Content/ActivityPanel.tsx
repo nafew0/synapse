@@ -9,7 +9,7 @@ import { buildMilestones, argPath } from '~/utils/milestones';
 import { describeWriting } from '~/utils/writing';
 import { getToolDisplayLabel } from '~/utils/toolLabels';
 import parseJsonField, { areToolCallArgsComplete } from './Parts/parseJsonField';
-import { parsePageSource, parseSearchSources } from './Parts/sources';
+import { parsePageSources, parseSearchSources } from './Parts/sources';
 import { summarizeThought, latestThought } from './Parts/Reasoning';
 import { getToolCallIntent } from './Parts/intent';
 import { AttachmentGroup } from './Parts';
@@ -42,11 +42,12 @@ function sourceCount(calls: StepCall[]): number {
 }
 
 function pageName(call: StepCall): string {
-  const page = parsePageSource(call.output, call.args);
+  const [page, ...more] = parsePageSources(call.output, call.args);
   if (!page) {
     return '';
   }
-  return page.title || page.link.replace(/(^\w+:|^)\/\//, '').split('/')[0];
+  const name = page.title || page.link.replace(/(^\w+:|^)\/\//, '').split('/')[0];
+  return more.length > 0 ? `${name} +${more.length}` : name;
 }
 
 /** One call's own line: the model's label, else what the call did. */

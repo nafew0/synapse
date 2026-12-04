@@ -12,12 +12,15 @@ const {
   getToolkitKey,
   getUserMCPAuthMap,
   firecrawlToolNames,
+  webpageReaderToolNames,
   fileAuthoringToolNames: chatFileToolNames,
   READ_DOCUMENT_TOOL_NAME,
   isDocumentOcrAllowed,
   buildDocumentReadContext,
   isFirecrawlTool,
   isFirecrawlConfigured,
+  isWebpageReaderTool,
+  isWebpageReaderConfigured,
   INSTITUTION_KB_TOOL_NAME,
   getKbRagApiUrl,
   loadToolDefinitions,
@@ -540,6 +543,7 @@ const nativeTools = new Set([
   Tools.web_search,
   Tools.memory,
   ...firecrawlToolNames,
+  ...webpageReaderToolNames,
   ...chatFileToolNames,
   READ_DOCUMENT_TOOL_NAME,
   INSTITUTION_KB_TOOL_NAME,
@@ -680,6 +684,9 @@ async function loadToolDefinitionsWrapper({
     }
     if (isFirecrawlTool(tool)) {
       return isFirecrawlConfigured();
+    }
+    if (isWebpageReaderTool(tool)) {
+      return isWebpageReaderConfigured();
     }
     if (tool === INSTITUTION_KB_TOOL_NAME) {
       return Boolean(getKbRagApiUrl() && req.user?.tenantId);
@@ -1395,6 +1402,8 @@ async function loadAgentTools({
       return includesWebSearch;
     } else if (isFirecrawlTool(tool)) {
       return isFirecrawlConfigured();
+    } else if (isWebpageReaderTool(tool)) {
+      return isWebpageReaderConfigured();
     } else if (tool === INSTITUTION_KB_TOOL_NAME) {
       return Boolean(getKbRagApiUrl() && req.user?.tenantId);
     } else if (tool === Tools.memory) {

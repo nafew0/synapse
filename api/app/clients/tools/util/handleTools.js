@@ -7,6 +7,8 @@ const {
   mcpToolPattern,
   isFirecrawlTool,
   createFirecrawlTool,
+  isWebpageReaderTool,
+  createWebpageReaderTool,
   resolveServicePricing,
   getEmbeddingBilling,
   INSTITUTION_KB_TOOL_NAME,
@@ -471,9 +473,9 @@ const loadTools = async ({
           createInstitutionKbTool({ ragApiUrl, tenantId, knownDocumentIds });
       }
       continue;
-    } else if (isFirecrawlTool(tool)) {
-      requestedTools[tool] = async () =>
-        createFirecrawlTool(tool, {
+    } else if (isFirecrawlTool(tool) || isWebpageReaderTool(tool)) {
+      requestedTools[tool] = async () => {
+        const webToolOptions = {
           budgetScope: resolveFirecrawlBudgetScope({
             req: options.req,
             userId: user,
@@ -489,7 +491,11 @@ const loadTools = async ({
               .pricePerCreditUsd,
             meter: await createServiceMeter(options.req?.user),
           },
-        });
+        };
+        return isWebpageReaderTool(tool)
+          ? createWebpageReaderTool({ name: tool, ...webToolOptions })
+          : createFirecrawlTool(tool, webToolOptions);
+      };
       continue;
     } else if (tool === SET_MEMORY_TOOL_NAME || tool === DELETE_MEMORY_TOOL_NAME) {
       requestedTools[tool] = () =>
