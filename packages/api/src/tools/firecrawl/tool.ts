@@ -9,16 +9,21 @@ import type {
 } from './client';
 import type { FirecrawlBudgetScope, FirecrawlCall } from './budget';
 import type { ServiceMeter } from '~/bdren/meter';
+import type { WebReaderConfig } from './reader';
+import type { WebReaderStore } from './store';
 import {
   recordServiceCharge,
   firecrawlScrapeCredits,
   firecrawlSearchCredits,
 } from '~/usage/charges';
 import { FIRECRAWL_SEARCH_TOOL_NAME, firecrawlToolkit, isFirecrawlTool } from './definitions';
-import { getFirecrawlConfig, scrapeFirecrawl, searchFirecrawl } from './client';
+import { getFirecrawlConfig, searchFirecrawl } from './client';
+import { getWebReaderConfig } from './reader';
+import { getWebReaderStore } from './store';
 import { CREDITS_PER_USD } from '~/usage/packages';
 import { SERVICE_REFUSAL } from '~/bdren/meter';
 import { reserveFirecrawlCall } from './budget';
+import { readWebPage } from './page';
 
 interface ToolRunConfig {
   signal?: AbortSignal;
@@ -38,6 +43,9 @@ export interface FirecrawlLedger {
 
 export interface FirecrawlToolOptions {
   config?: FirecrawlConfig;
+  /** The self-hosted reader tried before Firecrawl for page reads; `null` turns it off. */
+  reader?: WebReaderConfig | null;
+  store?: WebReaderStore;
   /** Calls made under the same scope share one budget; see `resolveFirecrawlBudgetScope`. */
   budgetScope?: FirecrawlBudgetScope;
   /** When set, each call that returns a document writes a ledger row. */
@@ -99,7 +107,13 @@ async function refusalFor(
 /** Creates the named Firecrawl tool; the API key, limits and budget come from the environment. */
 export function createFirecrawlTool(
   toolName: string,
-  { config = getFirecrawlConfig(), budgetScope = {}, ledger }: FirecrawlToolOptions = {},
+  {
+    config = getFirecrawlConfig(),
+    reader = getWebReaderConfig(),
+    store = getWebReaderStore(),
+    budgetScope = {},
+    ledger,
+  }: FirecrawlToolOptions = {},
 ): DynamicStructuredTool {
   if (!isFirecrawlTool(toolName)) {
     throw new Error(`Unknown Firecrawl tool: ${toolName}`);
@@ -121,12 +135,16 @@ export function createFirecrawlTool(
   return tool(
     async (input: FirecrawlScrapeInput, runConfig?: ToolRunConfig) =>
       reserveFirecrawlCall(budgetScope, 'scrape', config) ??
-      (await refusalFor(ledger, 'scrape', input)) ??
-      scrapeFirecrawl(
-        config,
+      readWebPage(
+        {
+          firecrawl: config,
+          reader,
+          store,
+          refusal: () => refusalFor(ledger, 'scrape', input),
+          onCredits: reporterFor(ledger, 'scrape', runConfig?.toolCall?.id),
+        },
         input,
         runConfig?.signal,
-        reporterFor(ledger, 'scrape', runConfig?.toolCall?.id),
       ),
     firecrawlToolkit.read_web_page,
   ) as DynamicStructuredTool;
