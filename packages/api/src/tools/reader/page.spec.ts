@@ -296,6 +296,21 @@ describe('readWebPage', () => {
     expect(firecrawlCalls).toBe(1);
   });
 
+  it('without a fallback, keeps reading a site over its per-minute limit or after it blocked a page', async () => {
+    readerRoutes.set(
+      'https://site.test/denied',
+      jinaPage('Forbidden', { warning: 'Target URL returned error 403: Forbidden' }),
+    );
+    const denied = await read('https://site.test/denied', { firecrawl: null });
+    expect(denied).toBe("The page at https://site.test/denied can't be read.");
+    for (const path of ['a', 'b', 'c', 'd']) {
+      readerRoutes.set(`https://site.test/${path}`, jinaPage(LONG_TEXT));
+      expect(await read(`https://site.test/${path}`, { firecrawl: null })).toContain('# A page');
+    }
+    expect(pageRequests()).toHaveLength(5);
+    expect(firecrawlCalls).toBe(0);
+  });
+
   it('checks the allowance only before a Firecrawl call', async () => {
     let checks = 0;
     const refusal = async () => {

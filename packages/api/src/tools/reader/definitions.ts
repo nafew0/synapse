@@ -17,21 +17,20 @@ export const isWebpageReaderTool = (toolName: string): boolean =>
 /**
  * `urls` is the documented field. `url` is not advertised as required so that a call in the old
  * single-page shape still passes validation; the tool reads either. No top-level `anyOf`, which
- * some providers refuse.
+ * some providers refuse. No `maxItems`/`minLength`: the input is validated against this schema
+ * before the tool runs, and a sixth URL or a blank entry would fail the whole call. `readWebPages`
+ * reads the first five and names the rest instead.
  */
 const webpageReaderSchema: ExtendedJsonSchema = {
   type: 'object',
   properties: {
     urls: {
       type: 'array',
-      minItems: 1,
-      maxItems: MAX_URLS_PER_CALL,
-      items: { type: 'string', minLength: 1 },
+      items: { type: 'string' },
       description: `Required. The full http(s) URLs of the pages or PDFs to read, exactly as given; 1 to ${MAX_URLS_PER_CALL}.`,
     },
     url: {
       type: 'string',
-      minLength: 1,
       description: 'Only for a single page when urls is not used.',
     },
   },

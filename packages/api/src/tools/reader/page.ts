@@ -246,7 +246,8 @@ export async function readPage(
     );
   }
 
-  const skipped = await skipReader(deps, reader, url.hostname);
+  /** Without a fallback the reader is the only way to the page, so it is always tried. */
+  const skipped = deps.firecrawl ? await skipReader(deps, reader, url.hostname) : null;
   if (skipped) {
     return readWithFirecrawl(
       deps,
@@ -283,7 +284,7 @@ export async function readPage(
     );
   }
 
-  if (BLOCKING_FAILURES.has(result.reason)) {
+  if (deps.firecrawl && BLOCKING_FAILURES.has(result.reason)) {
     await safely(
       () => deps.store.set(`${BLOCKED_PREFIX}${url.hostname}`, result.reason, reader.blockTtlSec),
       undefined,

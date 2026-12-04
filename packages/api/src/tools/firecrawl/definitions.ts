@@ -60,7 +60,7 @@ export const firecrawlToolkit: {
   search_web: {
     name: FIRECRAWL_SEARCH_TOOL_NAME,
     description:
-      'Searches the web and returns the title, URL and a short snippet of each result. Use it for questions that need current or published information, such as the latest research on a topic. Results contain snippets only: read the pages you rely on with webpage_reader, all in one call, before using their content.',
+      'Searches the web and returns the title, URL and a short snippet of each result. Use it for questions that need current or published information, such as the latest research on a topic. Results contain snippets only: read the pages you rely on with the page-reading tool, all of them in one call, before using their content.',
     schema: firecrawlSearchSchema,
   },
 };
