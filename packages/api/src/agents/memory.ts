@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { logger } from '@librechat/data-schemas';
 import { tool } from '@librechat/agents/langchain/tools';
 import { Run, Providers, GraphEvents } from '@librechat/agents';
-import { AIMessage, HumanMessage } from '@librechat/agents/langchain/messages';
+import { AIMessage, HumanMessage, ToolMessage } from '@librechat/agents/langchain/messages';
 import {
   Tools,
   MemoryScope,
@@ -32,7 +32,7 @@ import type {
   IUser,
   FormattedMemoriesResult,
 } from '@librechat/data-schemas';
-import type { BaseMessage, ToolMessage } from '@librechat/agents/langchain/messages';
+import type { BaseMessage } from '@librechat/agents/langchain/messages';
 import type { DynamicStructuredTool } from '@librechat/agents/langchain/tools';
 import type { TAttachment, MemoryArtifact } from 'librechat-data-provider';
 import type { Response as ServerResponse } from 'express';
@@ -158,6 +158,66 @@ export function selectMemoryWindow(
     start--;
   }
   return conversation.slice(start);
+}
+
+/**
+ * Worked examples shown to the memory model as earlier chat turns, with real
+ * `set_memory` calls. With them Gemma 4 caught every Bangla, Banglish and English
+ * self-introduction in `docs/llmtest.py` (prompt v9: 190/190, held-out 55/55);
+ * without them it missed "আমি … + question" messages. Keep them in step with
+ * `FEW_SHOT` there, and keep their people and places out of the test cases.
+ */
+const MEMORY_EXAMPLES: ReadonlyArray<{
+  message: string;
+  facts: ReadonlyArray<{ key: string; value: string }>;
+}> = [
+  {
+    message:
+      'আমি চট্টগ্রাম বিশ্ববিদ্যালয়ের লাইব্রেরিতে সহকারী লাইব্রেরিয়ান হিসেবে কাজ করি। নতুন বই কেনার প্রস্তাব কীভাবে লিখব?',
+    facts: [
+      {
+        key: 'work_info',
+        value: 'The user works as an Assistant Librarian at the University of Chittagong library.',
+      },
+    ],
+  },
+  { message: 'Write a 3-line birthday message for my sister.', facts: [] },
+  {
+    message: 'ami Tanvir, Rangpur e thaki. Amake always choto kore uttor dio. Ajker weather kemon?',
+    facts: [
+      { key: 'personal_info', value: "The user's name is Tanvir and the user lives in Rangpur." },
+      { key: 'preferences', value: 'The user prefers short answers.' },
+    ],
+  },
+];
+
+/** The worked examples as chat turns: user message, tool calls and results, then a short close. */
+export function memoryExampleTurns(): BaseMessage[] {
+  return MEMORY_EXAMPLES.flatMap(({ message, facts }, exampleIndex) => {
+    const user = new HumanMessage(`# Current Chat:\n\nHuman: ${message}`);
+    if (facts.length === 0) {
+      return [user, new AIMessage('NONE')];
+    }
+    const calls = facts.map(({ key, value }, factIndex) => ({
+      id: `memory_example_${exampleIndex}_${factIndex}`,
+      name: SET_MEMORY_TOOL_NAME,
+      args: { key, value },
+      type: 'tool_call' as const,
+    }));
+    return [
+      user,
+      new AIMessage({ content: '', tool_calls: calls }),
+      ...calls.map(
+        (call) =>
+          new ToolMessage({
+            tool_call_id: call.id,
+            name: SET_MEMORY_TOOL_NAME,
+            content: `Memory set for key "${call.args.key}"`,
+          }),
+      ),
+      new AIMessage('Saved.'),
+    ];
+  });
 }
 
 const MEMORY_PENDING = Symbol('memory-pending');
@@ -1340,13 +1400,14 @@ ${memory ?? 'No existing memories'}`;
 
     let graphInstructions: string | undefined = instructions;
     let graphAdditionalInstructions: string | undefined = memoryStatus;
-    let processedMessages = messages;
+    const runMessages = [...memoryExampleTurns(), ...messages];
+    let processedMessages = runMessages;
 
     if (isBedrock) {
       const combinedInstructions = [instructions, memoryStatus].filter(Boolean).join('\n\n');
 
-      if (messages.length > 0) {
-        const firstMessage = messages[0];
+      if (runMessages.length > 0) {
+        const firstMessage = runMessages[0];
         const originalContent =
           typeof firstMessage.content === 'string' ? firstMessage.content : '';
 
@@ -1359,7 +1420,7 @@ ${memory ?? 'No existing memories'}`;
         const bedrockUserMessage = new HumanMessage(
           `${combinedInstructions}\n\n${originalContent}`,
         );
-        processedMessages = [bedrockUserMessage, ...messages.slice(1)];
+        processedMessages = [bedrockUserMessage, ...runMessages.slice(1)];
       } else {
         processedMessages = [new HumanMessage(combinedInstructions)];
       }
