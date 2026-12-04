@@ -3,7 +3,7 @@ import { logger } from '@librechat/data-schemas';
 import type { FirecrawlConfig, FirecrawlCreditsReporter, FirecrawlScrapeInput } from './client';
 import type { ReaderFailure, ReaderResult, WebReaderConfig } from './reader';
 import type { WebReaderStore } from './store';
-import { fetchRobotsTxt, readWithJina, robotsAgent } from './reader';
+import { cacheTtlFor, fetchRobotsTxt, readWithJina, robotsAgent } from './reader';
 import { assertHttpUrl, fetchFirecrawlPage, formatPage } from './client';
 import { isAllowedByRobots } from './robots';
 import { isPrivateTarget } from './address';
@@ -162,7 +162,7 @@ async function readWithFirecrawl(
     now,
   );
   if (page.readable && cacheKey && deps.reader) {
-    const ttl = deps.reader.cacheTtlSec;
+    const ttl = cacheTtlFor(deps.reader, log.host);
     await safely(() => deps.store.set(cacheKey, page.text, ttl), undefined, 'cache write');
   }
   return page.text;
@@ -226,7 +226,7 @@ export async function readWebPage(
     const text = formatPage(result, deps.firecrawl.maxChars);
     logRead({ ...log, source: 'jina', chars: text.length }, now);
     await safely(
-      () => deps.store.set(cacheKey, text, reader.cacheTtlSec),
+      () => deps.store.set(cacheKey, text, cacheTtlFor(reader, url.hostname)),
       undefined,
       'cache write',
     );
