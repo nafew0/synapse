@@ -3,3 +3,8 @@ export * from './budget';
 export * from './client';
 export * from './markdown';
 export * from './tool';
+export * from './address';
+export * from './robots';
+export * from './reader';
+export * from './store';
+export * from './page';
