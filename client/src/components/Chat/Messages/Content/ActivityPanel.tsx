@@ -97,7 +97,12 @@ function milestoneLabel(milestone: Milestone, localize: Localize): string {
     case 'search':
       return localize('com_ui_activity_searched_n', { 0: calls.length });
     case 'page':
-      return localize('com_ui_activity_read_n_pages', { 0: calls.length });
+      return localize('com_ui_activity_read_n_pages', {
+        0: calls.reduce(
+          (total, call) => total + Math.max(1, parsePageSources(call.output, call.args).length),
+          0,
+        ),
+      });
     case 'read':
       return localize('com_ui_activity_read_n_files', { 0: calls.length });
     case 'write':

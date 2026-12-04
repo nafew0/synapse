@@ -69,6 +69,12 @@ describe('parsePageSources', () => {
     ]);
   });
 
+  it('lists no pages when every page was refused', () => {
+    const refused =
+      'Budget reached: Reading web pages has been used 5 of 5 times for this request.\nNot read: https://a.org';
+    expect(parsePageSources(refused, { urls: ['https://a.org', 'https://b.org'] })).toEqual([]);
+  });
+
   it('falls back to the asked-for URLs while there is no output yet', () => {
     expect(parsePageSources('', { urls: ['https://a.org', 'https://b.org'] })).toEqual([
       { link: 'https://a.org' },

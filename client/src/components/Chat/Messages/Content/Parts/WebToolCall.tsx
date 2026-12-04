@@ -130,7 +130,12 @@ function PagesRead({
   const sources = useMemo(() => parsePageSources(output, args), [output, args]);
   return (
     <SourceResults
-      label={label ?? localize('com_ui_web_pages_read', { count: sources.length })}
+      label={
+        label ??
+        (sources.length === 1
+          ? localize('com_ui_web_page_read')
+          : localize('com_ui_web_pages_read', { count: sources.length }))
+      }
       sources={sources}
       onExpand={onExpand}
     />

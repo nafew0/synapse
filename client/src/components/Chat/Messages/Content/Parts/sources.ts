@@ -60,7 +60,8 @@ export function parseRequestedUrls(args?: string | Record<string, unknown>): str
 
 /**
  * The pages a read returned, one per block in the order asked. Only a block's own header counts,
- * so a `URL:` line inside page text is never taken for a page. Falls back to the asked-for URLs.
+ * so a `URL:` line inside page text is never taken for a page. Before there is output, falls back
+ * to the asked-for URLs.
  */
 export function parsePageSources(
   output: string,
@@ -76,7 +77,7 @@ export function parsePageSources(
     const title = header?.[1]?.trim();
     sources.set(link, title ? { link, title } : { link });
   }
-  if (sources.size > 0) {
+  if (sources.size > 0 || output.trim().length > 0) {
     return Array.from(sources.values());
   }
   return parseRequestedUrls(args).map((link) => ({ link }));
