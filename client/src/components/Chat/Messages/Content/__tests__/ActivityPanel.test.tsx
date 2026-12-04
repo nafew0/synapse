@@ -94,6 +94,20 @@ describe('ActivityPanel', () => {
     expect(screen.getByText('Building the office order')).toBeInTheDocument();
   });
 
+  it('shows the newest finished thought while the model thinks between steps', () => {
+    const thinking = [
+      ...parts,
+      {
+        part: think('The order is built. Now I should check the page layout. Then the sig'),
+        idx: 5,
+      },
+    ];
+    render(<ActivityPanel parts={thinking} isSubmitting={true} isLast={true} />);
+
+    expect(screen.getByText('Thinking...')).toBeInTheDocument();
+    expect(screen.getByText('Now I should check the page layout.')).toBeInTheDocument();
+  });
+
   it('shows what a long command is writing before the model has labelled it', () => {
     const partial = `{"command": ${JSON.stringify(
       'cat > spec.json <<EOF\n{"blocks": [{"type": "signature", "intro": "By order of the Registrar"',
