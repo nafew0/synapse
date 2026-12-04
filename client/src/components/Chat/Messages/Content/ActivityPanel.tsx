@@ -5,8 +5,9 @@ import type { Milestone, StepCall, SubStep } from '~/utils/milestones';
 import type { PartWithIndex } from './ParallelContent';
 import type { TranslationKeys } from '~/hooks';
 import { buildMilestones, argPath } from '~/utils/milestones';
+import { describeWriting } from '~/utils/writing';
 import { getToolDisplayLabel } from '~/utils/toolLabels';
-import parseJsonField from './Parts/parseJsonField';
+import parseJsonField, { areToolCallArgsComplete } from './Parts/parseJsonField';
 import { parsePageSource, parseSearchSources } from './Parts/sources';
 import { summarizeThought } from './Parts/Reasoning';
 import { getToolCallIntent } from './Parts/intent';
@@ -118,14 +119,28 @@ function milestoneMeta(milestone: Milestone, localize: Localize): string {
   return '';
 }
 
-function runningLabel(milestone: Milestone, localize: Localize): string {
+/**
+ * The running step's line: the model's own label once it has one; while a long
+ * command or file is still being written, the part reached and its latest words.
+ */
+function runningLabel(
+  milestone: Milestone,
+  localize: Localize,
+): { text: string; snippet?: string } {
   const running = milestone.subs
     .map((sub) => (sub.type === 'call' ? sub.call : null))
     .filter((call): call is StepCall => call != null && !call.finished)
     .pop();
   const intent = running ? getToolCallIntent(running.args, running.name) : undefined;
   if (intent) {
-    return intent;
+    return { text: intent };
+  }
+  const writing =
+    running != null && !areToolCallArgsComplete(running.args)
+      ? describeWriting(running.name, running.args)
+      : undefined;
+  if (writing) {
+    return { text: localize(writing.phase), snippet: writing.snippet };
   }
   const keys: Record<Milestone['kind'], TranslationKeys> = {
     skill: 'com_ui_activity_loading_skill',
@@ -137,7 +152,7 @@ function runningLabel(milestone: Milestone, localize: Localize): string {
     handoff: 'com_ui_activity_working',
     other: 'com_ui_activity_working',
   };
-  return localize(keys[milestone.kind]);
+  return { text: localize(keys[milestone.kind]) };
 }
 
 function subLabel(sub: SubStep, kind: Milestone['kind'], localize: Localize): string {
@@ -156,6 +171,43 @@ function subLabel(sub: SubStep, kind: Milestone['kind'], localize: Localize): st
     parts.push(duration);
   }
   return parts.join(' · ');
+}
+
+const STATUS_WORDS: TranslationKeys[] = [
+  'com_ui_activity_status_thinking',
+  'com_ui_activity_status_pondering',
+  'com_ui_activity_status_drafting',
+  'com_ui_activity_status_mulling',
+  'com_ui_activity_status_crafting',
+  'com_ui_activity_status_assembling',
+  'com_ui_activity_status_polishing',
+  'com_ui_activity_status_working_out',
+  'com_ui_activity_status_shaping',
+  'com_ui_activity_status_double_checking',
+];
+const STATUS_WORD_MS = 3000;
+
+function shuffle<T>(items: readonly T[]): T[] {
+  const copy = items.slice();
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+/** A status word for the header that changes every few seconds while live, in a random order. */
+function useStatusWord(live: boolean): TranslationKeys {
+  const [order] = useState(() => shuffle(STATUS_WORDS));
+  const [index, setIndex] = useState(0);
+  useEffect(() => {
+    if (!live) {
+      return;
+    }
+    const timer = setInterval(() => setIndex((prev) => prev + 1), STATUS_WORD_MS);
+    return () => clearInterval(timer);
+  }, [live]);
+  return order[index % order.length];
 }
 
 /** Seconds since the panel started working, ticking while it is live. */
@@ -182,15 +234,17 @@ function MilestoneRow({ milestone, localize }: { milestone: Milestone; localize:
   const count = milestone.subs.length;
 
   if (milestone.running) {
+    const live = runningLabel(milestone, localize);
     return (
       <div className="relative flex min-h-[26px] items-center py-0.5 text-sm">
         <span
           className="absolute -left-[21px] top-[9px] size-[9px] animate-pulse rounded-full bg-accent-primary motion-reduce:animate-none"
           aria-hidden="true"
         />
-        <span className="min-w-0 truncate text-text-primary">
-          {runningLabel(milestone, localize)}
-        </span>
+        <span className="min-w-0 max-w-[65%] shrink-0 truncate text-text-primary">{live.text}</span>
+        {live.snippet && (
+          <span className="ml-2 min-w-0 truncate text-text-tertiary">“{live.snippet}”</span>
+        )}
       </div>
     );
   }
@@ -261,6 +315,7 @@ export default function ActivityPanel({
   const milestones = useMemo(() => buildMilestones(parts, live), [parts, live]);
   const [open, setOpen] = useState(true);
   const elapsed = useElapsed(live);
+  const statusWord = useStatusWord(live);
   const skills = useMemo(
     () => skillNames(milestones.filter((m) => m.kind === 'skill').flatMap((m) => m.calls)),
     [milestones],
@@ -287,9 +342,7 @@ export default function ActivityPanel({
                 className="size-4 shrink-0 animate-spin text-accent-primary motion-reduce:animate-none"
                 aria-hidden="true"
               />
-              <span className="font-medium text-text-primary">
-                {localize('com_ui_activity_working')}
-              </span>
+              <span className="font-medium text-text-primary">{localize(statusWord)}…</span>
               <span className="tabular-nums text-text-tertiary">{formatElapsed(elapsed)}</span>
             </>
           ) : (
