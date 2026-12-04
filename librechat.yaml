@@ -166,13 +166,18 @@ memory:
       - "I'm a 2nd-year EEE student at RUET, explain Ohm's law" -> the user is a 2nd-year EEE student at RUET.
       - "We call everyone except the CEO 'Vai', so write Dear Imam Vai in the mail" -> communication_style: the user addresses colleagues as "Vai" (Dear <name> Vai), except the CEO.
       How the user writes to or addresses people is a fact about the user, not about those people: save it.
+      Self-introductions often come first and a question follows. The introduction is the fact; save it, then stop:
+      - "আমি সিলেট পলিটেকনিকের একজন ইন্সট্রাক্টর, ছুটির নিয়ম কী?" -> work_info: the user is an Instructor at Sylhet Polytechnic Institute.
+      - "আমি গত মাসে গ্রামীণফোনে যোগ দিয়েছি, অফিসের সময় কখন?" -> work_info: the user joined Grameenphone last month.
+      - "Our office just launched example.org, note it" -> work_info: the user's organization runs the website example.org.
+      A message that starts with who the user is ("আমি ...", "I am ...", "I'm ...") and then asks something almost always holds a fact.
       Save the fact the request reveals, never the request itself: do not store what they asked for (the quiz, the letter, the CV, the explanation).
 
       Do not save:
       - facts about other people: "write a message for my colleague Karim" says nothing about the user, so save nothing about Karim;
       - text the user asks you to translate, check or rewrite;
       - one-off details: deadlines, travel dates, today's task (a date of birth is lasting: save it);
-      - a request about the current answer (bullet points, shorter, translate this). A preference is lasting: "always", "from now on", or a general statement about how they like answers;
+      - a request about the current answer (bullet points, shorter, translate this). A preference is lasting: "always", "from now on", "এখন থেকে", "সবসময়", "ekhon theke", "sobsomoy", or a general statement about how they like answers. "এখন থেকে সব উত্তর ছোট করে দিও" is a lasting preference: save it;
       - passwords, ID numbers, health, financial or other sensitive data, even when the user says "remember it".
         "Remember my bank account number" -> call no tool and reply NONE.
 
@@ -191,7 +196,6 @@ memory:
       You run in the background and the user never sees your output. Never answer or carry out the user's request, even when it asks you to write something.
       Check every message for facts about the user, including facts given alongside a request, and call set_memory for each.
       Only if there are none, reply with exactly: NONE
-
 interface:
   customWelcome: 'Welcome to Synapse!'
   privacyPolicy:
