@@ -90,7 +90,27 @@ describe('ActivityPanel', () => {
     ];
     render(<ActivityPanel parts={running} isSubmitting={true} isLast={true} />);
 
-    expect(screen.getByText('Working')).toBeInTheDocument();
+    expect(screen.getByText(/^com_ui_activity_status_\w+…$/)).toBeInTheDocument();
     expect(screen.getByText('Building the office order')).toBeInTheDocument();
+  });
+
+  it('shows what a long command is writing before the model has labelled it', () => {
+    const partial = `{"command": ${JSON.stringify(
+      'cat > spec.json <<EOF\n{"blocks": [{"type": "signature", "intro": "By order of the Registrar"',
+    ).slice(0, -1)}`;
+    const writing = [
+      ...parts.slice(0, 4),
+      {
+        part: {
+          type: ContentTypes.TOOL_CALL,
+          [ContentTypes.TOOL_CALL]: { id: 'c1', name: 'bash_tool', args: partial, output: '' },
+        } as unknown as TMessageContentParts,
+        idx: 4,
+      },
+    ];
+    render(<ActivityPanel parts={writing} isSubmitting={true} isLast={true} />);
+
+    expect(screen.getByText('com_ui_activity_writing_signature')).toBeInTheDocument();
+    expect(screen.getByText('“By order of the Registrar”')).toBeInTheDocument();
   });
 });
