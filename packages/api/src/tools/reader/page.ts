@@ -1,10 +1,10 @@
 import { createHash } from 'crypto';
 import { logger } from '@librechat/data-schemas';
-import type { FirecrawlConfig, FirecrawlCreditsReporter, FirecrawlScrapeInput } from './client';
+import type { FirecrawlConfig, FirecrawlCreditsReporter } from '~/tools/firecrawl/client';
 import type { ReaderFailure, ReaderResult, WebReaderConfig } from './reader';
 import type { WebReaderStore } from './store';
+import { assertHttpUrl, fetchFirecrawlPage, formatPage } from '~/tools/firecrawl/client';
 import { cacheTtlFor, fetchRobotsTxt, readWithJina, robotsAgent } from './reader';
-import { assertHttpUrl, fetchFirecrawlPage, formatPage } from './client';
 import { isAllowedByRobots } from './robots';
 import { isPrivateTarget } from './address';
 
@@ -18,18 +18,32 @@ const NO_ROBOTS = '';
 const TRACKING_PARAM = /^(?:utm_.+|fbclid|gclid|mc_cid|mc_eid)$/i;
 const BLOCKING_FAILURES: ReadonlySet<ReaderFailure> = new Set(['blocked', 'captcha']);
 
-type ReadSource = 'cache' | 'jina' | 'firecrawl' | 'none';
-type ReadOutcome = 'ok' | 'fallback' | 'refused' | 'robots' | 'not_found' | 'failed';
+export type ReadSource = 'cache' | 'jina' | 'firecrawl' | 'none';
+export type ReadOutcome = 'ok' | 'fallback' | 'refused' | 'robots' | 'not_found' | 'failed';
 
 export interface ReadWebPageDeps {
-  firecrawl: FirecrawlConfig;
+  /** The fallback for pages the reader can't read; `null` when there is no key or it is switched off. */
+  firecrawl: FirecrawlConfig | null;
   /** `null` turns the self-hosted reader off: every read goes to Firecrawl, uncached. */
   reader: WebReaderConfig | null;
   store: WebReaderStore;
+  /** Characters of page text kept for the model. */
+  maxChars: number;
   onCredits?: FirecrawlCreditsReporter;
   /** Checked only before a Firecrawl call: a refusal message when the allowance can't cover it. */
   refusal?: () => Promise<string | undefined>;
   now?: () => number;
+}
+
+export interface PageInput {
+  url: string;
+}
+
+/** What one read gave the model, and how it went. */
+export interface PageRead {
+  text: string;
+  source: ReadSource;
+  outcome: ReadOutcome;
 }
 
 interface ReadLog {
@@ -59,6 +73,12 @@ function logRead(entry: ReadLog, now: () => number): void {
     return;
   }
   logger.info(line);
+}
+
+/** Logs the read and returns what the model gets. */
+function finish(entry: ReadLog, text: string, now: () => number): PageRead {
+  logRead(entry, now);
+  return { text, source: entry.source, outcome: entry.outcome };
 }
 
 /** Lower-cased host, no fragment, no tracking parameters, remaining parameters sorted. */
@@ -136,13 +156,28 @@ async function readWithFirecrawl(
   log: ReadLog,
   cacheKey: string | null,
   now: () => number,
-): Promise<string> {
+): Promise<PageRead> {
+  if (!deps.firecrawl) {
+    const entry: ReadLog = {
+      ...log,
+      source: 'none',
+      outcome: 'failed',
+      reason: log.reason ?? 'no_fallback',
+    };
+    return finish(entry, `The page at ${url} can't be read.`, now);
+  }
   const refusal = await deps.refusal?.();
   if (refusal) {
-    logRead({ ...log, source: 'none', outcome: 'failed', reason: log.reason ?? 'allowance' }, now);
-    return refusal;
+    const entry: ReadLog = {
+      ...log,
+      source: 'none',
+      outcome: 'failed',
+      reason: log.reason ?? 'allowance',
+    };
+    return finish(entry, refusal, now);
   }
-  const page = await fetchFirecrawlPage(deps.firecrawl, url, signal, deps.onCredits).catch(
+  const config = { ...deps.firecrawl, maxChars: deps.maxChars };
+  const page = await fetchFirecrawlPage(config, url, signal, deps.onCredits).catch(
     (error: Error) => {
       logRead(
         { ...log, source: 'firecrawl', outcome: 'failed', reason: log.reason ?? 'error' },
@@ -152,20 +187,17 @@ async function readWithFirecrawl(
     },
   );
   const readOutcome: ReadOutcome = log.reason ? 'fallback' : 'ok';
-  logRead(
-    {
-      ...log,
-      source: 'firecrawl',
-      outcome: page.readable ? readOutcome : 'failed',
-      chars: page.text.length,
-    },
-    now,
-  );
+  const entry: ReadLog = {
+    ...log,
+    source: 'firecrawl',
+    outcome: page.readable ? readOutcome : 'failed',
+    chars: page.text.length,
+  };
   if (page.readable && cacheKey && deps.reader) {
     const ttl = cacheTtlFor(deps.reader, log.host);
     await safely(() => deps.store.set(cacheKey, page.text, ttl), undefined, 'cache write');
   }
-  return page.text;
+  return finish(entry, page.text, now);
 }
 
 const outcomeMessage = (result: Extract<ReaderResult, { ok: false }>, url: string): string =>
@@ -178,18 +210,21 @@ const outcomeMessage = (result: Extract<ReaderResult, { ok: false }>, url: strin
  * reader can't (blocked site, check page, scanned PDF, outage). Private addresses and pages
  * robots.txt disallows are refused without trying Firecrawl.
  */
-export async function readWebPage(
+export async function readPage(
   deps: ReadWebPageDeps,
-  input: FirecrawlScrapeInput,
+  input: PageInput,
   signal?: AbortSignal,
-): Promise<string> {
+): Promise<PageRead> {
   const now = deps.now ?? Date.now;
   const url = new URL(assertHttpUrl(input.url));
   const log: ReadLog = { source: 'none', outcome: 'ok', host: url.hostname, startedAt: now() };
 
   if (isPrivateTarget(url)) {
-    logRead({ ...log, outcome: 'refused', reason: 'private_address' }, now);
-    return `The address ${url.hostname} is private and can't be read.`;
+    return finish(
+      { ...log, outcome: 'refused', reason: 'private_address' },
+      `The address ${url.hostname} is private and can't be read.`,
+      now,
+    );
   }
 
   const { reader } = deps;
@@ -200,13 +235,15 @@ export async function readWebPage(
   const cacheKey = pageKey(normalizeUrl(url));
   const cached = await safely(() => deps.store.get(cacheKey), null, 'cache read');
   if (cached) {
-    logRead({ ...log, source: 'cache', chars: cached.length }, now);
-    return cached;
+    return finish({ ...log, source: 'cache', chars: cached.length }, cached, now);
   }
 
   if (!(await robotsAllow(deps, reader, url, signal))) {
-    logRead({ ...log, outcome: 'robots', reason: 'disallowed' }, now);
-    return `The site ${url.hostname} does not allow automated reading of this page (robots.txt).`;
+    return finish(
+      { ...log, outcome: 'robots', reason: 'disallowed' },
+      `The site ${url.hostname} does not allow automated reading of this page (robots.txt).`,
+      now,
+    );
   }
 
   const skipped = await skipReader(deps, reader, url.hostname);
@@ -223,18 +260,17 @@ export async function readWebPage(
 
   const result = await readWithJina(reader, url.toString(), signal);
   if (result.ok) {
-    const text = formatPage(result, deps.firecrawl.maxChars);
-    logRead({ ...log, source: 'jina', chars: text.length }, now);
+    const text = formatPage(result, deps.maxChars);
     await safely(
       () => deps.store.set(cacheKey, text, cacheTtlFor(reader, url.hostname)),
       undefined,
       'cache write',
     );
-    return text;
+    return finish({ ...log, source: 'jina', chars: text.length }, text, now);
   }
 
   if (result.reason === 'refused' || result.reason === 'not_found') {
-    logRead(
+    return finish(
       {
         ...log,
         source: 'jina',
@@ -242,9 +278,9 @@ export async function readWebPage(
         reason: result.reason,
         status: result.status,
       },
+      outcomeMessage(result, url.toString()),
       now,
     );
-    return outcomeMessage(result, url.toString());
   }
 
   if (BLOCKING_FAILURES.has(result.reason)) {
@@ -265,4 +301,13 @@ export async function readWebPage(
     cacheKey,
     now,
   );
+}
+
+/** Reads one page and returns only the text the model sees. */
+export async function readWebPage(
+  deps: ReadWebPageDeps,
+  input: PageInput,
+  signal?: AbortSignal,
+): Promise<string> {
+  return (await readPage(deps, input, signal)).text;
 }

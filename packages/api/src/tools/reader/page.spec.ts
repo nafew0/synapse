@@ -2,7 +2,7 @@ import { createServer } from 'http';
 import type { Server, IncomingMessage, ServerResponse } from 'http';
 import type { AddressInfo } from 'net';
 import type { WebReaderConfig } from './reader';
-import type { FirecrawlConfig } from './client';
+import type { FirecrawlConfig } from '~/tools/firecrawl/client';
 import type { WebReaderStore } from './store';
 import { readWebPage, normalizeUrl } from './page';
 import { createMemoryStore } from './store';
@@ -124,6 +124,7 @@ describe('readWebPage', () => {
         firecrawl,
         reader,
         store,
+        maxChars: 5000,
         onCredits: (c) => {
           credits.push(c);
         },

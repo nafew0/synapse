@@ -1,12 +1,8 @@
 import type { ExtendedJsonSchema } from '../registry/schema';
 
 export const FIRECRAWL_SEARCH_TOOL_NAME = 'search_web';
-export const FIRECRAWL_SCRAPE_TOOL_NAME = 'read_web_page';
 
-export const firecrawlToolNames: ReadonlySet<string> = new Set([
-  FIRECRAWL_SEARCH_TOOL_NAME,
-  FIRECRAWL_SCRAPE_TOOL_NAME,
-]);
+export const firecrawlToolNames: ReadonlySet<string> = new Set([FIRECRAWL_SEARCH_TOOL_NAME]);
 
 export const isFirecrawlTool = (toolName: string): boolean => firecrawlToolNames.has(toolName);
 
@@ -52,18 +48,6 @@ const firecrawlSearchSchema: ExtendedJsonSchema = {
   required: ['query'],
 };
 
-const firecrawlScrapeSchema: ExtendedJsonSchema = {
-  type: 'object',
-  properties: {
-    url: {
-      type: 'string',
-      minLength: 1,
-      description: 'The full http(s) URL of the page or PDF to read, exactly as given.',
-    },
-  },
-  required: ['url'],
-};
-
 interface FirecrawlToolDefinition {
   name: string;
   description: string;
@@ -72,18 +56,11 @@ interface FirecrawlToolDefinition {
 
 export const firecrawlToolkit: {
   search_web: FirecrawlToolDefinition;
-  read_web_page: FirecrawlToolDefinition;
 } = {
   search_web: {
     name: FIRECRAWL_SEARCH_TOOL_NAME,
     description:
-      'Searches the web and returns the title, URL and a short snippet of each result. Use it for questions that need current or published information, such as the latest research on a topic. Results contain snippets only: read the pages you rely on with read_web_page before using their content.',
+      'Searches the web and returns the title, URL and a short snippet of each result. Use it for questions that need current or published information, such as the latest research on a topic. Results contain snippets only: read the pages you rely on with webpage_reader, all in one call, before using their content.',
     schema: firecrawlSearchSchema,
-  },
-  read_web_page: {
-    name: FIRECRAWL_SCRAPE_TOOL_NAME,
-    description:
-      'Reads one web page or PDF and returns its main content as markdown. Use it for every URL the user gives and for the search results you rely on. Long pages are truncated.',
-    schema: firecrawlScrapeSchema,
   },
 };

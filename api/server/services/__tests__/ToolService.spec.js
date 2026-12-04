@@ -542,6 +542,46 @@ describe('ToolService - Action Capability Gating', () => {
       ]);
     });
 
+    it('should offer webpage_reader with the reader alone, and search_web only with a Firecrawl key', async () => {
+      const capabilities = [AgentCapabilities.tools];
+      const agent = {
+        id: 'agent_123',
+        tools: [regularTool, 'search_web', 'webpage_reader', 'read_web_page'],
+      };
+      mockGetEndpointsConfig.mockResolvedValue(createEndpointsConfig(capabilities));
+      const saved = {
+        key: process.env.FIRECRAWL_API_KEY,
+        url: process.env.WEB_READER_URL,
+      };
+      const restore = (name, value) => {
+        if (value === undefined) {
+          delete process.env[name];
+        } else {
+          process.env[name] = value;
+        }
+      };
+      const load = () =>
+        loadAgentTools({ req: createMockReq(capabilities), res: {}, agent, definitionsOnly: true });
+
+      try {
+        delete process.env.FIRECRAWL_API_KEY;
+        delete process.env.WEB_READER_URL;
+        await load();
+        process.env.WEB_READER_URL = 'http://127.0.0.1:3088';
+        await load();
+      } finally {
+        restore('FIRECRAWL_API_KEY', saved.key);
+        restore('WEB_READER_URL', saved.url);
+      }
+
+      expect(mockLoadToolDefinitions.mock.calls[0][0].tools).toEqual([regularTool]);
+      expect(mockLoadToolDefinitions.mock.calls[1][0].tools).toEqual([
+        regularTool,
+        'webpage_reader',
+        'read_web_page',
+      ]);
+    });
+
     it('should not filter MCP tools whose name contains _action (cross-delimiter collision)', async () => {
       const mcpToolWithAction = `get_action${Constants.mcp_delimiter}myserver`;
       const capabilities = [AgentCapabilities.tools];

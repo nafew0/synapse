@@ -4,7 +4,13 @@ import type { PartMetadata } from 'librechat-data-provider';
 import { FaviconImage, getCleanDomain } from '~/components/Web/SourceHovercard';
 import { useLocalize, useExpandCollapse, useLazyCollapseBody } from '~/hooks';
 import { SourceList, SourceFaviconStack } from '~/components/Web/SourceList';
-import { parsePageSource, parseSearchSources } from './sources';
+import type { SourceLink } from '~/components/Web/SourceList';
+import {
+  parsePageSource,
+  parsePageSources,
+  parseRequestedUrls,
+  parseSearchSources,
+} from './sources';
 import { WEB_SEARCH_TOOL_NAMES } from '~/utils/toolLabels';
 import useToolCallState from './useToolCallState';
 import { useToolCallIntent } from './intent';
@@ -26,19 +32,18 @@ function GlobeIcon({ animate = false }: { animate?: boolean }) {
   );
 }
 
-function SearchResults({
+function SourceResults({
   label,
-  output,
+  sources,
   onExpand,
 }: {
   label: string;
-  output: string;
+  sources: SourceLink[];
   onExpand?: () => void;
 }) {
   const localize = useLocalize();
   const rowClass = useRowClass();
   const dense = useDenseSteps();
-  const sources = useMemo(() => parseSearchSources(output), [output]);
   const [open, setOpen] = useState(false);
   const { style, ref } = useExpandCollapse(open);
   const { shouldRenderBody, mountBody, handleTransitionEnd } = useLazyCollapseBody(open);
@@ -93,6 +98,42 @@ function SearchResults({
         </div>
       </div>
     </div>
+  );
+}
+
+function SearchResults({
+  label,
+  output,
+  onExpand,
+}: {
+  label: string;
+  output: string;
+  onExpand?: () => void;
+}) {
+  const sources = useMemo(() => parseSearchSources(output), [output]);
+  return <SourceResults label={label} sources={sources} onExpand={onExpand} />;
+}
+
+/** A read of several pages in one call: the count, with the pages listed like search sources. */
+function PagesRead({
+  label,
+  output,
+  args,
+  onExpand,
+}: {
+  label?: string;
+  output: string;
+  args?: string | Record<string, unknown>;
+  onExpand?: () => void;
+}) {
+  const localize = useLocalize();
+  const sources = useMemo(() => parsePageSources(output, args), [output, args]);
+  return (
+    <SourceResults
+      label={label ?? localize('com_ui_web_pages_read', { count: sources.length })}
+      sources={sources}
+      onExpand={onExpand}
+    />
   );
 }
 
@@ -164,10 +205,15 @@ export default function WebToolCall({
     return null;
   }
 
+  const pageCount = isSearch ? 0 : parseRequestedUrls(args).length;
+
   if (phase === 'running') {
-    const runningText = isSearch
-      ? localize('com_ui_web_searching')
-      : localize('com_ui_web_page_reading');
+    let runningText = localize('com_ui_web_page_reading');
+    if (isSearch) {
+      runningText = localize('com_ui_web_searching');
+    } else if (pageCount > 1) {
+      runningText = localize('com_ui_web_pages_reading', { count: pageCount });
+    }
     return (
       <div className={rowClass}>
         <span className="sr-only" aria-live="polite" aria-atomic="true">
@@ -198,6 +244,9 @@ export default function WebToolCall({
         onExpand={onExpand}
       />
     );
+  }
+  if (pageCount > 1) {
+    return <PagesRead label={intent} output={output} args={args} onExpand={onExpand} />;
   }
   return <PageRead output={output} args={args} />;
 }

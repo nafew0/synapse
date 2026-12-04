@@ -17,7 +17,7 @@ interface ToolCallPart {
 }
 
 const READ_DOCUMENT_TOOL = 'read_document';
-const WEB_TOOLS = new Set(['search_web', 'read_web_page']);
+const WEB_TOOLS = new Set(['search_web', 'webpage_reader', 'read_web_page']);
 const FILE_TOOLS = new Set(['file_search', 'execute_code', 'bash_tool', READ_DOCUMENT_TOOL]);
 const IMAGE_TOOL = /image_(gen|edit)|gemini_image|^dalle$|^flux$|stable-diffusion/i;
 const MAIL_TOOL = /mail/i;
