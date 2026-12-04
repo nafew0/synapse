@@ -3,7 +3,39 @@ import { cleanMarkdown } from './markdown';
 
 const DEFAULT_TIMEOUT_MS = 30000;
 const DEFAULT_MIN_CHARS = 200;
-const DEFAULT_CACHE_TTL_SEC = 3600;
+const DEFAULT_CACHE_TTL_SEC = 6 * 60 * 60;
+const DEFAULT_SHORT_CACHE_TTL_SEC = 60 * 60;
+/** Sites whose pages change within hours (news, rates, markets): cached for the short TTL. */
+const DEFAULT_SHORT_CACHE_HOSTS = [
+  'prothomalo.com',
+  'thedailystar.net',
+  'bdnews24.com',
+  'dhakatribune.com',
+  'tbsnews.net',
+  'daily-sun.com',
+  'newagebd.net',
+  'observerbd.com',
+  'thefinancialexpress.com.bd',
+  'jugantor.com',
+  'kalerkantho.com',
+  'samakal.com',
+  'ittefaq.com.bd',
+  'banglanews24.com',
+  'jagonews24.com',
+  'risingbd.com',
+  'bb.org.bd',
+  'dsebd.org',
+  'cse.com.bd',
+  'bmd.gov.bd',
+  'bbc.com',
+  'bbc.co.uk',
+  'reuters.com',
+  'apnews.com',
+  'aljazeera.com',
+  'cnn.com',
+  'theguardian.com',
+  'nytimes.com',
+];
 const DEFAULT_HOST_RPM = 10;
 const DEFAULT_BLOCK_TTL_SEC = 1800;
 const DEFAULT_MAX_IMAGES = 20;
@@ -17,7 +49,11 @@ export interface WebReaderConfig {
   timeoutMs: number;
   /** Below this many characters of cleaned text, a read counts as empty. */
   minChars: number;
+  /** How long a read page is reused, for sites not in `shortCacheHosts`. */
   cacheTtlSec: number;
+  shortCacheTtlSec: number;
+  /** Sites (and their subdomains) whose pages are cached for `shortCacheTtlSec` only. */
+  shortCacheHosts: string[];
   /** Reads per minute from our server to one site before reads go to Firecrawl instead. */
   hostRpm: number;
   /** How long to skip the reader for a site that blocked it. */
@@ -31,6 +67,7 @@ export interface WebReaderConfig {
 /** Why the reader could not return a page. */
 export type ReaderFailure =
   | 'unreachable'
+  | 'busy'
   | 'timeout'
   | 'refused'
   | 'captcha'
@@ -68,6 +105,14 @@ const TARGET_STATUS_PATTERN = /Target URL returned error (\d{3})/i;
 const isUnsetEnv = (value: string | undefined): value is undefined =>
   !value || value.startsWith('${');
 
+const parseHostList = (value: string | undefined, fallback: string[]): string[] =>
+  isUnsetEnv(value)
+    ? fallback
+    : value
+        .split(',')
+        .map((host) => host.trim().toLowerCase().replace(/^\.+/, ''))
+        .filter(Boolean);
+
 const parsePositiveInt = (value: string | undefined, fallback: number): number => {
   const parsed = Number.parseInt(value ?? '', 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
@@ -84,6 +129,11 @@ export function getWebReaderConfig(env: NodeJS.ProcessEnv = process.env): WebRea
     timeoutMs: parsePositiveInt(env.WEB_READER_TIMEOUT_MS, DEFAULT_TIMEOUT_MS),
     minChars: parsePositiveInt(env.WEB_READER_MIN_CHARS, DEFAULT_MIN_CHARS),
     cacheTtlSec: parsePositiveInt(env.WEB_READER_CACHE_TTL_SEC, DEFAULT_CACHE_TTL_SEC),
+    shortCacheTtlSec: parsePositiveInt(
+      env.WEB_READER_SHORT_CACHE_TTL_SEC,
+      DEFAULT_SHORT_CACHE_TTL_SEC,
+    ),
+    shortCacheHosts: parseHostList(env.WEB_READER_SHORT_CACHE_HOSTS, DEFAULT_SHORT_CACHE_HOSTS),
     hostRpm: parsePositiveInt(env.WEB_READER_HOST_RPM, DEFAULT_HOST_RPM),
     blockTtlSec: parsePositiveInt(env.WEB_READER_BLOCK_TTL_SEC, DEFAULT_BLOCK_TTL_SEC),
     userAgent: isUnsetEnv(env.WEB_READER_USER_AGENT)
@@ -95,6 +145,15 @@ export function getWebReaderConfig(env: NodeJS.ProcessEnv = process.env): WebRea
       : env.WEB_READER_REMOVE_SELECTOR,
     maxImages: parsePositiveInt(env.WEB_READER_MAX_IMAGES, DEFAULT_MAX_IMAGES),
   };
+}
+
+/** Seconds to keep a page from `hostname`: short for listed sites and their subdomains. */
+export function cacheTtlFor(config: WebReaderConfig, hostname: string): number {
+  const host = hostname.toLowerCase();
+  const short = config.shortCacheHosts.some(
+    (listed) => host === listed || host.endsWith(`.${listed}`),
+  );
+  return short ? config.shortCacheTtlSec : config.cacheTtlSec;
 }
 
 /** The product token sites match in robots.txt, e.g. `SynapseReader` from `SynapseReader/1.0 (...)`. */
@@ -136,6 +195,9 @@ const classifyError = (status: number, body: JinaResponse): ReaderResult => {
   const detail = body.readableMessage || body.message || `reader returned ${status}`;
   if (status === 451 || body.name === 'SecurityCompromiseError') {
     return failure('refused', detail, status);
+  }
+  if (status === 503) {
+    return failure('busy', detail, status);
   }
   if (status === 401 && !body.name) {
     return failure('unreachable', 'reader rejected the token', status);

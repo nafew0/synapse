@@ -84,6 +84,8 @@ describe('readWebPage', () => {
       timeoutMs: 2000,
       minChars: 200,
       cacheTtlSec: 3600,
+      shortCacheTtlSec: 600,
+      shortCacheHosts: ['news.test'],
       hostRpm: 3,
       blockTtlSec: 1800,
       userAgent: 'SynapseReader/1.0 (+https://bdren.ai/bot)',
@@ -202,6 +204,40 @@ describe('readWebPage', () => {
     await read('https://site.test/page2');
     expect(pageRequests()).toHaveLength(1);
     expect(firecrawlCalls).toBe(2);
+  });
+
+  it('sends a read to Firecrawl when the reader is busy, without marking the host', async () => {
+    readerRoutes.set('https://site.test/page', {
+      status: 503,
+      body: { code: 503, name: 'ReaderBusy', message: 'The reader is at its limit' },
+    });
+    const text = await read('https://site.test/page');
+    expect(text).toContain('# From fallback');
+    expect(firecrawlCalls).toBe(1);
+
+    readerRoutes.set('https://site.test/next', jinaPage(LONG_TEXT));
+    const next = await read('https://site.test/next');
+    expect(next).toContain('# A page');
+    expect(pageRequests()).toHaveLength(2);
+  });
+
+  it('caches pages from listed sites for the short TTL and others for the long one', async () => {
+    const set = jest.spyOn(store, 'set');
+    readerRoutes.set('https://www.news.test/story', jinaPage(LONG_TEXT));
+    readerRoutes.set('https://site.test/page', jinaPage(LONG_TEXT));
+    readerRoutes.set(
+      'https://news.test/blocked',
+      jinaPage(LONG_TEXT, { warning: 'This page maybe requiring CAPTCHA' }),
+    );
+
+    await read('https://www.news.test/story');
+    await read('https://site.test/page');
+    await read('https://news.test/blocked');
+
+    const pageTtls = set.mock.calls
+      .filter(([key]) => key.startsWith('webreader:v1:page:'))
+      .map(([, , ttl]) => ttl);
+    expect(pageTtls).toEqual([600, 3600, 600]);
   });
 
   it('reports a missing page without spending a Firecrawl credit', async () => {
