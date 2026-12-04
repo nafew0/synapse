@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { ChevronDown, ChevronRight, CircleCheck, LoaderCircle, TriangleAlert } from 'lucide-react';
+import { ContentTypes } from 'librechat-data-provider';
 import type { TAttachment } from 'librechat-data-provider';
 import type { Milestone, StepCall, SubStep } from '~/utils/milestones';
 import type { PartWithIndex } from './ParallelContent';
@@ -9,7 +10,7 @@ import { describeWriting } from '~/utils/writing';
 import { getToolDisplayLabel } from '~/utils/toolLabels';
 import parseJsonField, { areToolCallArgsComplete } from './Parts/parseJsonField';
 import { parsePageSource, parseSearchSources } from './Parts/sources';
-import { summarizeThought } from './Parts/Reasoning';
+import { summarizeThought, latestThought } from './Parts/Reasoning';
 import { getToolCallIntent } from './Parts/intent';
 import { AttachmentGroup } from './Parts';
 import { useLocalize } from '~/hooks';
@@ -321,6 +322,15 @@ export default function ActivityPanel({
     [milestones],
   );
   const thinking = live && !milestones.some((m) => m.running);
+  /** While the model thinks between steps, its newest finished sentence. */
+  const thinkingLine = useMemo(() => {
+    const last = parts[parts.length - 1]?.part;
+    if (!thinking || last?.type !== ContentTypes.THINK) {
+      return '';
+    }
+    const think = (last as { think?: unknown }).think;
+    return typeof think === 'string' ? latestThought(think) : '';
+  }, [parts, thinking]);
   const failed = milestones.some((m) => m.failed);
   const stepCount =
     milestones.length === 1
@@ -382,7 +392,10 @@ export default function ActivityPanel({
                   className="absolute -left-[21px] top-[9px] size-[9px] animate-pulse rounded-full bg-accent-primary motion-reduce:animate-none"
                   aria-hidden="true"
                 />
-                <span className="text-text-primary">{localize('com_ui_thinking')}</span>
+                <span className="shrink-0 text-text-primary">{localize('com_ui_thinking')}</span>
+                {thinkingLine && (
+                  <span className="ml-2 min-w-0 truncate text-text-tertiary">{thinkingLine}</span>
+                )}
               </div>
             )}
           </div>
