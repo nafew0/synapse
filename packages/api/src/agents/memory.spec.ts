@@ -22,6 +22,7 @@ import {
   parseCompactedMemories,
   takeFinishedMemory,
   selectMemoryWindow,
+  memoryExampleTurns,
 } from './memory';
 import { AIMessage, HumanMessage, ToolMessage } from '@librechat/agents/langchain/messages';
 import { GenerationJobManager } from '~/stream/GenerationJobManager';
@@ -1290,5 +1291,51 @@ describe('selectMemoryWindow', () => {
   it('keeps short conversations whole', () => {
     const messages = [new HumanMessage('hi'), new AIMessage('hello')];
     expect(selectMemoryWindow(messages, 5)).toEqual(messages);
+  });
+});
+
+describe('memory example turns', () => {
+  it('shows each example as a user turn followed by its tool calls or NONE', () => {
+    const turns = memoryExampleTurns();
+    expect(turns.map((message) => message.getType())).toEqual([
+      'human',
+      'ai',
+      'tool',
+      'ai',
+      'human',
+      'ai',
+      'human',
+      'ai',
+      'tool',
+      'tool',
+      'ai',
+    ]);
+    const firstCall = (turns[1] as AIMessage).tool_calls?.[0];
+    expect(firstCall?.name).toBe('set_memory');
+    expect(firstCall?.args).toEqual(expect.objectContaining({ key: 'work_info' }));
+    expect((turns[2] as ToolMessage).tool_call_id).toBe(firstCall?.id);
+  });
+
+  it('puts the examples before the chat in the memory run', async () => {
+    const processStream = jest.fn(() => Promise.resolve('done'));
+    jest.spyOn(Run, 'create').mockImplementation(() => ({ processStream }) as never);
+    const chat = new HumanMessage('# Current Chat:\n\nHuman: আমি একজন নার্স');
+
+    await processMemory({
+      res: { headersSent: false } as never,
+      userId: 'user-1',
+      setMemory: jest.fn(),
+      deleteMemory: jest.fn(),
+      messages: [chat],
+      memory: '',
+      messageId: 'm1',
+      conversationId: 'c1',
+      instructions: 'test',
+      llmConfig: { provider: Providers.OPENAI, model: 'gemma-4' },
+    });
+
+    const sent = (processStream.mock.calls[0] as unknown as [{ messages: unknown[] }])[0].messages;
+    expect(sent).toHaveLength(memoryExampleTurns().length + 1);
+    expect(sent[sent.length - 1]).toBe(chat);
   });
 });
