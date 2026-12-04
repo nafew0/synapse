@@ -201,7 +201,8 @@ export async function searchFirecrawl(
   return results.map(formatSearchResult).join('\n\n');
 }
 
-const assertHttpUrl = (value: string): string => {
+/** Parses and normalises a URL the model asked to read; only http and https are accepted. */
+export const assertHttpUrl = (value: string): string => {
   let parsed: URL;
   try {
     parsed = new URL(value.trim());
@@ -214,14 +215,34 @@ const assertHttpUrl = (value: string): string => {
   return parsed.toString();
 };
 
-/** Scrapes one URL with Firecrawl and returns its main content as cleaned markdown, truncated. */
-export async function scrapeFirecrawl(
+export interface PageText {
+  title?: string;
+  url: string;
+  markdown: string;
+}
+
+/** The text a read returns to the model: title, URL, then the markdown cut to `maxChars`. */
+export function formatPage({ title, url, markdown }: PageText, maxChars: number): string {
+  const header = [title ? `# ${title}` : null, `URL: ${url}`].filter(Boolean).join('\n');
+  if (markdown.length <= maxChars) {
+    return `${header}\n\n${markdown}`;
+  }
+  return `${header}\n\n${markdown.slice(0, maxChars).trimEnd()}\n\n[Truncated: showing the first ${maxChars} of ${markdown.length} characters.]`;
+}
+
+export interface FirecrawlPage {
+  /** What the model sees: the formatted page, or a "No readable content" line. */
+  text: string;
+  readable: boolean;
+}
+
+/** Scrapes one URL with Firecrawl; `readable` is false when it returned no text. */
+export async function fetchFirecrawlPage(
   config: FirecrawlConfig,
-  input: FirecrawlScrapeInput,
+  url: string,
   signal?: AbortSignal,
   onCredits?: FirecrawlCreditsReporter,
-): Promise<string> {
-  const url = assertHttpUrl(input.url);
+): Promise<FirecrawlPage> {
   const json = await post<FirecrawlScrapeResponse>(
     config,
     '/v2/scrape',
@@ -242,7 +263,7 @@ export async function scrapeFirecrawl(
   const finalUrl = metadata?.url || metadata?.sourceURL || url;
   if (!markdown) {
     const reason = metadata?.error || `status ${metadata?.statusCode ?? 'unknown'}`;
-    return `No readable content at ${finalUrl} (${reason}).`;
+    return { text: `No readable content at ${finalUrl} (${reason}).`, readable: false };
   }
 
   const pdfPages = Math.min(metadata?.numPages ?? 0, config.pdfMaxPages);
@@ -251,9 +272,16 @@ export async function scrapeFirecrawl(
   );
 
   const title = Array.isArray(metadata?.title) ? metadata?.title[0] : metadata?.title;
-  const header = [title ? `# ${title}` : null, `URL: ${finalUrl}`].filter(Boolean).join('\n');
-  if (markdown.length <= config.maxChars) {
-    return `${header}\n\n${markdown}`;
-  }
-  return `${header}\n\n${markdown.slice(0, config.maxChars).trimEnd()}\n\n[Truncated: showing the first ${config.maxChars} of ${markdown.length} characters.]`;
+  return { text: formatPage({ title, url: finalUrl, markdown }, config.maxChars), readable: true };
+}
+
+/** Scrapes one URL with Firecrawl and returns its main content as cleaned markdown, truncated. */
+export async function scrapeFirecrawl(
+  config: FirecrawlConfig,
+  input: FirecrawlScrapeInput,
+  signal?: AbortSignal,
+  onCredits?: FirecrawlCreditsReporter,
+): Promise<string> {
+  const page = await fetchFirecrawlPage(config, assertHttpUrl(input.url), signal, onCredits);
+  return page.text;
 }
