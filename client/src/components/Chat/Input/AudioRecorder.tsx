@@ -1,12 +1,6 @@
 import { memo, useCallback, useEffect, useRef } from 'react';
 import { useRecoilValue } from 'recoil';
-import {
-  IconButton,
-  useToastContext,
-  TooltipAnchor,
-  ListeningIcon,
-  Spinner,
-} from '@librechat/client';
+import { IconButton, useToastContext, TooltipAnchor, ListeningIcon } from '@librechat/client';
 import type { RefObject } from 'react';
 import useVoiceLevel, { VOICE_BAR_COUNT } from '~/hooks/Input/useVoiceLevel';
 import { useLocalize, useSpeechToText, useGetAudioSettings } from '~/hooks';
@@ -16,6 +10,7 @@ import { cn } from '~/utils';
 import store from '~/store';
 
 const isExternalSTT = (speechToTextEndpoint: string) => speechToTextEndpoint === 'external';
+const TRANSCRIBING_DOT_COUNT = 3;
 export default memo(function AudioRecorder({
   disabled,
   ask,
@@ -140,7 +135,21 @@ export default memo(function AudioRecorder({
       );
     }
     if (isLoading === true) {
-      return <Spinner className="stroke-text-secondary" />;
+      return (
+        <span className="lc-voice-transcribing" role="status">
+          <span className="sr-only">{localize('com_ui_transcribing')}</span>
+          <span className="lc-voice-wave" aria-hidden="true">
+            {Array.from({ length: VOICE_BAR_COUNT }, (_, i) => (
+              <span key={i} />
+            ))}
+          </span>
+          <span className="lc-voice-dots" aria-hidden="true">
+            {Array.from({ length: TRANSCRIBING_DOT_COUNT }, (_, i) => (
+              <span key={i} />
+            ))}
+          </span>
+        </span>
+      );
     }
     return <ListeningIcon className="stroke-text-secondary" />;
   };

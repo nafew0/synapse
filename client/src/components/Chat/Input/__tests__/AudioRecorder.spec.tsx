@@ -7,6 +7,7 @@ import store from '~/store';
 let mockSpeechToTextEndpoint = 'browser';
 let mockBrowserIsListening = false;
 let mockExternalIsListening = false;
+let mockExternalIsLoading = false;
 let mockSetText: ((text: string) => void) | undefined;
 
 const mockStartSpeechRecordingBrowser = jest.fn();
@@ -63,7 +64,7 @@ jest.mock('~/hooks/Input/useSpeechToTextExternal', () => ({
     mockSetText = setText;
     return {
       isListening: mockExternalIsListening,
-      isLoading: false,
+      isLoading: mockExternalIsLoading,
       externalStartRecording: mockStartSpeechRecordingExternal,
       externalStopRecording: mockStopSpeechRecordingExternal,
     };
@@ -123,6 +124,7 @@ describe('AudioRecorder speech shortcut', () => {
     mockSpeechToTextEndpoint = 'browser';
     mockBrowserIsListening = false;
     mockExternalIsListening = false;
+    mockExternalIsLoading = false;
     mockSetText = undefined;
   });
 
@@ -177,5 +179,15 @@ describe('AudioRecorder speech shortcut', () => {
     dispatchSpeechShortcut();
 
     expect(mockStopSpeechRecordingExternal).not.toHaveBeenCalled();
+  });
+
+  it('shows the wave and dots, not a spinner, while the recording is transcribed', () => {
+    mockSpeechToTextEndpoint = 'external';
+    mockExternalIsLoading = true;
+    const { container } = renderRecorder();
+
+    expect(screen.getByRole('status')).toHaveTextContent('com_ui_transcribing');
+    expect(container.querySelectorAll('.lc-voice-wave > span')).toHaveLength(5);
+    expect(container.querySelectorAll('.lc-voice-dots > span')).toHaveLength(3);
   });
 });
