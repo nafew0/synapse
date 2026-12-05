@@ -58,6 +58,23 @@ export function parseRequestedUrls(args?: string | Record<string, unknown>): str
   return single ? [single] : [];
 }
 
+/** The image addresses a read asked to download (`images`). */
+export function parseRequestedImages(args?: string | Record<string, unknown>): string[] {
+  let parsed: unknown = args;
+  if (typeof args === 'string') {
+    try {
+      parsed = JSON.parse(args);
+    } catch {
+      parsed = null;
+    }
+  }
+  const images =
+    parsed && typeof parsed === 'object' ? (parsed as { images?: unknown }).images : undefined;
+  return Array.isArray(images)
+    ? images.filter((image): image is string => typeof image === 'string' && image.length > 0)
+    : [];
+}
+
 /**
  * The pages a read returned, one per block in the order asked. Only a block's own header counts,
  * so a `URL:` line inside page text is never taken for a page. Before there is output, falls back

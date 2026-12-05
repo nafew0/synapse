@@ -70,7 +70,7 @@ const {
 const { getMCPRequestContext } = require('~/server/services/MCPRequestContext');
 const { createFileSearchTool, primeFiles: primeSearchFiles } = require('./fileSearch');
 const { createServiceMeter } = require('~/server/services/serviceMeter');
-const { createChatFileTool } = require('~/server/services/Files/authoring');
+const { createChatFileTool, createWebImageSaver } = require('~/server/services/Files/authoring');
 const { createDocumentReader } = require('~/server/services/Files/documents');
 const { primeFiles: primeCodeFiles } = require('~/server/services/Files/Code/process');
 const { getUserPluginAuthValue } = require('~/server/services/PluginService');
@@ -493,7 +493,11 @@ const loadTools = async ({
           },
         };
         return isWebpageReaderTool(tool)
-          ? createWebpageReaderTool({ name: tool, ...webToolOptions })
+          ? createWebpageReaderTool({
+              name: tool,
+              ...webToolOptions,
+              saveImage: options.req?.user?.id ? createWebImageSaver(options.req) : undefined,
+            })
           : createFirecrawlTool(tool, webToolOptions);
       };
       continue;

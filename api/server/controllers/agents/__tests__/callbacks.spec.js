@@ -12,6 +12,7 @@ jest.mock('@librechat/api', () => ({
   },
   HOST_FILE_AUTHORING_ARTIFACT_KEY: '__librechat_file_authoring',
   SAVED_FILE_ARTIFACT_KEY: 'saved_file',
+  SAVED_FILES_ARTIFACT_KEY: 'saved_files',
   getToolInputValidationDetails: jest.fn((result, validationError) =>
     validationError != null
       ? {
@@ -183,6 +184,47 @@ describe('createToolEndCallback', () => {
         toolCallId: 'tool123',
         conversationId: 'thread789',
       });
+    });
+
+    it('attaches every file in saved_files, and does not store the model copies again', async () => {
+      const { saveBase64Image } = require('~/server/services/Files/process');
+      const toolEndCallback = createToolEndCallback({ req, res, artifactPromises });
+      const images = ['a.png', 'b.jpg'].map((filename, i) => ({
+        file_id: `img-${i}`,
+        filename,
+        filepath: `/images/user123/img-${i}__${filename}`,
+        type: i ? 'image/jpeg' : 'image/png',
+        width: 40,
+        height: 30,
+      }));
+
+      await toolEndCallback(
+        {
+          output: {
+            name: 'webpage_reader',
+            tool_call_id: 'tool123',
+            artifact: {
+              content: images.map(() => ({
+                type: 'image_url',
+                image_url: { url: 'data:image/png;base64,AAAA' },
+              })),
+              saved_files: images,
+            },
+          },
+        },
+        { run_id: 'run456', thread_id: 'thread789' },
+      );
+      const attachments = await Promise.all(artifactPromises);
+
+      expect(attachments).toEqual(
+        images.map((image) => ({
+          ...image,
+          messageId: 'run456',
+          toolCallId: 'tool123',
+          conversationId: 'thread789',
+        })),
+      );
+      expect(saveBase64Image).not.toHaveBeenCalled();
     });
   });
 

@@ -3,6 +3,7 @@ import {
   parsePageSources,
   parseSearchSources,
   parseRequestedUrls,
+  parseRequestedImages,
 } from '../sources';
 
 const searchOutput = [
@@ -95,5 +96,23 @@ describe('parseRequestedUrls', () => {
 
   it('uses the first asked-for URL for a single read with no output', () => {
     expect(parsePageSource('', { urls: ['https://a.org/y'] })).toEqual({ link: 'https://a.org/y' });
+  });
+});
+
+describe('image downloads in a page read', () => {
+  it('reads the requested image addresses, ignoring anything that is not one', () => {
+    expect(parseRequestedImages('{"images":["https://a.test/1.png","",3]}')).toEqual([
+      'https://a.test/1.png',
+    ]);
+    expect(parseRequestedImages({ urls: ['https://a.test'] })).toEqual([]);
+    expect(parseRequestedImages('not json')).toEqual([]);
+  });
+
+  it('does not count the image report as a page', () => {
+    const output = [
+      '# Page A\nURL: https://a.test/\n\ntext',
+      'Images (saved in the chat; the user can open and download them):\n- https://a.test/1.png: saved as 1.png (40×30, 1 KB); you can see it below.',
+    ].join('\n\n---\n\n');
+    expect(parsePageSources(output)).toEqual([{ link: 'https://a.test/', title: 'Page A' }]);
   });
 });

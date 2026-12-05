@@ -7,3 +7,4 @@ export * from './store';
 export * from './page';
 export * from './batch';
 export * from './tool';
+export * from './images';

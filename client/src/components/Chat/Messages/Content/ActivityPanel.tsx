@@ -7,7 +7,12 @@ import type { TranslationKeys } from '~/hooks';
 import { buildMilestones, argPath } from '~/utils/milestones';
 import { getToolDisplayLabel } from '~/utils/toolLabels';
 import parseJsonField from './Parts/parseJsonField';
-import { parsePageSources, parseSearchSources } from './Parts/sources';
+import {
+  parsePageSources,
+  parseSearchSources,
+  parseRequestedUrls,
+  parseRequestedImages,
+} from './Parts/sources';
 import { summarizeThought } from './Parts/Reasoning';
 import { getToolCallIntent } from './Parts/intent';
 import { AttachmentGroup } from './Parts';
@@ -62,6 +67,12 @@ function callLabel(call: StepCall, kind: Milestone['kind'], localize: Localize):
     case 'search':
       return localize('com_ui_web_searched');
     case 'page':
+      if (
+        parseRequestedUrls(call.args).length === 0 &&
+        parseRequestedImages(call.args).length > 0
+      ) {
+        return localize('com_ui_web_images_downloaded');
+      }
       return localize('com_ui_read_file', {
         0: pageName(call) || localize('com_ui_web_page_read'),
       });

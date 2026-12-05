@@ -1,4 +1,5 @@
-export type FirecrawlCall = 'search' | 'scrape';
+/** `image` counts image downloads by the page reader; they share the turn's scope with page reads. */
+export type FirecrawlCall = 'search' | 'scrape' | 'image';
 
 export interface FirecrawlLimits {
   maxSearches: number;
@@ -24,7 +25,7 @@ const PRUNE_THRESHOLD = 500;
 const usageByRequest = new WeakMap<object, FirecrawlUsage>();
 const usageByKey = new Map<string, KeyedUsage>();
 
-const emptyUsage = (): FirecrawlUsage => ({ search: 0, scrape: 0 });
+const emptyUsage = (): FirecrawlUsage => ({ search: 0, scrape: 0, image: 0 });
 
 const pruneExpired = (now: number): void => {
   for (const [key, entry] of usageByKey) {
@@ -79,6 +80,12 @@ export function resolveFirecrawlBudgetScope({
   return req ?? {};
 }
 
+const CALL_LABELS: Readonly<Record<FirecrawlCall, string>> = {
+  search: 'Web search',
+  scrape: 'Reading web pages',
+  image: 'Downloading images',
+};
+
 const limitFor = (limits: FirecrawlLimits, call: FirecrawlCall): number =>
   call === 'search' ? limits.maxSearches : limits.maxScrapes;
 
@@ -93,7 +100,7 @@ export function reserveCall(
 ): string | null {
   const usage = getUsage(scope);
   if (usage[call] >= limit) {
-    const tool = call === 'search' ? 'Web search' : 'Reading web pages';
+    const tool = CALL_LABELS[call];
     return `Budget reached: ${tool} has been used ${limit} of ${limit} times for this request. Do not call it again; continue with the sources you already have and say which parts could not be checked.`;
   }
   usage[call] += 1;

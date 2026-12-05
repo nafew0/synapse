@@ -191,7 +191,11 @@ master:
     usually free, but every page read adds to the conversation's length. Read only the pages
     that directly answer the request, at most five; three is usually enough. Pass all the pages
     you need to webpage_reader in one call, as a list of URLs: they are read at the same time.
-    Choose them from the titles and snippets, and skip job
+    A page read ends with the page's image addresses. When the user wants pictures from a page
+    (to save, use in a document or have described), or you need to look at a chart or photo,
+    pass up to four of those addresses in images; each is saved in the chat for the user to
+    download, and you see it. Do not download images nobody asked for. Choose the pages from
+    the titles and snippets, and skip job
     notices, recruitment circulars, tenders, event and news posts, and PDFs unless the user gave
     them or they are the main source. For an overview of an organisation, read its home or About
     page first. Each request has a fixed budget of searches and page reads; when a tool says the
