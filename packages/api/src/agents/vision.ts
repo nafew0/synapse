@@ -12,6 +12,12 @@ const MAX_IMAGE_BASE64_CHARS = Math.floor(HARD_MAX_TOOL_RESULT_CHARS / 4);
 /** Vision providers downsample past this edge, so larger renders buy no detail. */
 const MAX_IMAGE_EDGE = 1568;
 
+/**
+ * Images past this many pixels are never decoded for the model: a few KB of AVIF or PNG can
+ * declare 15000×15000, and decoding it took the process past 4 GB.
+ */
+export const MAX_MODEL_PIXELS = 40_000_000;
+
 const JPEG_STEPS: ReadonlyArray<{ edge: number; quality: number }> = [
   { edge: MAX_IMAGE_EDGE, quality: 80 },
   { edge: 1200, quality: 70 },
@@ -29,9 +35,9 @@ export interface ModelImage {
  * Returns an image small enough for the model to see. The agents SDK drops tool results over
  * {@link HARD_MAX_TOOL_RESULT_CHARS}, so a 435 KB scan (580K base64 chars) reached the model as
  * "[omitted 1 oversized atomic tool-content block: image_url]", and so did three 200% crops read
- * in one turn. Images under the per-image budget pass through untouched; larger ones are
+ * in one turn. Images under the per-image budget and edge pass through untouched; larger ones are
  * re-encoded as JPEG on white, shrinking until they fit. Returns null when even the smallest step
- * is too large.
+ * is too large. Images over {@link MAX_MODEL_PIXELS} make sharp throw.
  */
 export async function fitImageForModel(
   buffer: Buffer,
@@ -39,11 +45,16 @@ export async function fitImageForModel(
 ): Promise<ModelImage | null> {
   const base64 = buffer.toString('base64');
   if (base64.length <= MAX_IMAGE_BASE64_CHARS) {
-    return { base64, mimeType, bytes: buffer.length };
+    const { width = 0, height = 0 } = await sharp(buffer, { limitInputPixels: MAX_MODEL_PIXELS })
+      .metadata()
+      .catch(() => ({ width: 0, height: 0 }));
+    if (width <= MAX_IMAGE_EDGE && height <= MAX_IMAGE_EDGE) {
+      return { base64, mimeType, bytes: buffer.length };
+    }
   }
 
   for (const { edge, quality } of JPEG_STEPS) {
-    const jpeg = await sharp(buffer)
+    const jpeg = await sharp(buffer, { limitInputPixels: MAX_MODEL_PIXELS })
       .rotate()
       .resize({ width: edge, height: edge, fit: 'inside', withoutEnlargement: true })
       .flatten({ background: '#ffffff' })

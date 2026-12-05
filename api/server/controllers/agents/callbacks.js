@@ -963,17 +963,7 @@ function createToolEndCallback({ req, res, artifactPromises, streamId = null, jo
       );
     }
 
-    /**
-     * Files a tool already stored: one from `save_file` / `patch_file`, or several, such as the
-     * images `webpage_reader` downloads. They are only shown, never stored again.
-     */
-    const storedFiles = [
-      output.artifact[SAVED_FILE_ARTIFACT_KEY],
-      ...(Array.isArray(output.artifact[SAVED_FILES_ARTIFACT_KEY])
-        ? output.artifact[SAVED_FILES_ARTIFACT_KEY]
-        : []),
-    ].filter(Boolean);
-    for (const storedFile of storedFiles) {
+    for (const storedFile of storedFilesOf(output.artifact)) {
       artifactPromises.push(
         (async () => {
           const attachment = Object.assign({}, storedFile, {
@@ -1235,6 +1225,15 @@ function createBackgroundCodeResultHandler({ req, updateToolCallResult }) {
 }
 
 /**
+ * Files a tool already stored: one from `save_file` / `patch_file`, or several, such as the images
+ * `webpage_reader` downloads. They are only shown, never stored again.
+ */
+function storedFilesOf(artifact) {
+  const many = artifact[SAVED_FILES_ARTIFACT_KEY];
+  return [artifact[SAVED_FILE_ARTIFACT_KEY], ...(Array.isArray(many) ? many : [])].filter(Boolean);
+}
+
+/**
  * Helper to write attachment events in Open Responses format (librechat:attachment)
  * @param {ServerResponse} res - The server response object
  * @param {Object} tracker - The response tracker with sequence number
@@ -1335,6 +1334,21 @@ function createResponsesToolEndCallback({ req, res, tracker, artifactPromises })
           return attachment;
         })().catch((error) => {
           logger.error('Error processing artifact content:', error);
+          return null;
+        }),
+      );
+    }
+
+    for (const storedFile of storedFilesOf(output.artifact)) {
+      artifactPromises.push(
+        (async () => {
+          const attachment = Object.assign({}, storedFile, { toolCallId: output.tool_call_id });
+          if (res.headersSent && !res.writableEnded) {
+            writeResponsesAttachment(res, tracker, attachment, metadata);
+          }
+          return attachment;
+        })().catch((error) => {
+          logger.error('Error processing saved file artifact:', error);
           return null;
         }),
       );

@@ -1,5 +1,6 @@
 import sharp from 'sharp';
 import mongoose from 'mongoose';
+import { crc32 } from 'zlib';
 import { createServer } from 'http';
 import { createModels } from '@librechat/data-schemas';
 import { MongoMemoryServer } from 'mongodb-memory-server';
@@ -9,7 +10,7 @@ import type { AddressInfo } from 'net';
 import type { WebReaderConfig } from './reader';
 import type { ImageSaver } from './images';
 import { createImageSaver, downloadImages, fetchImage, imageFileName } from './images';
-import { createWebpageReaderTool } from './tool';
+import { createWebpageReaderTool, refererFinder } from './tool';
 import { createMemoryStore } from './store';
 
 type Reply = {
@@ -50,6 +51,29 @@ const grainyPng = async (size: number, grain: number) => {
     .png()
     .toBuffer();
 };
+
+/** A small PNG whose header claims `width`×`height`: a few bytes that would decode to gigabytes. */
+const pngClaiming = async (width: number, height: number) => {
+  const buffer = Buffer.from(await png(1, 1));
+  buffer.writeUInt32BE(width, 16);
+  buffer.writeUInt32BE(height, 20);
+  buffer.writeUInt32BE(crc32(buffer.subarray(12, 29)), 29);
+  return buffer;
+};
+
+describe('refererFinder', () => {
+  it('sends the only page of the call for every image', () => {
+    const refererFor = refererFinder(['https://news.test/story']);
+    expect(refererFor('https://cdn.other.test/a.png')).toBe('https://news.test/story');
+  });
+
+  it('sends a page on the image site, else the image site home page', () => {
+    const refererFor = refererFinder(['https://a.test/one', 'https://www.b.test/two']);
+    expect(refererFor('https://img.b.test/x.png')).toBe('https://www.b.test/two');
+    expect(refererFor('https://a.test/y.png')).toBe('https://a.test/one');
+    expect(refererFor('https://c.test/z.png')).toBe('https://c.test/');
+  });
+});
 
 describe('image downloads', () => {
   let mongo: MongoMemoryServer;
@@ -205,7 +229,7 @@ describe('image downloads', () => {
       routes.set('https://site.test/photo.png', { status: 200, body: photo });
       routes.set('https://site.test/logo.png', { status: 200, body: smallPng });
       const result = await downloadImages(
-        { reader, save: saver(), reserve: unlimited, referer: 'https://site.test/' },
+        { reader, save: saver(), reserve: unlimited, refererFor: () => 'https://site.test/' },
         ['https://site.test/photo.png', 'https://site.test/logo.png'],
       );
 
@@ -242,6 +266,52 @@ describe('image downloads', () => {
       expect(result.savedFiles).toHaveLength(1);
       expect(result.content).toHaveLength(0);
       expect(result.text).toContain('too large to show you');
+    });
+
+    it('saves an image with too many pixels to decode, without showing it to the model', async () => {
+      routes.set('https://site.test/bomb.png', {
+        status: 200,
+        body: await pngClaiming(15000, 15000),
+      });
+      const result = await downloadImages({ reader, save: saver(), reserve: unlimited }, [
+        'https://site.test/bomb.png',
+      ]);
+      expect(result.savedFiles).toHaveLength(1);
+      expect(result.content).toHaveLength(0);
+      expect(result.text).toContain('15000×15000');
+      expect(result.text).toContain('too large to show you');
+    });
+
+    it('saves AVIF as WebP, which the chat can show, and shows the model a copy', async () => {
+      const avif = await sharp({
+        create: { width: 64, height: 48, channels: 3, background: '#cc6633' },
+      })
+        .avif()
+        .toBuffer();
+      routes.set('https://site.test/pic.avif', { status: 200, body: avif });
+      const result = await downloadImages({ reader, save: saver(), reserve: unlimited }, [
+        'https://site.test/pic.avif',
+      ]);
+      expect(result.savedFiles[0]).toMatchObject({ filename: 'pic.webp', type: 'image/webp' });
+      expect(result.content).toHaveLength(1);
+    });
+
+    it('gives images with the same name distinct names, across calls of one turn', async () => {
+      routes.set('https://a.test/logo.png', { status: 200, body: smallPng });
+      routes.set('https://b.test/logo.png', { status: 200, body: smallPng });
+      routes.set('https://c.test/logo.png', { status: 200, body: smallPng });
+      const usedNames = new Set<string>();
+      const options = { reader, save: saver(), reserve: unlimited, usedNames };
+      const first = await downloadImages(options, [
+        'https://a.test/logo.png',
+        'https://b.test/logo.png',
+      ]);
+      const second = await downloadImages(options, ['https://c.test/logo.png']);
+      expect([...first.savedFiles, ...second.savedFiles].map((f) => f.filename)).toEqual([
+        'logo.png',
+        'logo-2.png',
+        'logo-3.png',
+      ]);
     });
 
     it('downloads four per call and names the rest', async () => {
