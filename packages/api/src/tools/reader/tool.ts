@@ -46,6 +46,8 @@ export interface WebpageReaderToolOptions {
   ledger?: FirecrawlLedger;
   /** Stores a downloaded image as a chat file; without it, image downloads are not offered. */
   saveImage?: ImageSaver;
+  /** `saveImage` also sends images to the code sandbox; the result then names their path there. */
+  sandboxPaths?: boolean;
 }
 
 /** What the attachment callback reads: the images the model sees, and the stored originals. */
@@ -114,6 +116,7 @@ export function createWebpageReaderTool({
   budgetScope = {},
   ledger,
   saveImage,
+  sandboxPaths = false,
 }: WebpageReaderToolOptions = {}): DynamicStructuredTool {
   const fallback = settings.fallback ? firecrawl : null;
   const usedNames = new Set<string>();
@@ -150,6 +153,7 @@ export function createWebpageReaderTool({
                 save: saveImage,
                 refererFor: refererFinder(pages),
                 usedNames,
+                sandboxPaths,
                 reserve: () => reserveCall(budgetScope, 'image', MAX_IMAGES_PER_TURN),
               },
               images,

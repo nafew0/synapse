@@ -1571,6 +1571,34 @@ describe('ToolService - Action Capability Gating', () => {
       );
     });
 
+    it.each([
+      ['has execute_code', [AgentCapabilities.execute_code], [Tools.execute_code], true],
+      ['lacks the execute_code capability', [], [Tools.execute_code], false],
+      ['does not carry execute_code', [AgentCapabilities.execute_code], [], false],
+    ])(
+      'hands webpage_reader the sandbox only when the assistant %s',
+      async (_label, extraCapabilities, extraTools, expected) => {
+        const capabilities = [AgentCapabilities.tools, ...extraCapabilities];
+        const req = createMockReq(capabilities);
+        mockGetEndpointsConfig.mockResolvedValue(createEndpointsConfig(capabilities));
+
+        await loadToolsForExecution({
+          req,
+          res: {},
+          agent: { id: 'agent_reader', tools: ['webpage_reader', ...extraTools] },
+          toolNames: ['webpage_reader'],
+          actionsEnabled: false,
+        });
+
+        const { options } = mockLoadToolsUtil.mock.calls.at(-1)[0];
+        if (expected) {
+          expect(options.sandboxCodeContext).toMatchObject({ executionProfile: 'default' });
+        } else {
+          expect(options.sandboxCodeContext).toBeUndefined();
+        }
+      },
+    );
+
     const actionToolName = `get_weather${actionDelimiter}api_example_com`;
     const regularTool = Tools.web_search;
 
