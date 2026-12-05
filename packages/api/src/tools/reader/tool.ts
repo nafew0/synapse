@@ -62,17 +62,44 @@ const urlsOf = ({ urls, url }: WebpageReaderInput): string[] => [
 const imagesOf = ({ images }: WebpageReaderInput): string[] =>
   Array.isArray(images) ? images.filter((image): image is string => typeof image === 'string') : [];
 
-const firstHttpUrl = (urls: string[]): string | undefined =>
-  urls.map((url) => url.trim()).find((url) => /^https?:\/\//i.test(url));
-
-/** The site's home page, sent as Referer when no page of the call says where the images are. */
-const homeOf = (url: string | undefined): string | undefined => {
+const hostOf = (url: string): string | undefined => {
   try {
-    return url ? `${new URL(url).origin}/` : undefined;
+    return new URL(url.trim()).hostname.replace(/^www\./, '');
   } catch {
     return undefined;
   }
 };
+
+/** The image's own site home page, sent as Referer when no page of the call is on its site. */
+const homeOf = (url: string): string | undefined => {
+  try {
+    return `${new URL(url).origin}/`;
+  } catch {
+    return undefined;
+  }
+};
+
+const sameSite = (a: string, b: string): boolean =>
+  a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
+
+/**
+ * The Referer for each image: the call's only page, else a page on the image's site, else the
+ * image's home page. One Referer for every image would send a page on one site to another.
+ */
+export function refererFinder(pages: string[]): (imageUrl: string) => string | undefined {
+  const pageHosts = pages
+    .map((page) => page.trim())
+    .filter((page) => /^https?:\/\//i.test(page))
+    .map((page) => ({ page, host: hostOf(page) }));
+  return (imageUrl) => {
+    if (pageHosts.length === 1) {
+      return pageHosts[0].page;
+    }
+    const host = hostOf(imageUrl);
+    const match = host ? pageHosts.find((entry) => entry.host && sameSite(entry.host, host)) : null;
+    return match?.page ?? homeOf(imageUrl);
+  };
+}
 
 const defaultFirecrawl = (): FirecrawlConfig | null =>
   hasFirecrawlFallback() ? getFirecrawlConfig() : null;
@@ -89,6 +116,7 @@ export function createWebpageReaderTool({
   saveImage,
 }: WebpageReaderToolOptions = {}): DynamicStructuredTool {
   const fallback = settings.fallback ? firecrawl : null;
+  const usedNames = new Set<string>();
   return tool(
     async (
       input: WebpageReaderInput,
@@ -120,7 +148,8 @@ export function createWebpageReaderTool({
               {
                 reader,
                 save: saveImage,
-                referer: firstHttpUrl(pages) ?? homeOf(firstHttpUrl(images)),
+                refererFor: refererFinder(pages),
+                usedNames,
                 reserve: () => reserveCall(budgetScope, 'image', MAX_IMAGES_PER_TURN),
               },
               images,

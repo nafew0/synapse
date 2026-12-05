@@ -7,7 +7,12 @@ import { FileContext } from 'librechat-data-provider';
 import type { IMongoFile } from '@librechat/data-schemas';
 import type { FileAuthoringContext } from '~/files/authoring/deps';
 import type { WebReaderConfig } from './reader';
-import { fitImageForModel, isCompleteImage, sniffImageMime } from '~/agents/vision';
+import {
+  sniffImageMime,
+  isCompleteImage,
+  fitImageForModel,
+  MAX_MODEL_PIXELS,
+} from '~/agents/vision';
 import { cleanFileName, withExtension } from '~/files/authoring/name';
 import { MAX_IMAGES_PER_CALL } from './definitions';
 import { isPrivateTarget } from './address';
@@ -16,6 +21,7 @@ import { isPrivateTarget } from './address';
 export const MAX_IMAGES_PER_TURN = 8;
 const DEFAULT_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const IMAGE_TIMEOUT_MS = 30000;
+const MODEL_EDGE = 1568;
 const MODEL_MIMES: ReadonlySet<string> = new Set([
   'image/png',
   'image/jpeg',
@@ -73,8 +79,10 @@ export interface DownloadedImages {
 export interface DownloadImagesOptions {
   reader: WebReaderConfig | null;
   save?: ImageSaver;
-  /** The page the images come from; sent as Referer, since many sites refuse hotlinked images. */
-  referer?: string;
+  /** The page each image comes from; sent as Referer, since many sites refuse hotlinked images. */
+  refererFor?: (imageUrl: string) => string | undefined;
+  /** Names already given in this turn, so two images never share one (the chat shows one per name). */
+  usedNames?: Set<string>;
   /** Reserves one image against the turn's limit: the refusal message, or `null` to go ahead. */
   reserve: () => string | null;
   maxBytes?: number;
@@ -146,7 +154,17 @@ export async function fetchImage(
     await response.body?.cancel().catch(() => undefined);
     return fail('too_large', `larger than ${options.maxBytes} bytes`);
   }
-  const buffer = Buffer.from(await response.arrayBuffer());
+  let buffer: Buffer;
+  try {
+    buffer = Buffer.from(await response.arrayBuffer());
+  } catch (error) {
+    if (options.signal?.aborted) {
+      throw error;
+    }
+    return timeout.aborted
+      ? fail('timeout', 'no answer in time')
+      : fail('unreachable', (error as Error).message);
+  }
   if (buffer.length > options.maxBytes) {
     return fail('too_large', `larger than ${options.maxBytes} bytes`);
   }
@@ -212,12 +230,46 @@ const FAILURE_TEXT: Readonly<Record<ImageFailure, string>> = {
 
 const kilobytes = (bytes: number): string => `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
+/** `name.png`, then `name-2.png`, `name-3.png`: the chat shows one file per name in a reply. */
+export function uniqueName(filename: string, used: Set<string>): string {
+  const dot = filename.lastIndexOf('.');
+  const stem = dot > 0 ? filename.slice(0, dot) : filename;
+  const ext = dot > 0 ? filename.slice(dot) : '';
+  let name = filename;
+  for (let n = 2; used.has(name.toLowerCase()); n++) {
+    name = `${stem}-${n}${ext}`;
+  }
+  used.add(name.toLowerCase());
+  return name;
+}
+
+const decodable = (width?: number, height?: number): boolean =>
+  !!width && !!height && width * height <= MAX_MODEL_PIXELS;
+
 /** The copy the model sees: AVIF is converted, since vision providers take PNG, JPEG, GIF and WebP. */
 async function forModel(buffer: Buffer, mimeType: string) {
   if (MODEL_MIMES.has(mimeType)) {
     return fitImageForModel(buffer, mimeType);
   }
-  return fitImageForModel(await sharp(buffer).png().toBuffer(), 'image/png');
+  const png = await sharp(buffer, { limitInputPixels: MAX_MODEL_PIXELS })
+    .resize({ width: MODEL_EDGE, height: MODEL_EDGE, fit: 'inside', withoutEnlargement: true })
+    .png()
+    .toBuffer();
+  return fitImageForModel(png, 'image/png');
+}
+
+/**
+ * The file the user gets: the original, except AVIF, which the chat cannot show, saved as WebP
+ * at the same size.
+ */
+async function forUser(buffer: Buffer, mimeType: string, decodes: boolean) {
+  if (mimeType !== 'image/avif' || !decodes) {
+    return { buffer, mimeType };
+  }
+  const webp = await sharp(buffer, { limitInputPixels: MAX_MODEL_PIXELS })
+    .webp({ quality: 90 })
+    .toBuffer();
+  return { buffer: webp, mimeType: 'image/webp' };
 }
 
 interface ImageOutcome {
@@ -246,28 +298,36 @@ async function downloadOne(
     return { line: `- ${url}: not downloaded, ${FAILURE_TEXT.refused}.` };
   }
   const fetched = await fetchImage(options.reader, target.toString(), {
-    referer: options.referer,
+    referer: options.refererFor?.(target.toString()),
     maxBytes: options.maxBytes ?? getImageMaxBytes(),
     signal,
   });
   if (!fetched.ok) {
-    logger.info(`[WebReader] image host=${target.hostname} outcome=${fetched.reason}`);
+    const log = fetched.reason === 'unreachable' ? logger.warn : logger.info;
+    log(
+      `[WebReader] image host=${target.hostname} outcome=${fetched.reason} detail=${fetched.detail}`,
+    );
     return { line: `- ${url}: not downloaded, ${FAILURE_TEXT[fetched.reason]}.` };
   }
   const meta = await sharp(fetched.buffer)
     .metadata()
     .catch(() => null);
-  const filename = imageFileName(fetched.url, fetched.mimeType, index);
+  const decodes = decodable(meta?.width, meta?.height);
+  const file = await forUser(fetched.buffer, fetched.mimeType, decodes);
+  const filename = uniqueName(
+    imageFileName(fetched.url, file.mimeType, index),
+    options.usedNames ?? new Set(),
+  );
   const saved = await options.save({
-    buffer: fetched.buffer,
-    mimeType: fetched.mimeType,
+    buffer: file.buffer,
+    mimeType: file.mimeType,
     filename,
     width: meta?.width,
     height: meta?.height,
   });
   const size = meta?.width && meta?.height ? `${meta.width}×${meta.height}, ` : '';
-  const described = `${filename} (${size}${kilobytes(fetched.buffer.length)})`;
-  const view = await forModel(fetched.buffer, fetched.mimeType).catch(() => null);
+  const described = `${filename} (${size}${kilobytes(file.buffer.length)})`;
+  const view = decodes ? await forModel(fetched.buffer, fetched.mimeType).catch(() => null) : null;
   logger.info(
     `[WebReader] image host=${target.hostname} outcome=ok bytes=${fetched.buffer.length} shown=${view ? 1 : 0}`,
   );
