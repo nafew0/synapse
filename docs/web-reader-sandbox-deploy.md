@@ -217,20 +217,27 @@ Optional settings (defaults in brackets): `WEB_READER_MAX_READS` [5 per turn],
 Load test on Imtiaz-VM, 2026-12-05: 16 real pages (Wikipedia, news sites, WHO, docs, arXiv),
 uncached, each client reading back to back (`load.sh` in the KB entry).
 
-| Setup | Clients | Reads/min | p50 / p95 | CPU-s per read | 503s | Peak memory per copy |
-|---|---|---|---|---|---|---|
-| 1 copy, cap 6 | 6 | 52 | 4.6 / 13.8 s | 2.2 | 0 | 1.8 GB |
-| 1 copy, cap 6 | 20 | 52 | 3.5 / 11.6 s | 2.0 | 56 of 80 | 2.3 GB |
-| 2 copies, cap 12 | 12 | 95 | 3.3 / 11.9 s | 2.0 | 0 | 1.9 GB |
-| 2 copies, cap 12 | 20 | 61 | 3.9 / 23.2 s | 3.0 | 32, plus 3 errors | 2.2 GB |
-| 2 copies, cap 10 | 20 | 80 | 3.6 / 15.5 s | 2.3 | 40 | 1.8 GB |
+Each copy has 2 CPUs and 4 GB. Past the cap, the gateway turns a read away at once (503), so
+extra clients finish quickly and the cap, not the client count, sets how many reads run at once.
+
+| Setup | Reads/min (runs) | p95 | CPU-s per read | Failed reads | Peak memory per copy |
+|---|---|---|---|---|---|
+| 1 copy, cap 6 | 40-52 (5 runs) | 8-16 s | 1.8-3.0 | 0 | 1.9 GB |
+| 2 copies, cap 10 | 80-125 (4 runs) | 7-16 s | 1.3-2.3 | 0 | 1.6 GB |
+| 2 copies, cap 12 | 61-95 (2 runs) | 12-23 s | 2.0-3.0 | 3 of 80 | 2.2 GB |
+| 3 copies, cap 15 | 113-129 (2 runs) | 15-18 s | 2.3-2.5 | 0 | 2.1 GB |
+
+A first run right after a deploy is slow while each copy starts Chrome (3 copies, 5 clients:
+28 reads/min, p95 13 s); the table leaves those runs out.
 
 What it shows:
 - **CPU is the limit, not memory.** A read costs about 2 CPU-seconds, so a copy with 2 CPUs
   does about 50 reads a minute, and memory stays under 2.5 GB of its 4 GB.
-- **A second copy nearly doubles throughput** (about 1.6 to 1.8 times) until the cap is too
-  high for the CPUs: at 12 reads at once on 4 CPUs, reads slowed and three failed. Keep
-  `READER_MAX_ACTIVE` at 5 per copy when running two or more.
+- **A second copy about doubles throughput; a third adds only 10 to 30%,** with a slower p95,
+  though the VM had 10 CPUs to spare. Something shared limits it: the single squid egress
+  proxy, or the same 16 sites being read over and over. Two copies is the sweet spot.
+- **Keep `READER_MAX_ACTIVE` at 5 per copy** with two or more: at 6 per copy (12 on 4 CPUs),
+  reads slowed and 3 of 80 failed.
 - **Past the cap, reads are refused at once** (503) and Synapse sends them to Firecrawl
   (`reason=busy`) or tells the model the page can't be read, so users never queue.
 - **The browser is not the cost.** Forcing a plain fetch (`x-engine: curl`) saved only 0 to
