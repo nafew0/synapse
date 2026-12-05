@@ -314,6 +314,41 @@ describe('image downloads', () => {
       ]);
     });
 
+    it('names the sandbox path when images also go to the sandbox, and only then', async () => {
+      const webp = await sharp({
+        create: { width: 40, height: 30, channels: 3, background: '#336699' },
+      })
+        .webp()
+        .toBuffer();
+      routes.set('https://site.test/a.png', { status: 200, body: smallPng });
+      routes.set('https://site.test/b.webp', { status: 200, body: webp });
+      const urls = ['https://site.test/a.png', 'https://site.test/b.webp'];
+      const withSandbox = await downloadImages(
+        { reader, save: saver(), reserve: unlimited, sandboxPaths: true },
+        urls,
+      );
+      const [pngLine, webpLine] = withSandbox.text.split('\n').slice(1);
+      expect(pngLine).toContain('from your next step it is at /mnt/data/a.png.');
+      expect(pngLine).not.toContain('convert');
+      expect(webpLine).toContain('/mnt/data/b.webp');
+      expect(webpLine).toContain('convert it into /mnt/data/qa/ first');
+
+      const without = await downloadImages({ reader, save: saver(), reserve: unlimited }, urls);
+      expect(without.text).not.toContain('/mnt/data');
+    });
+
+    it('gives no sandbox path for an image whose size could not be read', async () => {
+      routes.set('https://site.test/tiny.png', { status: 200, body: smallPng });
+      const sizeless: ImageSaver = async (image) =>
+        ({ ...(await saver()(image)), width: undefined, height: undefined }) as IMongoFile;
+      const result = await downloadImages(
+        { reader, save: sizeless, reserve: unlimited, sandboxPaths: true },
+        ['https://site.test/tiny.png'],
+      );
+      expect(result.savedFiles).toHaveLength(1);
+      expect(result.text).not.toContain('/mnt/data');
+    });
+
     it('downloads four per call and names the rest', async () => {
       const urls = ['1', '2', '3', '4', '5'].map((n) => `https://site.test/${n}.png`);
       urls.forEach((url) => routes.set(url, { status: 200, body: smallPng }));

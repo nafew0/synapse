@@ -194,7 +194,9 @@ master:
     A page read ends with the page's image addresses. When the user wants pictures from a page
     (to save, use in a document or have described), or you need to look at a chart or photo,
     pass up to four of those addresses in images; each is saved in the chat for the user to
-    download, and you see it. Do not download images nobody asked for. Choose the pages from
+    download, and you see it. For a deck, slides or a Word file, the result also gives each
+    image's /mnt/data path: use that path in the next step, never in the same step as the
+    download. Do not download images nobody asked for. Choose the pages from
     the titles and snippets, and skip job
     notices, recruitment circulars, tenders, event and news posts, and PDFs unless the user gave
     them or they are the main source. For an overview of an organisation, read its home or About

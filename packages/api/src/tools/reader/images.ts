@@ -14,6 +14,7 @@ import {
   MAX_MODEL_PIXELS,
 } from '~/agents/vision';
 import { cleanFileName, withExtension } from '~/files/authoring/name';
+import { isDeferredCodeFile } from '~/files/code/deferred';
 import { MAX_IMAGES_PER_CALL } from './definitions';
 import { isPrivateTarget } from './address';
 
@@ -54,7 +55,13 @@ export type ImageFetch =
 export type ImageSaveContext = Pick<
   FileAuthoringContext,
   'userId' | 'tenantId' | 'conversationId' | 'storeBuffer' | 'createFile' | 'getRetention'
->;
+> & {
+  /**
+   * Lower-cased names already used in this conversation and request. A saved image takes a free
+   * one, since the sandbox mounts one file per name and keeps the newest of each name later.
+   */
+  takenNames?: () => Promise<Set<string>>;
+};
 
 export interface ImageToSave {
   buffer: Buffer;
@@ -86,6 +93,8 @@ export interface DownloadImagesOptions {
   /** Reserves one image against the turn's limit: the refusal message, or `null` to go ahead. */
   reserve: () => string | null;
   maxBytes?: number;
+  /** The saver also sends each image to the code sandbox, so the result names its path there. */
+  sandboxPaths?: boolean;
 }
 
 export const getImageMaxBytes = (env: NodeJS.ProcessEnv = process.env): number => {
@@ -191,7 +200,8 @@ export function imageFileName(url: string, mimeType: string, fallbackIndex: numb
 
 /** Builds the save step for one request, on the same storage and retention as other chat files. */
 export function createImageSaver(context: ImageSaveContext): ImageSaver {
-  return async ({ buffer, mimeType, filename, width, height }) => {
+  return async ({ buffer, mimeType, filename: wanted, width, height }) => {
+    const filename = context.takenNames ? uniqueName(wanted, await context.takenNames()) : wanted;
     const file_id = randomUUID();
     const stored = await context.storeBuffer({ fileName: `${file_id}__${filename}`, buffer });
     const record: Partial<IMongoFile> = {
@@ -227,6 +237,21 @@ const FAILURE_TEXT: Readonly<Record<ImageFailure, string>> = {
   timeout: 'the site did not answer in time',
   unreachable: 'the site could not be reached',
 };
+
+/** Formats python-pptx and docx take as they are; others are converted first. */
+const DOCUMENT_MIMES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif']);
+
+/** Where code finds the image, from the next step on (a code call in the same step runs before it). */
+function sandboxNote(saved: IMongoFile): string {
+  if (!isDeferredCodeFile(saved)) {
+    return '';
+  }
+  const path = `/mnt/data/${saved.filename}`;
+  const convert = DOCUMENT_MIMES.has(saved.type)
+    ? ''
+    : ' Decks and Word files take PNG, JPEG or GIF: convert it into /mnt/data/qa/ first.';
+  return ` For code (decks, Word files), from your next step it is at ${path}.${convert}`;
+}
 
 const kilobytes = (bytes: number): string => `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
@@ -326,16 +351,17 @@ async function downloadOne(
     height: meta?.height,
   });
   const size = meta?.width && meta?.height ? `${meta.width}×${meta.height}, ` : '';
-  const described = `${filename} (${size}${kilobytes(file.buffer.length)})`;
+  const described = `${saved.filename} (${size}${kilobytes(file.buffer.length)})`;
   const view = decodes ? await forModel(fetched.buffer, fetched.mimeType).catch(() => null) : null;
   logger.info(
     `[WebReader] image host=${target.hostname} outcome=ok bytes=${fetched.buffer.length} shown=${view ? 1 : 0}`,
   );
+  const forCode = options.sandboxPaths ? sandboxNote(saved) : '';
   if (!view) {
-    return { line: `- ${url}: saved as ${described}; too large to show you.`, saved };
+    return { line: `- ${url}: saved as ${described}; too large to show you.${forCode}`, saved };
   }
   return {
-    line: `- ${url}: saved as ${described}; you can see it below.`,
+    line: `- ${url}: saved as ${described}; you can see it below.${forCode}`,
     saved,
     part: { type: 'image_url', image_url: { url: `data:${view.mimeType};base64,${view.base64}` } },
   };

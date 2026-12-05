@@ -496,7 +496,10 @@ const loadTools = async ({
           ? createWebpageReaderTool({
               name: tool,
               ...webToolOptions,
-              saveImage: options.req?.user?.id ? createWebImageSaver(options.req) : undefined,
+              saveImage: options.req?.user?.id
+                ? createWebImageSaver(options.req, options.sandboxCodeContext)
+                : undefined,
+              sandboxPaths: !!options.sandboxCodeContext,
             })
           : createFirecrawlTool(tool, webToolOptions);
       };

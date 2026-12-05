@@ -1701,6 +1701,7 @@ async function writeSandboxFile({
 
 module.exports = {
   CodeResourceRecoveryError,
+  copyDeferredFile,
   primeFiles,
   checkIfActive,
   getSessionInfo,

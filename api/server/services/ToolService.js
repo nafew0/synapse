@@ -1489,6 +1489,7 @@ async function loadAgentTools({
       mcpPermissionContext,
       requestScopedConnections: getMCPRequestContext(req, res),
       codeExecutionContext,
+      sandboxCodeContext: codeExecutionEnabled ? codeExecutionContext : undefined,
       [Tools.web_search]: webSearchCallbacks,
     },
     webSearch: appConfig.webSearch,
@@ -1800,6 +1801,8 @@ async function loadToolsForExecution({
   const isSandboxFileToolRequested = toolNames.some((name) =>
     [AgentConstants.READ_FILE, AgentConstants.CREATE_FILE, AgentConstants.EDIT_FILE].includes(name),
   );
+  /** Images it downloads go to the sandbox too, when the assistant has one. */
+  const isWebpageReaderRequested = toolNames.some(isWebpageReaderTool);
 
   let enabledCapabilities;
   if (
@@ -1807,7 +1810,8 @@ async function loadToolsForExecution({
     isPTCRequested ||
     isCodeExecutionToolRequested ||
     isSkillToolRequested ||
-    isSandboxFileToolRequested
+    isSandboxFileToolRequested ||
+    isWebpageReaderRequested
   ) {
     enabledCapabilities = await resolveAgentCapabilities(req, appConfig, agent?.id);
   }
@@ -1972,6 +1976,7 @@ async function loadToolsForExecution({
          *  turn already advertised. */
         accessibleMcpServerNames,
         requestScopedConnections: mcpRequestScopedConnections,
+        sandboxCodeContext: codeExecutionEnabled ? codeExecutionContext : undefined,
         [Tools.web_search]: webSearchCallbacks,
       },
       webSearch: appConfig?.webSearch,
