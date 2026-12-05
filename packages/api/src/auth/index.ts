@@ -13,3 +13,4 @@ export * from './userDocCache';
 export * from './reuse';
 export * from './sso';
 export * from './backchannel';
+export * from './entry';

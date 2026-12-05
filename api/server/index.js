@@ -49,6 +49,7 @@ const {
   startAlertScheduler,
   startProviderSync,
   readSsoOnly,
+  createSsoEntryRedirect,
 } = require('@librechat/api');
 const { connectDb, indexSync } = require('~/db');
 const {
@@ -315,6 +316,7 @@ const startServer = async () => {
     console.warn('Response compression has been disabled via DISABLE_COMPRESSION.');
   }
 
+  const ssoEntryRedirect = createSsoEntryRedirect();
   app.get('/index.html', sendIndexHtml);
   app.use(staticCache(appConfig.paths.dist));
   app.use(staticCache(appConfig.paths.fonts));
@@ -424,7 +426,7 @@ const startServer = async () => {
   app.use('/phone', phoneLinkHeaders);
 
   /** SPA fallback - serve index.html for all unmatched routes */
-  app.use(createSpaFallback(sendIndexHtml));
+  app.use(ssoEntryRedirect, createSpaFallback(sendIndexHtml));
 
   /** Record trace errors before the final error controller. */
   if (telemetry.enabled) {
