@@ -167,6 +167,9 @@ async function runJob(job: IKbIngestJob, deps: KbIngestDeps): Promise<void> {
   if (!document || !version) {
     throw new KbJobRejected('The document or this version was deleted');
   }
+  if (version.mimeType.startsWith('image/')) {
+    throw new KbJobRejected('A picture of a page is kept as a format only; its text is not searchable');
+  }
   if (!KB_SUPPORTED_TYPES.has(version.mimeType)) {
     throw new KbJobRejected(`Unsupported file type ${version.mimeType}`);
   }

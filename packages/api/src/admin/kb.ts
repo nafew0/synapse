@@ -6,8 +6,10 @@ import type { IKbDocument, KbDocType, KbMethods } from '@librechat/data-schemas'
 import type { Request, Response } from 'express';
 import type { KbIndexClient } from '~/kb/rag';
 import type { KbFileStore } from '~/kb/store';
+import type { KbFormatHooks } from './formats';
 import { forgetInstitutionKb } from '~/kb/availability';
 import { recordKbStorage } from '~/kb/disk';
+import { toFormatView } from './formats';
 
 /** Extension decides the type: browsers send `application/octet-stream` for .md and others. */
 const TYPES_BY_EXTENSION: Readonly<Record<string, string>> = {
@@ -20,11 +22,20 @@ const TYPES_BY_EXTENSION: Readonly<Record<string, string>> = {
   '.md': 'text/markdown',
   '.csv': 'text/csv',
   '.txt': 'text/plain',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
 };
 
 export const KB_UPLOAD_EXTENSIONS: readonly string[] = Object.keys(TYPES_BY_EXTENSION);
 
 const DOC_TYPES: ReadonlySet<string> = new Set(KbDocTypes);
+
+const KB_TEXT_EXTENSIONS = KB_UPLOAD_EXTENSIONS.filter(
+  (extension) => !TYPES_BY_EXTENSION[extension].startsWith('image/'),
+).join(', ');
+
+const isOn = (value: unknown): boolean => value === true || value === 'true' || value === '1';
 
 interface UploadedFile {
   buffer: Buffer;
@@ -56,6 +67,8 @@ export interface AdminKbDeps {
   index: Pick<KbIndexClient, 'remove' | 'rename'> | null;
   /** The tenant from `resolveAdminTenant`; sends the error itself and returns null when missing. */
   resolveTenant(req: Request, res: Response): string | null;
+  /** Institution formats: an upload marked "use as format" is drafted into one. */
+  formats?: KbFormatHooks;
 }
 
 class KbRequestError extends Error {
@@ -220,6 +233,13 @@ export function createAdminKbHandlers(deps: AdminKbDeps): AdminKbHandlers {
   const upload = scoped(async (req, res, tenantId) => {
     const file = readUpload(req.file);
     const docType = readDocType(req.body?.docType);
+    const useAsFormat = deps.formats != null && isOn(req.body?.useAsFormat);
+    if (deps.formats?.formatOnlyType(file.mimeType) && !useAsFormat) {
+      throw new KbRequestError(400, 'A picture of a page can be uploaded only as a format');
+    }
+    if (!deps.formats && file.mimeType.startsWith('image/')) {
+      throw new KbRequestError(400, `Unsupported file type. Upload one of: ${KB_TEXT_EXTENSIONS}`);
+    }
     await checkRoom(file.sizeBytes, true);
     const title =
       String(req.body?.title ?? '').trim() || path.basename(file.filename, file.extension);
@@ -242,7 +262,20 @@ export function createAdminKbHandlers(deps: AdminKbDeps): AdminKbHandlers {
         },
       });
       await recordKbStorage(methods, tenantId);
-      res.status(201).json({ document: toView(document) });
+      const format = useAsFormat
+        ? await deps.formats!.startDraft({
+            tenantId,
+            documentId: String(document._id),
+            version: document.latestVersion,
+            title: document.title,
+            buffer: req.file!.buffer,
+            mimeType: file.mimeType,
+            userId: userId(req),
+          })
+        : null;
+      res
+        .status(201)
+        .json({ document: toView(document), format: format ? toFormatView(format) : null });
     } catch (error) {
       await store.remove(fileRef).catch(() => undefined);
       throw error;
@@ -271,6 +304,14 @@ export function createAdminKbHandlers(deps: AdminKbDeps): AdminKbHandlers {
         userId(req),
       );
       await recordKbStorage(methods, tenantId);
+      await deps.formats?.afterNewVersion({
+        tenantId,
+        documentId: String(document._id),
+        version: document.latestVersion,
+        title: document.title,
+        buffer: req.file!.buffer,
+        mimeType: file.mimeType,
+      });
       res.status(201).json({ document: toView(document) });
     } catch (error) {
       await store.remove(fileRef).catch(() => undefined);
@@ -329,6 +370,7 @@ export function createAdminKbHandlers(deps: AdminKbDeps): AdminKbHandlers {
      * and removes its own chunks once the record is gone. */
     const { fileRefs } = await methods.deleteKbDocument(documentId);
     forgetInstitutionKb(tenantId);
+    await deps.formats?.afterDelete(tenantId, documentId);
     await Promise.all(fileRefs.map((ref) => store.remove(ref).catch(() => undefined)));
     await recordKbStorage(methods, tenantId);
     if (deps.index) {

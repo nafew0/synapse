@@ -102,3 +102,34 @@ export type IKbDocumentDoc = Omit<IKbDocument, '_id'> & Document<Types.ObjectId>
 export type IKbDocumentVersionDoc = Omit<IKbDocumentVersion, '_id'> & Document<Types.ObjectId>;
 export type IKbStorageDailyDoc = IKbStorageDaily & Document<Types.ObjectId>;
 export type IKbIngestJobDoc = Omit<IKbIngestJob, '_id'> & Document<Types.ObjectId>;
+
+export interface IKbFormatAsset {
+  /** File name the builder sees, e.g. `logo.png`. */
+  name: string;
+  fileRef: string;
+}
+
+/** One reusable layout made from a knowledge base document; at most one per document. */
+export interface IKbFormat {
+  _id: Types.ObjectId;
+  tenantId: string;
+  documentId: Types.ObjectId;
+  version: number;
+  kind: 'xlsx-cells' | 'docx-layout' | 'docx-fill' | null;
+  status: 'drafting' | 'draft' | 'approved' | 'failed';
+  name: string;
+  category: string;
+  usedFor: string;
+  spec: unknown;
+  assets: IKbFormatAsset[];
+  error?: string | null;
+  /** What the upload check could not settle, for the admin to look at. */
+  checks?: string[];
+  createdBy?: Types.ObjectId | null;
+  approvedBy?: Types.ObjectId | null;
+  approvedAt?: Date | null;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+export type IKbFormatDoc = Omit<IKbFormat, '_id'> & Document<Types.ObjectId>;

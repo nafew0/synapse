@@ -54,6 +54,8 @@ import { createMessageMethods, CLIENT_MESSAGE_SELECT, type MessageMethods } from
 import { createConversationMethods, type ConversationMethods } from './conversation';
 import { createChatProjectMethods, type ChatProjectMethods } from './chatProject';
 import { createKbMethods, type KbMethods } from './kb';
+import { createKbFormatMethods, type KbFormatMethods } from './formats';
+export type { KbFormatUpdate, KbFormatCatalogEntry } from './formats';
 export type {
   KbUsage,
   KbTenantStorage,
@@ -213,6 +215,7 @@ export type AllMethods = UserMethods &
   ConversationMethods &
   ChatProjectMethods &
   KbMethods &
+  KbFormatMethods &
   TxMethods &
   TransactionMethods &
   SpendTokensMethods &
@@ -358,6 +361,7 @@ export function createMethods(
     ...conversationMethods,
     ...createChatProjectMethods(mongoose),
     ...createKbMethods(mongoose),
+    ...createKbFormatMethods(mongoose),
     /* Tier 3 */
     ...txMethods,
     ...transactionMethods,
@@ -412,6 +416,7 @@ export type {
   ConversationMethods,
   ChatProjectMethods,
   KbMethods,
+  KbFormatMethods,
   TxMethods,
   TransactionMethods,
   SpendTokensMethods,

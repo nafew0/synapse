@@ -17,6 +17,7 @@ export {
   kbIngestJobSchema,
   kbStorageDailySchema,
   kbDocumentVersionSchema,
+  kbFormatSchema,
 } from './kb';
 export { default as conversationTagSchema } from './conversationTag';
 export { default as convoSchema } from './convo';

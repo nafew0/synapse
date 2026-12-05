@@ -281,6 +281,7 @@ const executeOpenAIChatCompletion = async (envelope, { req, res }) => {
       getUserCodeFiles: db.getUserCodeFiles,
       getToolFilesByIds: db.getToolFilesByIds,
       getInstitutionKbCatalog: db.listReadyKbCatalog,
+      getInstitutionFormatCatalog: db.listApprovedKbFormats,
       getCodeGeneratedFiles: db.getCodeGeneratedFiles,
       listSkillsByAccess: skillDbMethods.listSkillsByAccess,
       listAlwaysApplySkills: skillDbMethods.listAlwaysApplySkills,

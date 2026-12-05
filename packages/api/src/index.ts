@@ -79,6 +79,7 @@ export * from './endpoints';
 /* Files */
 export * from './files';
 export * from './kb';
+export * from './formats';
 /* Storage */
 export * from './storage';
 /* Tools */
