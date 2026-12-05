@@ -147,7 +147,9 @@ describe('webpage_reader tool', () => {
   it('accepts six URLs and a blank entry through its schema, reading five and naming the sixth', async () => {
     const urls = ['1', '2', '3', '4', '5', '6'].map((p) => `https://site.test/${p}`);
     const text = await make().invoke({ urls: [...urls, ''] });
-    expect(text.split(PAGE_SEPARATOR).filter((b) => b.startsWith('# Page'))).toHaveLength(5);
+    expect(text.split(PAGE_SEPARATOR).filter((b: string) => b.startsWith('# Page'))).toHaveLength(
+      5,
+    );
     expect(text).toContain('Not read: https://site.test/6');
   });
 

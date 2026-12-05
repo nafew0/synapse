@@ -55,7 +55,7 @@ import { parseFrontmatter } from '../skills/import';
 import { cleanCodeToolOutput } from './cleanup';
 import { primeSkillFiles } from './skillFiles';
 import { markSandboxReady } from './prewarm';
-import { fitImageForModel } from './vision';
+import { fitImageForModel, isCompleteImage, sniffImageMime } from './vision';
 
 export interface ToolEndCallbackData {
   output: {
@@ -1400,83 +1400,6 @@ function buildBinaryFileError(filePath: string, ext: string): string {
  * extensions (`.bmp`, `.tiff`, `.svg`, ...) stay on the text / bash path.
  */
 const SANDBOX_IMAGE_EXTENSIONS = new Set<string>(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
-
-/**
- * Magic-byte sniff for the raster formats we inline. Preferred over the
- * extension so a mislabelled `.png` that is really a JPEG is declared with
- * the MIME the provider will actually validate the bytes against. Returns
- * `undefined` when the header matches none of the supported formats.
- */
-function sniffImageMime(buffer: Buffer): string | undefined {
-  if (buffer.length < 4) return undefined;
-  if (
-    buffer.length >= 8 &&
-    buffer[0] === 0x89 &&
-    buffer[1] === 0x50 &&
-    buffer[2] === 0x4e &&
-    buffer[3] === 0x47
-  ) {
-    return 'image/png';
-  }
-  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
-    return 'image/jpeg';
-  }
-  if (
-    buffer.length >= 6 &&
-    buffer[0] === 0x47 &&
-    buffer[1] === 0x49 &&
-    buffer[2] === 0x46 &&
-    buffer[3] === 0x38
-  ) {
-    return 'image/gif';
-  }
-  if (
-    buffer.length >= 12 &&
-    buffer[0] === 0x52 &&
-    buffer[1] === 0x49 &&
-    buffer[2] === 0x46 &&
-    buffer[3] === 0x46 &&
-    buffer[8] === 0x57 &&
-    buffer[9] === 0x45 &&
-    buffer[10] === 0x42 &&
-    buffer[11] === 0x50
-  ) {
-    return 'image/webp';
-  }
-  return undefined;
-}
-
-/**
- * Cheap structural check that the image bytes are complete, not just that the
- * header sniffed valid — a truncated/interrupted write can keep a valid magic
- * prefix while the body is missing, which would then fail `saveBase64Image`
- * resizing or the next provider request instead of the intended bash-hint
- * fallback. Only png (fixed 8-byte IEND trailer) and webp (self-describing
- * RIFF size) have a false-positive-free end marker; jpeg/gif can legitimately
- * carry trailing metadata, so those stay at header-level sniffing rather than
- * risk rejecting a valid file.
- */
-function isCompleteImage(buffer: Buffer, mime: string): boolean {
-  if (mime === 'image/png') {
-    if (buffer.length < 8) return false;
-    const iend = buffer.subarray(buffer.length - 8);
-    return (
-      iend[0] === 0x49 &&
-      iend[1] === 0x45 &&
-      iend[2] === 0x4e &&
-      iend[3] === 0x44 &&
-      iend[4] === 0xae &&
-      iend[5] === 0x42 &&
-      iend[6] === 0x60 &&
-      iend[7] === 0x82
-    );
-  }
-  if (mime === 'image/webp') {
-    if (buffer.length < 12) return false;
-    return buffer.readUInt32LE(4) === buffer.length - 8;
-  }
-  return true;
-}
 
 /**
  * Builds the `read_file` success result for an image: a short text line the

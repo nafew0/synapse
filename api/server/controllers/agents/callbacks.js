@@ -25,6 +25,7 @@ const {
   createBackgroundCodeResultHandler: createCodeHarvestHandler,
   HOST_FILE_AUTHORING_ARTIFACT_KEY,
   SAVED_FILE_ARTIFACT_KEY,
+  SAVED_FILES_ARTIFACT_KEY,
   isCodeSessionToolName,
   isSandboxDirkeep,
   isSandboxWorkingFile,
@@ -962,11 +963,20 @@ function createToolEndCallback({ req, res, artifactPromises, streamId = null, jo
       );
     }
 
-    /** A file a chat model saved with `save_file` / `patch_file`: already stored, so only shown. */
-    if (output.artifact[SAVED_FILE_ARTIFACT_KEY]) {
+    /**
+     * Files a tool already stored: one from `save_file` / `patch_file`, or several, such as the
+     * images `webpage_reader` downloads. They are only shown, never stored again.
+     */
+    const storedFiles = [
+      output.artifact[SAVED_FILE_ARTIFACT_KEY],
+      ...(Array.isArray(output.artifact[SAVED_FILES_ARTIFACT_KEY])
+        ? output.artifact[SAVED_FILES_ARTIFACT_KEY]
+        : []),
+    ].filter(Boolean);
+    for (const storedFile of storedFiles) {
       artifactPromises.push(
         (async () => {
-          const attachment = Object.assign({}, output.artifact[SAVED_FILE_ARTIFACT_KEY], {
+          const attachment = Object.assign({}, storedFile, {
             messageId: metadata.run_id,
             toolCallId: output.tool_call_id,
             conversationId: metadata.thread_id,
@@ -989,8 +999,13 @@ function createToolEndCallback({ req, res, artifactPromises, streamId = null, jo
      * Those are the agent's working views, not deliverables — a nine-slide
      * deck would otherwise arrive with nine near-duplicate images beside the
      * file itself. The model still receives `artifact.content` either way.
+     * A tool that stored its own files (`saved_files`) sends `content` only for the model to see.
      */
-    if (output.artifact.content && output.name !== Tools.read_file) {
+    if (
+      output.artifact.content &&
+      output.name !== Tools.read_file &&
+      !output.artifact[SAVED_FILES_ARTIFACT_KEY]
+    ) {
       /** @type {FormattedContent[]} */
       const content = output.artifact.content;
       for (let i = 0; i < content.length; i++) {
@@ -1331,8 +1346,13 @@ function createResponsesToolEndCallback({ req, res, tracker, artifactPromises })
      * Those are the agent's working views, not deliverables — a nine-slide
      * deck would otherwise arrive with nine near-duplicate images beside the
      * file itself. The model still receives `artifact.content` either way.
+     * A tool that stored its own files (`saved_files`) sends `content` only for the model to see.
      */
-    if (output.artifact.content && output.name !== Tools.read_file) {
+    if (
+      output.artifact.content &&
+      output.name !== Tools.read_file &&
+      !output.artifact[SAVED_FILES_ARTIFACT_KEY]
+    ) {
       /** @type {FormattedContent[]} */
       const content = output.artifact.content;
       for (let i = 0; i < content.length; i++) {

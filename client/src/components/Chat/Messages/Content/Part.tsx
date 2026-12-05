@@ -369,6 +369,8 @@ const Part = memo(function Part({
               isSubmitting={isSubmitting}
               runStepStatus={toolCall.runStepStatus}
               onExpand={onToolExpand}
+              attachments={attachments}
+              hideAttachments={hideAttachments}
             />
           );
         } else if (toolCall.name === 'file_search' || toolCall.name === 'retrieval') {

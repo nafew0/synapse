@@ -1,5 +1,6 @@
 const {
   getStorageSource,
+  createImageSaver,
   getStorageMetadata,
   createFileAuthoringDeps,
   createFileAuthoringTool,
@@ -17,6 +18,28 @@ const streamToBuffer = async (stream) => {
   }
   return Buffer.concat(chunks);
 };
+
+/**
+ * Writes bytes through the deployment's storage strategy: images where uploaded images go (served
+ * for inline display), anything else under `uploads`.
+ *
+ * @param {ServerRequest} req
+ * @param {{ isImage: boolean }} options
+ */
+const storeBufferFor =
+  (req, { isImage }) =>
+  async ({ fileName, buffer }) => {
+    const source = getFileStrategy(req.config, { isImage });
+    const { saveBuffer } = getStrategyFunctions(source);
+    const filepath = await saveBuffer({
+      userId: req.user.id,
+      buffer,
+      fileName,
+      ...(isImage ? {} : { basePath: 'uploads' }),
+      tenantId: req.user.tenantId,
+    });
+    return { ...getStorageMetadata({ filepath, source }), filepath, source };
+  };
 
 /**
  * Creates one of the chat-model file tools (`read_attachment`, `save_file`, `patch_file`) for
@@ -42,21 +65,26 @@ function createChatFileTool(toolName, req) {
       }
       return streamToBuffer(await getDownloadStream(req, file.filepath));
     },
-    storeBuffer: async ({ fileName, buffer }) => {
-      const source = getFileStrategy(req.config, { isImage: false });
-      const { saveBuffer } = getStrategyFunctions(source);
-      const filepath = await saveBuffer({
-        userId: req.user.id,
-        buffer,
-        fileName,
-        basePath: 'uploads',
-        tenantId: req.user.tenantId,
-      });
-      return { ...getStorageMetadata({ filepath, source }), filepath, source };
-    },
+    storeBuffer: storeBufferFor(req, { isImage: false }),
     getRetention: () => getRetentionExpiry(req),
   });
   return createFileAuthoringTool(toolName, deps);
 }
 
-module.exports = { createChatFileTool };
+/**
+ * Saves images `webpage_reader` downloads as chat files of this request's user and conversation.
+ *
+ * @param {ServerRequest} req
+ */
+function createWebImageSaver(req) {
+  return createImageSaver({
+    userId: req.user.id,
+    tenantId: req.user.tenantId,
+    conversationId: req.body?.conversationId,
+    createFile: db.createFile,
+    storeBuffer: storeBufferFor(req, { isImage: true }),
+    getRetention: () => getRetentionExpiry(req),
+  });
+}
+
+module.exports = { createChatFileTool, createWebImageSaver };

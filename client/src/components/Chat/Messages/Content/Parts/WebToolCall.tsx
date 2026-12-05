@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Globe, ChevronDown } from 'lucide-react';
-import type { PartMetadata } from 'librechat-data-provider';
+import type { PartMetadata, TAttachment } from 'librechat-data-provider';
 import { FaviconImage, getCleanDomain } from '~/components/Web/SourceHovercard';
 import { useLocalize, useExpandCollapse, useLazyCollapseBody } from '~/hooks';
 import { SourceList, SourceFaviconStack } from '~/components/Web/SourceList';
@@ -9,9 +9,11 @@ import {
   parsePageSource,
   parsePageSources,
   parseRequestedUrls,
+  parseRequestedImages,
   parseSearchSources,
 } from './sources';
 import { WEB_SEARCH_TOOL_NAMES } from '~/utils/toolLabels';
+import { AttachmentGroup } from './Attachment';
 import useToolCallState from './useToolCallState';
 import { useToolCallIntent } from './intent';
 import { useDenseSteps } from './StepRow';
@@ -185,6 +187,8 @@ export default function WebToolCall({
   isSubmitting,
   runStepStatus,
   onExpand,
+  attachments,
+  hideAttachments = false,
 }: {
   name: string;
   args?: string | Record<string, unknown>;
@@ -193,6 +197,9 @@ export default function WebToolCall({
   isSubmitting: boolean;
   runStepStatus?: PartMetadata['runStepStatus'];
   onExpand?: () => void;
+  /** Images the read downloaded; shown here unless the reply lists its files at the end. */
+  attachments?: TAttachment[];
+  hideAttachments?: boolean;
 }) {
   const localize = useLocalize();
   const rowClass = useRowClass();
@@ -211,11 +218,14 @@ export default function WebToolCall({
   }
 
   const pageCount = isSearch ? 0 : parseRequestedUrls(args).length;
+  const imagesOnly = !isSearch && pageCount === 0 && parseRequestedImages(args).length > 0;
 
   if (phase === 'running') {
     let runningText = localize('com_ui_web_page_reading');
     if (isSearch) {
       runningText = localize('com_ui_web_searching');
+    } else if (imagesOnly) {
+      runningText = localize('com_ui_web_images_downloading');
     } else if (pageCount > 1) {
       runningText = localize('com_ui_web_pages_reading', { count: pageCount });
     }
@@ -250,8 +260,31 @@ export default function WebToolCall({
       />
     );
   }
-  if (pageCount > 1) {
-    return <PagesRead label={intent} output={output} args={args} onExpand={onExpand} />;
+  const images =
+    !hideAttachments && attachments && attachments.length > 0 ? (
+      <AttachmentGroup attachments={attachments} />
+    ) : null;
+  if (imagesOnly) {
+    return (
+      <>
+        <div className={rowClass}>
+          <GlobeIcon />
+          <span className="min-w-0 truncate font-medium">
+            {intent ?? localize('com_ui_web_images_downloaded')}
+          </span>
+        </div>
+        {images}
+      </>
+    );
   }
-  return <PageRead output={output} args={args} />;
+  return (
+    <>
+      {pageCount > 1 ? (
+        <PagesRead label={intent} output={output} args={args} onExpand={onExpand} />
+      ) : (
+        <PageRead output={output} args={args} />
+      )}
+      {images}
+    </>
+  );
 }
