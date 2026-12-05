@@ -17,12 +17,13 @@ Hosts:
 
 ## What runs
 
-Three containers from `compose.yml`, plus `compose.sandbox.yml` on the sandbox:
+Four containers from `compose.yml`, plus `compose.sandbox.yml` on the sandbox:
 
 | Container | Role | Limits |
 |---|---|---|
 | `web-reader-reader-N` | Jina Reader (headless Chrome + text extraction), on an `internal` network with no route out | `READER_CPUS` (2) and `READER_MEMORY` (4g) **per copy**; `READER_COPIES` copies |
 | `web-reader-egress` | squid: the reader's only way out. Ports 80/443 to public addresses only; refuses private, loopback, link-local and **203.96.189.0/24** (so the reader can't reach the sandbox's own services or the app server) | 256 MB |
+| `web-reader-images` | Node image fetcher behind `GET /image?url=&referer=`: fetches one image through egress, checks its type from the bytes (PNG, JPEG, GIF, WebP, AVIF) and its size (`IMAGE_MAX_BYTES`, 10 MB) | 0.5 CPU, 256 MB |
 | `web-reader-gateway` | nginx: the only way in. Bearer token, strips cookies and `X-Proxy-Url`, caps reads at once (`READER_MAX_ACTIVE`, 503 past it), spreads reads over the copies | 64 MB |
 
 ## Room on the sandbox (checked read-only, 2026-12-05)
@@ -210,7 +211,22 @@ tool under its old name.
 
 Optional settings (defaults in brackets): `WEB_READER_MAX_READS` [5 per turn],
 `WEB_READER_PARALLEL` [3 pages of one call at once], `WEB_READER_MAX_CHARS` [20000],
-`WEB_READER_FALLBACK` [true: Firecrawl reads what the reader can't, when its key is set].
+`WEB_READER_FALLBACK` [true: Firecrawl reads what the reader can't, when its key is set],
+`WEB_READER_IMAGE_MAX_BYTES` [10485760].
+
+**Image downloads.** The same URL and token also serve `/image`. When the user asks for a
+picture from a page, `webpage_reader` takes its address in `images` (4 per call, 8 per turn),
+saves the original as a chat file the user can open and download (AVIF is saved as WebP), and
+shows the model a copy sized for it. Images over 40 million pixels are saved but never decoded
+for the model. On the service side, `IMAGE_MAX_ACTIVE` [8] caps downloads at once (503 past it);
+keep `IMAGE_MAX_ACTIVE` × `IMAGE_MAX_BYTES` plus about 50 MB under the fetcher's 256 MB limit.
+Check after the first use:
+
+```bash
+grep -h "\[WebReader\] image" /opt/synapse-dev/current/api/logs/debug-$(date -u +%F).log | tail -5
+```
+
+Expect `outcome=ok bytes=… shown=1`.
 
 ## 8. Capacity and when to add a copy
 
