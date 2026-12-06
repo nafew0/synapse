@@ -386,7 +386,8 @@ speech:
     # No languageSTT on purpose: without a language hint the model detects it per recording.
     speechToText:
       engineSTT: "external"
-      autoTranscribeAudio: true
+      # Press to talk: recording runs until the user stops it, with no auto-stop after 3 s of silence.
+      autoTranscribeAudio: false
       decibelValue: -45
       autoSendText: -1
 

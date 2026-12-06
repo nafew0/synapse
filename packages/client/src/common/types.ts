@@ -5,6 +5,9 @@ export type TToastAction = {
   onClick: () => void;
 };
 
+/** `solid` is the strong filled bar; `soft` is a calm tinted note for problems the user can retry */
+export type TToastTone = 'solid' | 'soft';
+
 export type TShowToast = {
   message: string;
   /** Optional button shown inside the toast (e.g. "Report an issue"). */
@@ -12,6 +15,7 @@ export type TShowToast = {
   severity?: NotificationSeverity;
   showIcon?: boolean;
   duration?: number;
+  tone?: TToastTone;
   status?: 'error' | 'success' | 'warning' | 'info';
 };
 

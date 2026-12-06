@@ -11,7 +11,10 @@ const useSpeechToText = (
   isListening?: boolean;
   /** Live analyser for the recording; only the external engine records a stream it can measure */
   analyserRef?: RefObject<AnalyserNode | null>;
-  stopRecording: () => void | (() => Promise<void>);
+  /** Discards the recording or its pending transcription; only the external engine supports it */
+  cancelRecording?: () => void;
+  /** `send` (external engine only) sends the message as soon as the text arrives */
+  stopRecording: (options?: { send?: boolean }) => void | (() => Promise<void>);
   startRecording: () => void | (() => Promise<void>);
 } => {
   const { speechToTextEndpoint } = useGetAudioSettings();
@@ -28,6 +31,7 @@ const useSpeechToText = (
     isListening: speechIsListeningExternal,
     isLoading: speechIsLoadingExternal,
     analyserRef: externalAnalyserRef,
+    cancelRecording: cancelSpeechRecordingExternal,
     externalStartRecording: startSpeechRecordingExternal,
     externalStopRecording: stopSpeechRecordingExternal,
   } = useSpeechToTextExternal(setText, onTranscriptionComplete);
@@ -46,6 +50,7 @@ const useSpeechToText = (
     isLoading,
     isListening,
     analyserRef: externalSpeechToText ? externalAnalyserRef : undefined,
+    cancelRecording: externalSpeechToText ? cancelSpeechRecordingExternal : undefined,
     stopRecording,
     startRecording,
   };
