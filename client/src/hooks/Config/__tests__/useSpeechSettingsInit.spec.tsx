@@ -249,4 +249,42 @@ describe('useSpeechSettingsInit', () => {
       expect(result.current.speechSettingsInitialized).toBe(false);
     },
   );
+  it('switches a browser saved on the built-in engine to the configured external engine', async () => {
+    localStorage.setItem('engineSTT', JSON.stringify('browser'));
+    mockUseGetCustomConfigSpeechQuery.mockReturnValue({
+      data: { sttExternal: true, engineSTT: 'external' },
+      isFetched: true,
+    });
+
+    const { result } = renderHook(() => useSpeechSettingsHarness(), { wrapper });
+
+    await waitFor(() => expect(result.current.engineSTT).toBe('external'));
+    expect(localStorage.getItem('engineSTT')).toBe(JSON.stringify('external'));
+  });
+
+  it('applies the configured auto transcribe and auto send values over saved ones', async () => {
+    localStorage.setItem('autoTranscribeAudio', JSON.stringify(false));
+    localStorage.setItem('autoSendText', JSON.stringify(3));
+    localStorage.setItem('decibelValue', JSON.stringify(-30));
+    mockUseGetCustomConfigSpeechQuery.mockReturnValue({
+      data: { sttExternal: true, autoTranscribeAudio: true, autoSendText: 0, decibelValue: -45 },
+      isFetched: true,
+    });
+
+    const { result } = renderHook(
+      () => {
+        useSpeechSettingsInit(true);
+        return {
+          autoTranscribeAudio: useRecoilValue(store.autoTranscribeAudio),
+          autoSendText: useRecoilValue(store.autoSendText),
+          decibelValue: useRecoilValue(store.decibelValue),
+        };
+      },
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.autoTranscribeAudio).toBe(true));
+    expect(result.current.autoSendText).toBe(0);
+    expect(result.current.decibelValue).toBe(-30);
+  });
 });

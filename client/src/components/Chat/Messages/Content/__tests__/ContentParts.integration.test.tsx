@@ -63,6 +63,8 @@ jest.mock('lucide-react', () => ({
   TriangleAlert: () => <span>{'alert'}</span>,
   Users: () => <span>{'users'}</span>,
   LoaderCircle: () => <span>{'loader'}</span>,
+  ChevronRight: () => <span>{'chevron'}</span>,
+  CircleCheck: () => <span>{'check'}</span>,
 }));
 
 jest.mock('@librechat/client', () => ({
@@ -384,7 +386,7 @@ describe('ContentParts integration: compact activity', () => {
 
   afterEach(() => mockToolDetails.mockReturnValue(true));
 
-  it('folds thoughts, steps and notes into one block and keeps the answer visible', () => {
+  it('shows the steps in one panel, notes hidden, answer visible', () => {
     mockToolDetails.mockReturnValue(false);
     const think = (text: string) =>
       ({ type: ContentTypes.THINK, [ContentTypes.THINK]: text }) as unknown as TMessageContentParts;
@@ -399,8 +401,10 @@ describe('ContentParts integration: compact activity', () => {
 
     renderContentParts({ ...baseProps, content });
 
+    expect(screen.getByRole('button', { expanded: true })).toHaveTextContent(
+      'com_ui_activity_done',
+    );
     expect(screen.getAllByRole('button', { expanded: false })).toHaveLength(1);
-    expect(screen.getByText('com_ui_worked_n_steps')).toBeInTheDocument();
     expect(screen.getByText('Here is your office order.')).toBeInTheDocument();
     expect(screen.queryByText('Let me check the template.')).not.toBeInTheDocument();
     expect(screen.queryByText('planning the order')).not.toBeInTheDocument();

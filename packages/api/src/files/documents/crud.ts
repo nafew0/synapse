@@ -9,8 +9,8 @@ import {
 import type { FilePageScan } from 'librechat-data-provider';
 import type { MistralOCRUploadResult } from '~/types';
 import { summarizeScan } from '../scan/classify';
-import { readPdfPages } from '../scan/read';
 import { assertSafeZipSize } from './zipSafety';
+import { readPdfPages } from '../scan/read';
 
 type ParsedDocument = {
   text: string;
@@ -39,7 +39,7 @@ export class EmptyDocumentError extends Error {
   }
 }
 
-const DOCUMENT_PARSER_MAX_FILE_SIZE = 15 * megabyte;
+const DOCUMENT_PARSER_MAX_FILE_SIZE = 30 * megabyte;
 const ODT_MAX_DECOMPRESSED_SIZE = 50 * megabyte;
 
 /**

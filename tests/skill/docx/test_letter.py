@@ -250,6 +250,15 @@ def test_tables_without_readable_rules_share_the_widths_found_elsewhere(tmp_path
     assert [block['widths_cm'] for block in spec['blocks']] == [[1.0, 5.0, 3.0], [1.0, 5.0, 3.0]]
 
 
+def test_a_missing_source_is_reported_as_missing_not_damaged(tmp_path):
+    sys.path.insert(0, str(SCRIPTS))
+    import scan_to_docx
+
+    with pytest.raises(SystemExit) as stopped:
+        scan_to_docx.render_pages(tmp_path / "order.pdf", tmp_path)
+    assert "is not in /mnt/data" in str(stopped.value)
+
+
 def test_a_picture_is_not_clipped_by_tight_leading(scan):
     sys.path.insert(0, str(SCRIPTS))
     from docx.enum.text import WD_LINE_SPACING
@@ -273,6 +282,26 @@ def test_fitting_shrinks_the_signature_but_keeps_its_proportions(scan, tmp_path)
     shape = Document(out).tables[0].rows[0].cells[-1].paragraphs[0].runs[0]._r.xpath('.//wp:extent')[0]
     assert round(int(shape.get('cx')) / 360000, 1) == 2.0
     assert round(int(shape.get('cy')) / int(shape.get('cx')), 2) == round(800 / 600, 2)
+
+
+def test_a_memo_row_keeps_the_memo_number_readable(tmp_path):
+    sys.path.insert(0, str(SCRIPTS))
+    from docx.oxml.ns import qn
+    from letter import Style, build
+
+    spec = {'blocks': [{
+        'type': 'memo',
+        'left': 'স্মারক নং- ইউজিসি/প্রশা:/বা:না:/টিএডআই/৩৩২/০৬/৯২৬৮',
+        'right': ['তারিখ : ০১ আশ্বিন ১৪৩৩', '১৬ সেপ্টেম্বর ২০২৬'],
+        'right_width_cm': 15.39,
+    }]}
+    out = tmp_path / 'memo.docx'
+    style = Style(spec)
+    build(spec, out, style)
+    grid = Document(out).tables[0]._tbl.tblGrid.findall(qn('w:gridCol'))
+    left, right = (int(col.get(qn('w:w'))) / 567 for col in grid)
+    assert right <= style.text_width_cm / 2 + 0.01
+    assert left >= style.text_width_cm / 2 - 0.01
 
 
 def test_crop_trims_to_ink_and_whitens_paper(scan, tmp_path):

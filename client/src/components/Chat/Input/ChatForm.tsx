@@ -23,13 +23,13 @@ import {
   useAssistantsMapContext,
 } from '~/Providers';
 import { cn, getModelSpec, hasIncompleteFiles, removeFocusRings } from '~/utils';
+import { useGetStartupConfig, useGetUserQuery } from '~/data-provider';
 import PendingManualSkillsChips from './PendingManualSkillsChips';
 import useAskAnswerMode from '~/hooks/Input/useAskAnswerMode';
 import AskUserQuestionPopover from './AskUserQuestionPopover';
 import InterruptSteerButton from './InterruptSteerButton';
 import DuringRunSendButton from './DuringRunSendButton';
 import ProjectLandingChip from '../ProjectLandingChip';
-import { useGetStartupConfig, useGetUserQuery } from '~/data-provider';
 import { mainTextareaId, BadgeItem } from '~/common';
 import PendingSteerChips from './PendingSteerChips';
 import PendingQuoteChips from './PendingQuoteChips';
@@ -50,6 +50,7 @@ import StopButton from './StopButton';
 import SendButton from './SendButton';
 import EditBadges from './EditBadges';
 import BadgeRow from './BadgeRow';
+import { BrowserTaskButton } from '~/components/BrowserExtension';
 import Mention from './Mention';
 import store from '~/store';
 
@@ -83,6 +84,7 @@ const ChatForm = memo(function ChatForm({
 }: ChatFormProps) {
   const submitButtonRef = useRef<HTMLButtonElement>(null);
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
   useFocusChatEffect(textAreaRef);
   const localize = useLocalize();
 
@@ -553,6 +555,7 @@ const ChatForm = memo(function ChatForm({
               agentId={conversation?.agent_id}
             />
             <div
+              ref={composerRef}
               onClick={handleContainerClick}
               className={cn(
                 'relative flex w-full flex-grow flex-col overflow-hidden rounded-t-3xl border pb-4 text-text-primary transition-all duration-200 sm:rounded-3xl sm:pb-0',
@@ -689,8 +692,16 @@ const ChatForm = memo(function ChatForm({
                     ask={submitMessage}
                     disabled={disableInputs || isNotAppendable}
                     isSubmitting={isSubmitting}
+                    composerRef={composerRef}
                   />
                 )}
+                {/* Synapse Browser: hands the typed task to the extension, which opens it in a new tab. */}
+                <BrowserTaskButton
+                  getText={() => methods.getValues('text') ?? ''}
+                  getFiles={() => liveFilesRef.current}
+                  onSent={() => methods.reset()}
+                  disabled={disableInputs || isNotAppendable || isSubmitting}
+                />
                 {steering.duringRunActive &&
                   steering.canControlGeneration &&
                   (textValue?.trim() ?? '') !== '' && (

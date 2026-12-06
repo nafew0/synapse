@@ -1,3 +1,56 @@
+diff --git a/node_modules/@librechat/agents/dist/cjs/agents/AgentContext.cjs b/node_modules/@librechat/agents/dist/cjs/agents/AgentContext.cjs
+index ffd31a8..44b79f4 100644
+--- a/node_modules/@librechat/agents/dist/cjs/agents/AgentContext.cjs
++++ b/node_modules/@librechat/agents/dist/cjs/agents/AgentContext.cjs
+@@ -311,10 +311,13 @@ The following tools are available exclusively through the \`${programmaticTool.n
+ 		const tailIndex = this.getPromptCacheDynamicTailIndex(messages, promptCacheProvider);
+ 		const stablePrefix = messages.slice(0, tailIndex);
+ 		const trailingMessages = messages.slice(tailIndex);
++		const ttl = this.getPromptCacheTtl(promptCacheProvider);
++		const cacheablePrefix = this.addStablePromptCacheMarkers(stablePrefix, ttl);
++		const cacheableTrailingMessages = require_cache.addTailCacheControl(trailingMessages, ttl);
+ 		return [
+-			...this.addStablePromptCacheMarkers(stablePrefix, this.getPromptCacheTtl(promptCacheProvider)),
++			...cacheablePrefix,
+ 			...tail,
+-			...trailingMessages
++			...cacheableTrailingMessages
+ 		];
+ 	}
+ 	getPromptCacheDynamicTailIndex(messages, promptCacheProvider) {
+@@ -328,8 +331,7 @@ The following tools are available exclusively through the \`${programmaticTool.n
+ 		return messages.length;
+ 	}
+ 	addStablePromptCacheMarkers(messages, ttl) {
+-		if (messages.length <= 1) return messages;
+-		return [messages[0], ...require_cache.addCacheControlToStablePrefixMessages(messages.slice(1), 2, ttl)];
++		return [...require_cache.stripAnthropicCacheControl(messages.slice(0, 1)), ...require_cache.addCacheControlToStablePrefixMessages(messages.slice(1), 1, ttl)];
+ 	}
+ 	getPromptCacheProvider() {
+ 		if (this.provider === "anthropic") return this.clientOptions?.promptCache === true ? "anthropic" : void 0;
+diff --git a/node_modules/@librechat/agents/dist/cjs/graphs/Graph.cjs b/node_modules/@librechat/agents/dist/cjs/graphs/Graph.cjs
+index 7d97661..270f9b3 100644
+--- a/node_modules/@librechat/agents/dist/cjs/graphs/Graph.cjs
++++ b/node_modules/@librechat/agents/dist/cjs/graphs/Graph.cjs
+@@ -1315,6 +1315,7 @@ var StandardGraph = class StandardGraph extends Graph {
+ 				finalMessages = trackProviderMessageOrigins(before, require_content.formatContentStrings(before));
+ 			}
+ 			const maxProviderToolResultChars = agentContext.maxToolResultChars ?? require_truncation.calculateMaxToolResultChars(agentContext.maxContextTokens);
++			const maxArtifactPayloadChars = Math.max(maxProviderToolResultChars, require_truncation.HARD_MAX_TOOL_RESULT_CHARS * 2);
+ 			const beforeToolStreamProjection = finalMessages;
+ 			finalMessages = trackProviderMessageOrigins(beforeToolStreamProjection, require_core.projectToolStreamContentForProvider(beforeToolStreamProjection));
+ 			const beforeToolInputProjection = finalMessages;
+@@ -1461,8 +1462,8 @@ var StandardGraph = class StandardGraph extends Graph {
+ 			let artifactBaseMessages;
+ 			if (lastMessageY instanceof _langchain_core_messages.ToolMessage) {
+ 				let artifactCandidate = finalMessages;
+-				if (anthropicLike) artifactCandidate = trackProviderMessageOrigins(finalMessages, require_core.projectAnthropicArtifactContent(finalMessages, maxProviderToolResultChars));
+-				else if (require_llm.isOpenAILike(agentContext.provider) && agentContext.provider !== "deepseek" || require_llm.isGoogleLike(agentContext.provider)) artifactCandidate = trackProviderMessageOrigins(finalMessages, require_core.projectArtifactPayload(finalMessages, maxProviderToolResultChars));
++				if (anthropicLike) artifactCandidate = trackProviderMessageOrigins(finalMessages, require_core.projectAnthropicArtifactContent(finalMessages, maxArtifactPayloadChars));
++				else if (require_llm.isOpenAILike(agentContext.provider) && agentContext.provider !== "deepseek" || require_llm.isGoogleLike(agentContext.provider)) artifactCandidate = trackProviderMessageOrigins(finalMessages, require_core.projectArtifactPayload(finalMessages, maxArtifactPayloadChars));
+ 				if (artifactCandidate !== finalMessages) {
+ 					const projection = measureProviderPayload(artifactCandidate);
+ 					if (projection.fits) {
 diff --git a/node_modules/@librechat/agents/dist/cjs/llm/openai/index.cjs b/node_modules/@librechat/agents/dist/cjs/llm/openai/index.cjs
 index de7609a..eb22ff5 100644
 --- a/node_modules/@librechat/agents/dist/cjs/llm/openai/index.cjs
@@ -16,6 +69,77 @@ index de7609a..eb22ff5 100644
  		if (this.includeReasoningContent !== true && this.includeReasoningDetails !== true) {
  			yield* super._streamResponseChunks(messages, options, runManager);
  			return;
+diff --git a/node_modules/@librechat/agents/dist/esm/agents/AgentContext.mjs b/node_modules/@librechat/agents/dist/esm/agents/AgentContext.mjs
+index aa116d1..30d4099 100644
+--- a/node_modules/@librechat/agents/dist/esm/agents/AgentContext.mjs
++++ b/node_modules/@librechat/agents/dist/esm/agents/AgentContext.mjs
+@@ -2,7 +2,7 @@ import { ANTHROPIC_TOOL_TOKEN_MULTIPLIER, DEFAULT_TOOL_TOKEN_MULTIPLIER } from "
+ import "../common/enum.mjs";
+ import "../common/index.mjs";
+ import { apportionTokenCounts } from "../utils/tokens.mjs";
+-import { addCacheControlToStablePrefixMessages, addTailCacheControl, buildAnthropicCacheControl, buildBedrockCachePoint, cloneMessage, resolveBedrockPromptCacheTtl, resolvePromptCacheTtl } from "../messages/cache.mjs";
++import { addCacheControlToStablePrefixMessages, addTailCacheControl, buildAnthropicCacheControl, buildBedrockCachePoint, cloneMessage, resolveBedrockPromptCacheTtl, resolvePromptCacheTtl, stripAnthropicCacheControl } from "../messages/cache.mjs";
+ import { clampCalibrationRatio, createPruneMessages } from "../messages/prune.mjs";
+ import { syncBudgetDerivedFields } from "../messages/budget.mjs";
+ import "../messages/index.mjs";
+@@ -311,10 +311,13 @@ The following tools are available exclusively through the \`${programmaticTool.n
+ 		const tailIndex = this.getPromptCacheDynamicTailIndex(messages, promptCacheProvider);
+ 		const stablePrefix = messages.slice(0, tailIndex);
+ 		const trailingMessages = messages.slice(tailIndex);
++		const ttl = this.getPromptCacheTtl(promptCacheProvider);
++		const cacheablePrefix = this.addStablePromptCacheMarkers(stablePrefix, ttl);
++		const cacheableTrailingMessages = addTailCacheControl(trailingMessages, ttl);
+ 		return [
+-			...this.addStablePromptCacheMarkers(stablePrefix, this.getPromptCacheTtl(promptCacheProvider)),
++			...cacheablePrefix,
+ 			...tail,
+-			...trailingMessages
++			...cacheableTrailingMessages
+ 		];
+ 	}
+ 	getPromptCacheDynamicTailIndex(messages, promptCacheProvider) {
+@@ -328,8 +331,7 @@ The following tools are available exclusively through the \`${programmaticTool.n
+ 		return messages.length;
+ 	}
+ 	addStablePromptCacheMarkers(messages, ttl) {
+-		if (messages.length <= 1) return messages;
+-		return [messages[0], ...addCacheControlToStablePrefixMessages(messages.slice(1), 2, ttl)];
++		return [...stripAnthropicCacheControl(messages.slice(0, 1)), ...addCacheControlToStablePrefixMessages(messages.slice(1), 1, ttl)];
+ 	}
+ 	getPromptCacheProvider() {
+ 		if (this.provider === "anthropic") return this.clientOptions?.promptCache === true ? "anthropic" : void 0;
+diff --git a/node_modules/@librechat/agents/dist/esm/graphs/Graph.mjs b/node_modules/@librechat/agents/dist/esm/graphs/Graph.mjs
+index bcb402b..fb23a43 100644
+--- a/node_modules/@librechat/agents/dist/esm/graphs/Graph.mjs
++++ b/node_modules/@librechat/agents/dist/esm/graphs/Graph.mjs
+@@ -10,7 +10,7 @@ import { shouldTraceToolNodeForLangfuse } from "../langfuseToolOutputTracing.mjs
+ import { createLangfuseHandler, createLangfuseTraceMetadata, disposeLangfuseHandler, isLangfuseCallbackHandler } from "../langfuse.mjs";
+ import { appendCallbacks, findCallback } from "../utils/callbacks.mjs";
+ import { applyGraphRuntimeConfig } from "./applyGraphRuntimeConfig.mjs";
+-import { calculateMaxToolResultChars } from "../utils/truncation.mjs";
++import { HARD_MAX_TOOL_RESULT_CHARS, calculateMaxToolResultChars } from "../utils/truncation.mjs";
+ import { compactToolContent, getToolContentCharLength, serializeToolContentBounded } from "../utils/toolContent.mjs";
+ import { apportionTokenCounts } from "../utils/tokens.mjs";
+ import { initializeLangfuseTracing } from "../instrumentation.mjs";
+@@ -1315,6 +1315,7 @@ var StandardGraph = class StandardGraph extends Graph {
+ 				finalMessages = trackProviderMessageOrigins(before, formatContentStrings(before));
+ 			}
+ 			const maxProviderToolResultChars = agentContext.maxToolResultChars ?? calculateMaxToolResultChars(agentContext.maxContextTokens);
++			const maxArtifactPayloadChars = Math.max(maxProviderToolResultChars, HARD_MAX_TOOL_RESULT_CHARS * 2);
+ 			const beforeToolStreamProjection = finalMessages;
+ 			finalMessages = trackProviderMessageOrigins(beforeToolStreamProjection, projectToolStreamContentForProvider(beforeToolStreamProjection));
+ 			const beforeToolInputProjection = finalMessages;
+@@ -1461,8 +1462,8 @@ var StandardGraph = class StandardGraph extends Graph {
+ 			let artifactBaseMessages;
+ 			if (lastMessageY instanceof ToolMessage) {
+ 				let artifactCandidate = finalMessages;
+-				if (anthropicLike) artifactCandidate = trackProviderMessageOrigins(finalMessages, projectAnthropicArtifactContent(finalMessages, maxProviderToolResultChars));
+-				else if (isOpenAILike(agentContext.provider) && agentContext.provider !== "deepseek" || isGoogleLike(agentContext.provider)) artifactCandidate = trackProviderMessageOrigins(finalMessages, projectArtifactPayload(finalMessages, maxProviderToolResultChars));
++				if (anthropicLike) artifactCandidate = trackProviderMessageOrigins(finalMessages, projectAnthropicArtifactContent(finalMessages, maxArtifactPayloadChars));
++				else if (isOpenAILike(agentContext.provider) && agentContext.provider !== "deepseek" || isGoogleLike(agentContext.provider)) artifactCandidate = trackProviderMessageOrigins(finalMessages, projectArtifactPayload(finalMessages, maxArtifactPayloadChars));
+ 				if (artifactCandidate !== finalMessages) {
+ 					const projection = measureProviderPayload(artifactCandidate);
+ 					if (projection.fits) {
 diff --git a/node_modules/@librechat/agents/dist/esm/llm/openai/index.mjs b/node_modules/@librechat/agents/dist/esm/llm/openai/index.mjs
 index 4f7280e..11b14c8 100644
 --- a/node_modules/@librechat/agents/dist/esm/llm/openai/index.mjs

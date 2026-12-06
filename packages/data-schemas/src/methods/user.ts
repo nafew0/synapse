@@ -5,10 +5,19 @@ import {
   type RefillIntervalUnit,
   type StatefulCodeEnvironment,
 } from 'librechat-data-provider';
-import type { IUser, BalanceConfig, CreateUserRequest, UserDeleteResult } from '~/types';
+import type {
+  IUser,
+  BalanceConfig,
+  CreateUserRequest,
+  UserDeleteResult,
+  OpenIdEndedSession,
+} from '~/types';
 import type { CacheStore } from '~/types';
 import { escapeRegExp } from '~/utils/string';
 import { signPayload } from '~/crypto';
+
+/** How many ended IdP sessions a user keeps; older entries drop off. */
+export const MAX_OPENID_ENDED_SESSIONS = 50;
 
 /** Default JWT session expiry: 15 minutes in milliseconds */
 export const DEFAULT_SESSION_EXPIRY: number = 1000 * 60 * 15;
@@ -45,6 +54,7 @@ export function createUserMethods(
     returnUser?: boolean,
   ) => Promise<mongoose.Types.ObjectId | Partial<IUser>>;
   updateUser: (userId: string, updateData: Partial<IUser>) => Promise<IUser | null>;
+  endOpenIdSession: (userId: string, ended: OpenIdEndedSession) => Promise<boolean>;
   acceptTerms: (userId: string) => Promise<IUser | null>;
   searchUsers: ({
     searchPattern,
@@ -290,6 +300,24 @@ export function createUserMethods(
     return updated;
   }
 
+  /**
+   * Records an ended IdP session on the user, once per `sid`, keeping the newest
+   * `MAX_OPENID_ENDED_SESSIONS` entries. Returns whether a new entry was written.
+   */
+  async function endOpenIdSession(userId: string, ended: OpenIdEndedSession): Promise<boolean> {
+    const User = mongoose.models.User;
+    const notYetEnded = ended.sid ? { 'openidEndedSessions.sid': { $ne: ended.sid } } : {};
+    const entry = ended.sid
+      ? { sid: ended.sid, endedAt: ended.endedAt }
+      : { endedAt: ended.endedAt };
+    const result = await User.updateOne(
+      { _id: userId, ...notYetEnded },
+      { $push: { openidEndedSessions: { $each: [entry], $slice: -MAX_OPENID_ENDED_SESSIONS } } },
+    );
+    await invalidateAuthUserDocCache(userId);
+    return result.modifiedCount > 0;
+  }
+
   async function invalidateAuthUserDocCache(userId: string): Promise<void> {
     if (!isAuthUserDocCacheEnabled()) {
       return;
@@ -486,13 +514,7 @@ export function createUserMethods(
   ): Promise<IUser | null> {
     const User = mongoose.models.User;
 
-    // First, ensure the personalization object exists
-    const user = await User.findById(userId);
-    if (!user) {
-      return null;
-    }
-
-    // Use $set to update the nested field, which will create the personalization object if it doesn't exist
+    /** `$set` on the nested path creates `personalization` when missing; a missing user yields null. */
     const updateOperation = {
       $set: {
         'personalization.memories': memoriesEnabled,
@@ -668,29 +690,36 @@ export function createUserMethods(
   };
 
   /**
-   * Updates the plugins for a user based on the action specified (install/uninstall).
+   * Installs or uninstalls a plugin with a single atomic array operator, so concurrent
+   * install/uninstall requests cannot overwrite each other.
    * @param userId - The user ID whose plugins are to be updated
-   * @param plugins - The current plugins array
+   * @param _plugins - Ignored; the caller's possibly stale snapshot, kept for signature compatibility
    * @param pluginKey - The key of the plugin to install or uninstall
    * @param action - The action to perform, 'install' or 'uninstall'
-   * @returns The result of the update operation or null if action is invalid
+   * @returns The updated user, or null if the action is invalid or the user is missing
    */
   async function updateUserPlugins(
     userId: string,
-    plugins: string[] | undefined,
+    _plugins: string[] | undefined,
     pluginKey: string,
     action: 'install' | 'uninstall',
   ): Promise<IUser | null> {
-    const userPlugins = plugins ?? [];
+    let arrayOperation: Record<string, { plugins: string }>;
     if (action === 'install') {
-      return updateUser(userId, { plugins: [...userPlugins, pluginKey] });
+      arrayOperation = { $addToSet: { plugins: pluginKey } };
+    } else if (action === 'uninstall') {
+      arrayOperation = { $pull: { plugins: pluginKey } };
+    } else {
+      return null;
     }
-    if (action === 'uninstall') {
-      return updateUser(userId, {
-        plugins: userPlugins.filter((plugin) => plugin !== pluginKey),
-      });
-    }
-    return null;
+    const User = mongoose.models.User;
+    const updated = await User.findByIdAndUpdate(
+      userId,
+      { ...arrayOperation, $unset: { expiresAt: '' } },
+      { new: true, runValidators: true },
+    ).lean<IUser>();
+    await invalidateAuthUserDocCache(userId);
+    return updated;
   }
 
   return {
@@ -699,6 +728,7 @@ export function createUserMethods(
     countUsers,
     createUser,
     updateUser,
+    endOpenIdSession,
     acceptTerms,
     searchUsers,
     getUserById,

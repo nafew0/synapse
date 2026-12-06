@@ -4,8 +4,9 @@ import { tool } from '@librechat/agents/langchain/tools';
 import { defaultAutoPreparation, extractEnvVariable } from 'librechat-data-provider';
 import type { DynamicStructuredTool } from '@librechat/agents/langchain/tools';
 import type { TDocumentOcrConfig } from 'librechat-data-provider';
-import type { UnstructuredClient } from './client';
 import type { UnstructuredClientOptions, UnstructuredElement } from './types';
+import type { LayoutPlanner, LayoutResult } from './layout';
+import type { UnstructuredClient } from './client';
 import { READ_DOCUMENT_TOOL_NAME, documentReadToolDefinition } from './definitions';
 import { elementsToMarkdown, mergePages } from './merge';
 import { readPdfPages } from '../scan/read';
@@ -21,6 +22,23 @@ export interface DocumentFile {
   filename: string;
   type: string;
   updatedAt?: Date | string;
+  /** Set when the upload already put the file in the sandbox. */
+  metadata?: { codeEnvRef?: object | null } | null;
+}
+
+/**
+ * Whether the rebuild needs the source copied in. An image never has a copy until a call needs it,
+ * and a scanned PDF sent to the model as a document skips the sandbox at upload.
+ */
+const needsSourceCopy = (file: DocumentFile): boolean =>
+  IMAGE_TYPES.test(file.type) || file.metadata?.codeEnvRef == null;
+
+/** Where the rebuild finds the source: the copy just made, the one from upload, or unknown. */
+function sourcePath(file: DocumentFile, copied: SandboxFileRef | null): string {
+  if (copied) {
+    return `/mnt/data/${copied.name}`;
+  }
+  return file.metadata?.codeEnvRef != null ? `/mnt/data/${file.filename}` : '<source file>';
 }
 
 export interface SandboxFileRef {
@@ -28,6 +46,7 @@ export interface SandboxFileRef {
   name: string;
   storage_session_id: string;
   kind: 'user';
+  resource_id?: string;
 }
 
 /** A finished read, kept so that later requests on the same file are not charged again. */
@@ -39,6 +58,8 @@ export interface DocumentReading {
   pagesCharged: number;
   /** The allowance did not cover the read, so nothing was sent. Never cached. */
   refused?: boolean;
+  /** The vision model's layout plan and the units it cites, when the layout call ran. */
+  layout?: LayoutResult;
 }
 
 export interface DocumentCharge {
@@ -46,6 +67,8 @@ export interface DocumentCharge {
   pages: number;
   /** Hash of the file's bytes: a retry of the same read charges once. */
   contentHash: string;
+  /** What the vision model's calls on this read cost; charged on top of the pages. */
+  visionCostUsd: number;
 }
 
 export interface DocumentReadDeps {
@@ -56,10 +79,17 @@ export interface DocumentReadDeps {
   readBytes: (file: DocumentFile) => Promise<Buffer | null>;
   getCached: (key: string) => Promise<DocumentReading | undefined>;
   setCached: (key: string, reading: DocumentReading) => Promise<void>;
-  /** Whether the allowance covers this many pages. Absent means usage is recorded, not enforced. */
+  /** Whether the allowance covers this many pages. Absent means pages are not metered. */
   checkAllowance?: (pages: number) => Promise<boolean>;
   recordCharge: (charge: DocumentCharge) => Promise<void>;
   uploadToSandbox: (name: string, content: string) => Promise<SandboxFileRef>;
+  /**
+   * Puts an image's own bytes in the sandbox for the rebuild to crop from. Images are not copied
+   * at upload, since most questions about one never need the sandbox. Null when it fails.
+   */
+  copySource?: (file: DocumentFile, bytes: Buffer) => Promise<SandboxFileRef | null>;
+  /** Plans the Word layout of a fresh read. Absent when the layout call is not configured. */
+  planLayout?: LayoutPlanner;
   /** Adds structure roles to a fresh read's lines. Absent when the structure call is not configured. */
   labelStructure?: (
     file: DocumentFile,
@@ -247,6 +277,28 @@ async function withStructure(
   }
 }
 
+/**
+ * The layout plan is made only for scanned pages the reader read; a failed call keeps the read, and
+ * the sandbox then rebuilds by its rules.
+ */
+async function withLayout(
+  deps: Pick<DocumentReadDeps, 'planLayout'>,
+  file: DocumentFile,
+  buffer: Buffer,
+  reading: DocumentReading,
+): Promise<DocumentReading> {
+  if (!deps.planLayout || reading.pagesRead.length === 0 || reading.elements.length === 0) {
+    return reading;
+  }
+  try {
+    const layout = await deps.planLayout(file, buffer, reading.elements);
+    return layout ? { ...reading, layout } : reading;
+  } catch (error) {
+    logger.error('[read_document] the layout call failed', error);
+    return reading;
+  }
+}
+
 /** The read already succeeded and was cached, so a failed record must not fail the turn. */
 async function chargeForReading(
   deps: Pick<DocumentReadDeps, 'recordCharge'>,
@@ -254,11 +306,17 @@ async function chargeForReading(
   reading: DocumentReading,
   contentHash: string,
 ): Promise<void> {
-  if (reading.pagesCharged === 0) {
+  const visionCostUsd = reading.layout?.costUsd ?? 0;
+  if (reading.pagesCharged === 0 && visionCostUsd === 0) {
     return;
   }
   try {
-    await deps.recordCharge({ file, pages: reading.pagesCharged, contentHash });
+    await deps.recordCharge({
+      file,
+      pages: reading.pagesCharged,
+      contentHash,
+      visionCostUsd,
+    });
   } catch (error) {
     logger.error('[read_document] could not record the charge', error);
   }
@@ -299,19 +357,40 @@ export function createDocumentReadTool(deps: DocumentReadDeps): DynamicStructure
       let reading = cached ?? (await readDocument(file, buffer, deps));
       if (!cached && !reading.refused) {
         reading = await withStructure(deps, file, buffer, reading);
+        reading = await withLayout(deps, file, buffer, reading);
         await deps.setCached(key, reading);
         await chargeForReading(deps, file, reading, key);
       }
 
       const markdown = elementsToMarkdown(reading.elements);
       const base = sandboxBase(file);
-      const [elementsRef, markdownRef] = await Promise.all([
+      const plan = reading.layout?.plan ? reading.layout : null;
+      const [elementsRef, markdownRef, sourceRef, layoutRef] = await Promise.all([
         deps.uploadToSandbox(`${base}.elements.json`, JSON.stringify(reading.elements)),
         deps.uploadToSandbox(`${base}.md`, markdown),
+        deps.copySource && needsSourceCopy(file)
+          ? deps.copySource(file, buffer)
+          : Promise.resolve(null),
+        plan
+          ? deps.uploadToSandbox(
+              `${base}.layout.json`,
+              JSON.stringify({ units: plan.units, plan: plan.plan }),
+            )
+          : Promise.resolve(null),
       ]);
+      const source = sourcePath(file, sourceRef);
 
       const notes = [
-        `Read "${file.filename}". Saved as /mnt/data/${elementsRef.name} and /mnt/data/${markdownRef.name} for this request only; on a later request call read_document again, which is free. For Word, load the docx skill and run: cd /mnt/data && python3 /mnt/data/skills/docx/scripts/scan_to_docx.py ${elementsRef.name} <source file> /mnt/data/<name>.docx with the final file name; do not copy or rename it afterwards, because every file in /mnt/data is delivered. "Doc" and "Word" both mean this .docx: never convert it to .doc, which drops the embedded Bangla font.`,
+        `Read "${file.filename}". Saved as ${[elementsRef, markdownRef, layoutRef]
+          .filter((ref): ref is SandboxFileRef => ref !== null)
+          .map((ref) => `/mnt/data/${ref.name}`)
+          .join(
+            ', ',
+          )} for this request only; on a later request call read_document again, which is free.`,
+        layoutRef
+          ? `The page layout was planned from the scan (${layoutRef.name}). For Word, load the docx skill and run this command, not scan_to_docx.py: cd /mnt/data && python3 /mnt/data/skills/docx/scripts/layout.py build ${layoutRef.name} ${elementsRef.name} ${source} /mnt/data/<name>.docx with the final file name. Never edit ${layoutRef.name}. Only if the run ends in "check: FAILED" or an error, run python3 /mnt/data/skills/docx/scripts/scan_to_docx.py ${elementsRef.name} ${source} /mnt/data/<name>.docx instead, with the same file name.`
+          : `For Word, load the docx skill and run: cd /mnt/data && python3 /mnt/data/skills/docx/scripts/scan_to_docx.py ${elementsRef.name} ${source} /mnt/data/<name>.docx with the final file name.`,
+        'Do not copy or rename the .docx afterwards, because every file in /mnt/data is delivered. "Doc" and "Word" both mean this .docx: never convert it to .doc, which drops the embedded Bangla font.',
       ];
       if (reading.refused) {
         notes.push(
@@ -329,7 +408,9 @@ export function createDocumentReadTool(deps: DocumentReadDeps): DynamicStructure
         `${notes.join('\n')}\n\n${markdown.slice(0, MAX_RETURN_CHARS)}`,
         {
           session_id: config?.toolCall?.session_id || elementsRef.storage_session_id,
-          files: [elementsRef, markdownRef],
+          files: [elementsRef, markdownRef, sourceRef, layoutRef].filter(
+            (ref): ref is SandboxFileRef => ref !== null,
+          ),
         },
       ];
     } catch (error) {

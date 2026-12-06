@@ -65,7 +65,17 @@ Every tool call spends part of a fixed step budget for the whole request. A run 
 
 ## From a scan or photo of a page
 
-When `read_document` has saved `document-<id>.elements.json` for this request, do not read any reference or transcribe. Run the one command, then read its comparison image:
+When `read_document` has saved `document-<id>.elements.json` for this request, do not read any reference or transcribe.
+
+When its note names `layout.py` and a `document-<id>.layout.json` (the page layout planned from the scan), run that command first:
+
+```bash
+cd /mnt/data && python3 /mnt/data/skills/docx/scripts/layout.py build document-<id>.layout.json document-<id>.elements.json <source file> /mnt/data/<name>.docx
+```
+
+It copies every word and number as read. "check: passed" means deliver the file as it is. Never edit the layout file. If it ends in "check: FAILED" or an error, run the rules-based rebuild below with the same file name; it replaces the file.
+
+Otherwise run the one command, then read its comparison image:
 
 ```bash
 cd /mnt/data && python3 /mnt/data/skills/docx/scripts/scan_to_docx.py document-<id>.elements.json <source file> /mnt/data/<name>.docx
@@ -73,7 +83,7 @@ cd /mnt/data && python3 /mnt/data/skills/docx/scripts/scan_to_docx.py document-<
 
 Name the file the user should get in that command. Every file written to `/mnt/data` is delivered to the user, so never copy or rename the result afterwards: a copy reaches them as a second file even if you delete it. Deliver that `.docx` even when the user said "doc"; never convert it to `.doc` (see below).
 
-Deliver if the comparison shows every block in place. Only if a block is clearly wrong, make a small `edit_file` to `qa/spec.json` and rerun `python3 /mnt/data/skills/docx/scripts/letter.py qa/spec.json /mnt/data/<name>.docx --source <page image>`. Never rewrite the whole spec, and do not check numbers against the image: tell the user in one line that they should check numbers and anything handwritten.
+Deliver if the comparison shows every block in place. Only if a block is clearly wrong, make a small `edit_file` to `qa/spec.json` and rerun `python3 /mnt/data/skills/docx/scripts/letter.py qa/spec.json /mnt/data/<name>.docx --source <page image>`. Never rewrite the whole spec. Do not change any word or number in the rebuilt file by reading the image, with `replace.py` or otherwise: a model reading the picture misreads digits and has turned a correct ২০২৬ into ২০২৩. Tell the user in one line to check numbers and anything handwritten.
 
 Otherwise, a picture of an office order, letter or notice to be turned into Word: read `references/scan.md` (`read_file /mnt/data/skills/docx/references/scan.md`) and follow it. It is about five tool calls with `scripts/crop.py` and `scripts/letter.py`; do not hand-write a docx-js script for it.
 

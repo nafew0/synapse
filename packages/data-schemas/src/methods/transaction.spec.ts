@@ -435,6 +435,22 @@ describe('createOcrTransaction', () => {
     expect(await Balance.countDocuments({ user: charge.user })).toBe(0);
   });
 
+  it('adds the vision model cost to the page price and keeps it in its own field', async () => {
+    const user = new mongoose.Types.ObjectId();
+    await createOcrTransaction({ ...charge, user, visionCostUsd: 0.0021 });
+    const [row] = await Transaction.find({ user }).lean();
+    expect(row.costUsd).toBeCloseTo(0.0471);
+    expect(row.visionCostUsd).toBeCloseTo(0.0021);
+    expect(row.tokenValue).toBe(-47100);
+  });
+
+  it('leaves the vision field off a read without a vision call', async () => {
+    const user = new mongoose.Types.ObjectId();
+    await createOcrTransaction({ ...charge, user });
+    const [row] = await Transaction.find({ user }).lean();
+    expect(row.visionCostUsd).toBeUndefined();
+  });
+
   it('charges a retry once, and again on a later day', async () => {
     await Transaction.syncIndexes();
     const user = new mongoose.Types.ObjectId();

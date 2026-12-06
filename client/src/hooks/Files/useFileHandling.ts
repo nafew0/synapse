@@ -30,11 +30,11 @@ import {
 } from '~/utils';
 import { getErrorInfo, getErrorMessage, recordError } from '~/utils/errors';
 import { useGetFileConfig, useUploadFileMutation } from '~/data-provider';
-import useLocalize from '~/hooks/useLocalize';
 import { useDelayedUploadToast } from './useDelayedUploadToast';
 import { useChatContext } from '~/Providers/ChatContext';
 import store, { ephemeralAgentByConvoId } from '~/store';
 import useClientResize from './useClientResize';
+import useLocalize from '~/hooks/useLocalize';
 import useUpdateFiles from './useUpdateFiles';
 import useUploadRoute from './useUploadRoute';
 
@@ -139,7 +139,7 @@ const useFileHandlingCore = (params: UseFileHandling | undefined, fileState: Fil
   const { showToast } = useToastContext();
   const [errors, setErrors] = useState<string[]>([]);
   const abortControllerRef = useRef<AbortController | null>(null);
-  const { startUploadTimer, clearUploadTimer } = useDelayedUploadToast();
+  const { startUploadTimer, clearUploadTimer, markUploadStage } = useDelayedUploadToast();
   const { files, setFiles, conversation } = fileState;
   const filesRef = useRef(files);
   filesRef.current = files;
@@ -217,14 +217,14 @@ const useFileHandlingCore = (params: UseFileHandling | undefined, fileState: Fil
   }, [errors, debouncedDisplayToast]);
 
   /** Preparation runs server-side, so the chip's only window into it is this stage stream.
-   * A stage also stands the delay warning down: it proves the upload is alive, and the chip is
-   * now saying something specific ("Indexing…") where the toast only says "slower than usual". */
+   * Each stage restarts the slow-preparation notice: a large or scanned file can sit in one
+   * stage for minutes, and the user should hear that it is still working, not that it failed. */
   const handleUploadStage = useCallback(
     (fileId: string, stage: UploadStageName) => {
-      clearUploadTimer(fileId);
+      markUploadStage(fileId, stage);
       updateFileById(fileId, { preparationStage: stage });
     },
-    [updateFileById, clearUploadTimer],
+    [updateFileById, markUploadStage],
   );
 
   /** Last whole percent shown per file, so a fast stream of progress events re-renders at most 100 times. */

@@ -1,29 +1,29 @@
 import { memo, useCallback, useEffect, useRef } from 'react';
-import { MicOff } from 'lucide-react';
 import { useRecoilValue } from 'recoil';
-import {
-  IconButton,
-  useToastContext,
-  TooltipAnchor,
-  ListeningIcon,
-  Spinner,
-} from '@librechat/client';
+import { IconButton, useToastContext, TooltipAnchor, ListeningIcon } from '@librechat/client';
+import type { RefObject } from 'react';
+import useVoiceLevel, { VOICE_BAR_COUNT } from '~/hooks/Input/useVoiceLevel';
 import { useLocalize, useSpeechToText, useGetAudioSettings } from '~/hooks';
 import { globalAudioId, type TAskFunction } from '~/common';
 import { useChatFormContext } from '~/Providers';
+import { cn } from '~/utils';
 import store from '~/store';
 
 const isExternalSTT = (speechToTextEndpoint: string) => speechToTextEndpoint === 'external';
+const TRANSCRIBING_DOT_COUNT = 3;
 export default memo(function AudioRecorder({
   disabled,
   ask,
   methods,
   isSubmitting,
+  composerRef,
 }: {
   disabled: boolean;
   ask: TAskFunction;
   methods: ReturnType<typeof useChatFormContext>;
   isSubmitting: boolean;
+  /** The composer box that glows with the voice while recording */
+  composerRef?: RefObject<HTMLDivElement>;
 }) {
   const { setValue, reset, getValues } = methods;
   const localize = useLocalize();
@@ -84,10 +84,13 @@ export default memo(function AudioRecorder({
     [setValue, speechToTextEndpoint],
   );
 
-  const { isListening, isLoading, startRecording, stopRecording } = useSpeechToText(
+  const { isListening, isLoading, analyserRef, startRecording, stopRecording } = useSpeechToText(
     setText,
     onTranscriptionComplete,
   );
+
+  const barsRef = useRef<HTMLSpanElement>(null);
+  useVoiceLevel({ active: isListening === true, analyserRef, barsRef, composerRef });
 
   const handleStartRecording = useCallback(() => {
     existingTextRef.current = getValues('text') || '';
@@ -123,10 +126,30 @@ export default memo(function AudioRecorder({
 
   const renderIcon = () => {
     if (isListening === true) {
-      return <MicOff className="stroke-status-error" />;
+      return (
+        <span ref={barsRef} className="lc-voice-bars" aria-hidden="true">
+          {Array.from({ length: VOICE_BAR_COUNT }, (_, i) => (
+            <span key={i} className="bg-status-error" />
+          ))}
+        </span>
+      );
     }
     if (isLoading === true) {
-      return <Spinner className="stroke-text-secondary" />;
+      return (
+        <span className="lc-voice-transcribing" role="status">
+          <span className="sr-only">{localize('com_ui_transcribing')}</span>
+          <span className="lc-voice-wave" aria-hidden="true">
+            {Array.from({ length: VOICE_BAR_COUNT }, (_, i) => (
+              <span key={i} />
+            ))}
+          </span>
+          <span className="lc-voice-dots" aria-hidden="true">
+            {Array.from({ length: TRANSCRIBING_DOT_COUNT }, (_, i) => (
+              <span key={i} />
+            ))}
+          </span>
+        </span>
+      );
     }
     return <ListeningIcon className="stroke-text-secondary" />;
   };
@@ -144,7 +167,10 @@ export default memo(function AudioRecorder({
           label={localize('com_ui_use_micrphone')}
           onClick={isListening === true ? handleStopRecording : handleStartRecording}
           disabled={recorderDisabled}
-          className="p-1 hover:bg-surface-composer-hover"
+          className={cn(
+            'p-1 hover:bg-surface-composer-hover',
+            isListening === true && 'bg-status-error-subtle hover:bg-status-error-subtle',
+          )}
           aria-pressed={isListening}
         >
           {renderIcon()}

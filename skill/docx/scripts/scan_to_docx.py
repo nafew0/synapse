@@ -21,7 +21,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from elements_spec import PAGE_NUMBER, SHARED_BOX_SHARE, TEXT_TYPES, convert, looks_handwritten, reflowed, with_line_role  # noqa: E402
+from elements_spec import PAGE_NUMBER, SHARED_BOX_SHARE, TEXT_TYPES, convert, load_elements, looks_handwritten, reflowed, with_line_role  # noqa: E402
 from straighten import page_tilt, turn_about_center, word_direction  # noqa: E402
 
 RENDER_DPI = 150
@@ -134,6 +134,10 @@ def repair_pdf(source, qa):
 
 def render_pages(source, qa):
     """One image per page, in order. An image source is its own single page."""
+    if not Path(source).exists():
+        raise SystemExit(
+            f"{source} is not in /mnt/data: call read_document again, whose note names the copy it put there"
+        )
     if Path(source).suffix.lower() != ".pdf":
         return [Path(source)]
     stem = qa / "page"
@@ -1330,7 +1334,7 @@ def main(argv):
     qa.mkdir(parents=True, exist_ok=True)
 
     pages = render_pages(source, qa)
-    elements = json.loads(Path(elements_path).read_text(encoding="utf-8"))
+    elements = load_elements(elements_path)
     if Path(source).suffix.lower() == ".pdf":
         elements = with_digital_pages(elements, source)
     upright(elements, pages)
@@ -1365,6 +1369,10 @@ def main(argv):
     print(f"spec: {spec_path}")
     if missing:
         print("pictures left out, no position found: " + ", ".join(missing))
+    print(
+        "words and numbers: keep them as read; do not change any by reading the image (that turned a "
+        "correct 2026 into 2023). Tell the user to check numbers and handwriting."
+    )
     return result.returncode
 
 

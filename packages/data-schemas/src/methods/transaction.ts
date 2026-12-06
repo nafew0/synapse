@@ -1,6 +1,6 @@
 import type { FilterQuery, Model, Types } from 'mongoose';
+import type { ITransaction, TransactionService } from '~/schema/transaction';
 import type { IBalance, IBalanceUpdate, TransactionData } from '~/types';
-import type { ITransaction } from '~/schema/transaction';
 import { inferProviderKey } from '~/utils/transactions';
 import { getTenantId } from '~/config/tenantContext';
 import logger from '~/config/winston';
@@ -69,6 +69,8 @@ export interface OcrTransactionData {
   contentHash: string;
   profile: string;
   pricePerPageUsd: number;
+  /** What the vision model's calls on this read cost, added to the page price. */
+  visionCostUsd?: number;
   now?: Date;
 }
 
@@ -84,6 +86,8 @@ export interface TxData {
   context?: string;
   usageKind?: string;
   usageUnit?: 'tokens' | 'images' | 'seconds' | 'operations';
+  service?: TransactionService;
+  billable?: boolean;
   requestKey?: string;
   tokenType?: 'prompt' | 'completion' | 'credits';
   rawAmount?: number;
@@ -153,6 +157,7 @@ export function createTransactionMethods(
     filter: FilterQuery<ITransaction>,
   ) => Promise<import('mongodb').DeleteResult>;
   deleteBalances: (filter: FilterQuery<IBalance>) => Promise<import('mongodb').DeleteResult>;
+  createOcrTransaction: (data: OcrTransactionData) => Promise<void>;
   createTransaction: (_txData: TxData) => Promise<TransactionResult | undefined>;
   createAutoRefillTransaction: (txData: TxData) => Promise<
     | {
@@ -212,6 +217,9 @@ export function createTransactionMethods(
         : undefined;
     const requestKey = explicitRequestKey ?? derivedRequestKey;
 
+    const isModelRow = txData.tokenType === 'prompt' || txData.tokenType === 'completion';
+    const service = txData.service ?? (isModelRow ? 'openrouter' : undefined);
+
     return {
       providerKey,
       providerModelId,
@@ -219,6 +227,7 @@ export function createTransactionMethods(
       usageKind,
       usageUnit,
       requestKey,
+      ...(service ? { service } : {}),
     };
   }
 
@@ -753,9 +762,10 @@ export function createTransactionMethods(
     contentHash,
     profile,
     pricePerPageUsd,
+    visionCostUsd = 0,
     now = new Date(),
   }: OcrTransactionData): Promise<void> {
-    const costUsd = pages * pricePerPageUsd;
+    const costUsd = pages * pricePerPageUsd + visionCostUsd;
     const modelKey = `unstructured/parse-${profile}`;
     const day = now.toISOString().slice(0, 10);
     try {
@@ -765,6 +775,7 @@ export function createTransactionMethods(
         fileId,
         pages,
         costUsd,
+        ...(visionCostUsd > 0 ? { visionCostUsd } : {}),
         tokenType: 'credits',
         tokenValue: -Math.round(costUsd * OCR_CREDITS_PER_USD),
         context: 'ocr',
@@ -773,6 +784,8 @@ export function createTransactionMethods(
         model: modelKey,
         modelKey,
         providerKey: 'unstructured',
+        service: 'unstructured',
+        billable: true,
         requestKey: `ocr:${user}:${contentHash}:${day}`,
       });
     } catch (error) {
