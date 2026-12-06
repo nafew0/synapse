@@ -1,6 +1,6 @@
 import React from 'react';
 import { RecoilRoot } from 'recoil';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import AudioRecorder from '../AudioRecorder';
 import store from '~/store';
 
@@ -14,6 +14,7 @@ const mockStartSpeechRecordingBrowser = jest.fn();
 const mockStopSpeechRecordingBrowser = jest.fn();
 const mockStartSpeechRecordingExternal = jest.fn();
 const mockStopSpeechRecordingExternal = jest.fn();
+const mockCancelSpeechRecordingExternal = jest.fn();
 const mockSetValue = jest.fn();
 const mockReset = jest.fn();
 const mockGetValues = jest.fn(() => 'existing draft');
@@ -67,6 +68,7 @@ jest.mock('~/hooks/Input/useSpeechToTextExternal', () => ({
       isLoading: mockExternalIsLoading,
       externalStartRecording: mockStartSpeechRecordingExternal,
       externalStopRecording: mockStopSpeechRecordingExternal,
+      cancelRecording: mockCancelSpeechRecordingExternal,
     };
   },
 }));
@@ -100,23 +102,25 @@ const dispatchSpeechShortcut = () => {
   return event;
 };
 
-const renderRecorder = ({ disabled = false, initialized = true } = {}) =>
-  render(
-    <RecoilRoot initializeState={({ set }) => set(store.speechSettingsInitialized, initialized)}>
-      <AudioRecorder
-        disabled={disabled}
-        ask={mockAsk as never}
-        methods={
-          {
-            setValue: mockSetValue,
-            reset: mockReset,
-            getValues: mockGetValues,
-          } as never
-        }
-        isSubmitting={false}
-      />
-    </RecoilRoot>,
-  );
+const recorderTree = ({ disabled = false, initialized = true } = {}) => (
+  <RecoilRoot initializeState={({ set }) => set(store.speechSettingsInitialized, initialized)}>
+    <AudioRecorder
+      disabled={disabled}
+      ask={mockAsk as never}
+      methods={
+        {
+          setValue: mockSetValue,
+          reset: mockReset,
+          getValues: mockGetValues,
+        } as never
+      }
+      isSubmitting={false}
+    />
+  </RecoilRoot>
+);
+
+const renderRecorder = (options: { disabled?: boolean; initialized?: boolean } = {}) =>
+  render(recorderTree(options));
 
 describe('AudioRecorder speech shortcut', () => {
   beforeEach(() => {
@@ -187,7 +191,192 @@ describe('AudioRecorder speech shortcut', () => {
     const { container } = renderRecorder();
 
     expect(screen.getByRole('status')).toHaveTextContent('com_ui_transcribing');
-    expect(container.querySelectorAll('.lc-voice-wave > span')).toHaveLength(5);
-    expect(container.querySelectorAll('.lc-voice-dots > span')).toHaveLength(3);
+    expect(container.querySelectorAll('#audio-recorder .lc-voice-wave > span')).toHaveLength(5);
+    expect(container.querySelectorAll('#audio-recorder .lc-voice-dots > span')).toHaveLength(3);
+  });
+});
+
+describe('AudioRecorder press to talk', () => {
+  let now = 0;
+
+  /** jsdom has no PointerEvent, so pointer events would arrive without `button`. */
+  beforeAll(() => {
+    if (typeof window.PointerEvent === 'undefined') {
+      class TestPointerEvent extends MouseEvent {
+        pointerId: number;
+        constructor(type: string, init: PointerEventInit = {}) {
+          super(type, init);
+          this.pointerId = init.pointerId ?? 0;
+        }
+      }
+      window.PointerEvent = TestPointerEvent as typeof PointerEvent;
+    }
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockSpeechToTextEndpoint = 'browser';
+    mockBrowserIsListening = false;
+    now = 1_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  const micButton = () => screen.getByRole('button', { name: 'com_ui_use_micrphone' });
+
+  /** Presses the mic, lets the recorder report it is listening, and waits `heldMs` before letting go. */
+  const press = (heldMs: number) => {
+    const { rerender } = renderRecorder();
+    fireEvent.pointerDown(micButton(), { button: 0, pointerId: 1 });
+    mockBrowserIsListening = true;
+    rerender(recorderTree());
+    now += heldMs;
+    fireEvent.pointerUp(micButton(), { button: 0, pointerId: 1 });
+    fireEvent.click(micButton(), { detail: 1 });
+    return rerender;
+  };
+
+  it('records while held and stops on release', () => {
+    press(800);
+
+    expect(mockStartSpeechRecordingBrowser).toHaveBeenCalledTimes(1);
+    expect(mockStopSpeechRecordingBrowser).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps recording after a quick tap until the next tap', () => {
+    press(120);
+
+    expect(mockStartSpeechRecordingBrowser).toHaveBeenCalledTimes(1);
+    expect(mockStopSpeechRecordingBrowser).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(micButton(), { button: 0, pointerId: 1 });
+    expect(mockStopSpeechRecordingBrowser).toHaveBeenCalledTimes(1);
+  });
+
+  it('still starts and stops from the keyboard', () => {
+    const { rerender } = renderRecorder();
+    fireEvent.click(micButton(), { detail: 0 });
+    expect(mockStartSpeechRecordingBrowser).toHaveBeenCalledTimes(1);
+
+    mockBrowserIsListening = true;
+    rerender(recorderTree());
+    fireEvent.click(micButton(), { detail: 0 });
+    expect(mockStopSpeechRecordingBrowser).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('AudioRecorder cancel', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockSpeechToTextEndpoint = 'external';
+    mockExternalIsListening = false;
+    mockExternalIsLoading = false;
+  });
+
+  const cancelButton = () => screen.queryByRole('button', { name: 'com_ui_voice_cancel' });
+
+  it('shows no cancel button while idle', () => {
+    renderRecorder();
+    expect(cancelButton()).toBeNull();
+  });
+
+  it('cancels the recording instead of stopping it, so nothing is sent', () => {
+    mockExternalIsListening = true;
+    renderRecorder();
+
+    fireEvent.click(cancelButton() as HTMLElement);
+
+    expect(mockCancelSpeechRecordingExternal).toHaveBeenCalledTimes(1);
+    expect(mockStopSpeechRecordingExternal).not.toHaveBeenCalled();
+    expect(mockAsk).not.toHaveBeenCalled();
+  });
+
+  it('cancels a transcription in progress with Escape', () => {
+    mockExternalIsLoading = true;
+    renderRecorder();
+
+    expect(cancelButton()).not.toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    });
+
+    expect(mockCancelSpeechRecordingExternal).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves Escape alone when nothing is recording', () => {
+    renderRecorder();
+    const event = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    act(() => {
+      window.dispatchEvent(event);
+    });
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(mockCancelSpeechRecordingExternal).not.toHaveBeenCalled();
+  });
+
+  it('offers no cancel for the browser engine', () => {
+    mockSpeechToTextEndpoint = 'browser';
+    mockBrowserIsListening = true;
+    renderRecorder();
+    mockBrowserIsListening = false;
+
+    expect(cancelButton()).toBeNull();
+  });
+});
+
+describe('AudioRecorder status and stop-and-send', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockSpeechToTextEndpoint = 'external';
+    mockExternalIsListening = false;
+    mockExternalIsLoading = false;
+  });
+
+  const statusTree = (
+    onStatusChange: (status: string) => void,
+    voiceRef: { current: { stopAndSend: () => void } | null },
+  ) => (
+    <RecoilRoot initializeState={({ set }) => set(store.speechSettingsInitialized, true)}>
+      <AudioRecorder
+        disabled={false}
+        ask={mockAsk as never}
+        methods={{ setValue: mockSetValue, reset: mockReset, getValues: mockGetValues } as never}
+        isSubmitting={false}
+        voiceRef={voiceRef}
+        onStatusChange={onStatusChange}
+      />
+    </RecoilRoot>
+  );
+
+  it('says Listening with a timer while recording, then Transcribing', () => {
+    const onStatusChange = jest.fn();
+    const voiceRef = { current: null };
+    mockExternalIsListening = true;
+    const { rerender } = render(statusTree(onStatusChange, voiceRef));
+
+    expect(screen.getByText('com_ui_voice_listening')).toBeInTheDocument();
+    expect(screen.getByText('0:00')).toBeInTheDocument();
+    expect(onStatusChange).toHaveBeenLastCalledWith('listening');
+
+    mockExternalIsListening = false;
+    mockExternalIsLoading = true;
+    rerender(statusTree(onStatusChange, voiceRef));
+
+    expect(screen.queryByText('com_ui_voice_listening')).toBeNull();
+    expect(screen.getByText('com_ui_voice_transcribing')).toBeInTheDocument();
+    expect(onStatusChange).toHaveBeenLastCalledWith('transcribing');
+  });
+
+  it('lets the send button stop the recording and send it once transcribed', () => {
+    const voiceRef: { current: { stopAndSend: () => void } | null } = { current: null };
+    mockExternalIsListening = true;
+    render(statusTree(jest.fn(), voiceRef));
+
+    act(() => voiceRef.current?.stopAndSend());
+
+    expect(mockStopSpeechRecordingExternal).toHaveBeenCalledWith({ send: true });
   });
 });

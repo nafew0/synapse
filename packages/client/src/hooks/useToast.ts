@@ -7,7 +7,7 @@ import { NotificationSeverity } from '~/common';
 export default function useToast(showDelay = 100): {
   toast: ToastState;
   onOpenChange: (open: boolean) => void;
-  showToast: ({ message, severity, showIcon, duration, status, action }: TShowToast) => void;
+  showToast: ({ message, severity, showIcon, duration, status, action, tone }: TShowToast) => void;
 } {
   const [toast, setToast] = useAtom(toastState);
   const showTimerRef = useRef<number | null>(null);
@@ -31,6 +31,7 @@ export default function useToast(showDelay = 100): {
     duration = 3000, // default duration for the toast to be visible
     status,
     action,
+    tone = 'solid',
   }: TShowToast): void => {
     // Clear existing timeouts
     if (showTimerRef.current !== null) {
@@ -49,6 +50,7 @@ export default function useToast(showDelay = 100): {
         showIcon,
         action,
         duration,
+        tone,
       });
       if (!Number.isFinite(duration)) {
         return;
