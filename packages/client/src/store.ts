@@ -1,5 +1,5 @@
 import { atom, PrimitiveAtom } from 'jotai';
-import type { TToastAction } from '~/common';
+import type { TToastAction, TToastTone } from '~/common';
 import { NotificationSeverity } from '~/common';
 
 export const chatDirectionAtom: PrimitiveAtom<string> & {
@@ -16,6 +16,7 @@ export type ToastState = {
   showIcon: boolean;
   action?: TToastAction;
   duration?: number;
+  tone?: TToastTone;
 };
 
 export const toastState: PrimitiveAtom<ToastState> & {

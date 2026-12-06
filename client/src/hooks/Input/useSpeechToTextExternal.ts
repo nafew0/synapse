@@ -2,7 +2,8 @@ import { useState, useRef } from 'react';
 import { useRecoilState } from 'recoil';
 import { useToastContext } from '@librechat/client';
 import { useSpeechToTextMutation } from '~/data-provider';
-import useErrorToast from '~/hooks/useErrorToast';
+import { getErrorInfo, getErrorMessage, recordError } from '~/utils/errors';
+import type { TranslationKeys } from '~/hooks/useLocalize';
 import { useLocalize } from '~/hooks';
 import store from '~/store';
 
@@ -42,7 +43,6 @@ const useSpeechToTextExternal = (
 ) => {
   const localize = useLocalize();
   const { showToast } = useToastContext();
-  const showErrorToast = useErrorToast();
   const audioStream = useRef<MediaStream | null>(null);
   const animationFrameIdRef = useRef<number | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -50,6 +50,15 @@ const useSpeechToTextExternal = (
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
 
   const audioChunksRef = useRef<Blob[]>([]);
+  const discardRecordingRef = useRef(false);
+  /** Set when the user stops with the send button: the text is sent as soon as it arrives */
+  const sendWhenTranscribedRef = useRef(false);
+  const pendingRequestRef = useRef<FormData | null>(null);
+  const cancelledRequestsRef = useRef(new WeakSet<FormData>());
+  /** The last recording that failed to transcribe, kept so "Try again" can resend it */
+  const failedRecordingRef = useRef<{ formData: FormData; send: boolean } | null>(null);
+  const startRecordingRef = useRef<() => void>(() => undefined);
+  const retryTranscriptionRef = useRef<() => void>(() => undefined);
   const [isListening, setIsListening] = useState(false);
   const [isRequestBeingMade, setIsRequestBeingMade] = useState(false);
   const [audioMimeType, setAudioMimeType] = useState<string>(() => getBestSupportedMimeType());
@@ -60,20 +69,54 @@ const useSpeechToTextExternal = (
   const [speechToText] = useRecoilState<boolean>(store.speechToText);
   const [autoTranscribeAudio] = useRecoilState<boolean>(store.autoTranscribeAudio);
 
+  /** A calm warning with a button to try again, instead of a red error bar */
+  const showRetryWarning = (
+    message: string,
+    retry: () => void,
+    actionKey: TranslationKeys = 'com_ui_try_again',
+  ) => {
+    showToast({
+      message,
+      status: 'warning',
+      tone: 'soft',
+      duration: 6000,
+      action: { label: localize(actionKey), onClick: retry },
+    });
+  };
+
   const { mutate: processAudio, isLoading: isProcessing } = useSpeechToTextMutation({
-    onSuccess: (data) => {
+    onSuccess: (data, formData) => {
+      if (cancelledRequestsRef.current.has(formData)) {
+        return;
+      }
+      pendingRequestRef.current = null;
+      failedRecordingRef.current = null;
       const extractedText = data.text;
+      const sendNow = sendWhenTranscribedRef.current;
+      sendWhenTranscribedRef.current = false;
       setText(extractedText);
       setIsRequestBeingMade(false);
 
-      if (autoSendText > -1 && speechToText && extractedText.length > 0) {
-        setTimeout(() => {
-          onTranscriptionComplete(extractedText);
-        }, autoSendText * 1000);
+      if ((sendNow || autoSendText > -1) && speechToText && extractedText.length > 0) {
+        setTimeout(
+          () => {
+            onTranscriptionComplete(extractedText);
+          },
+          sendNow ? 0 : autoSendText * 1000,
+        );
       }
     },
-    onError: (error: unknown) => {
-      showErrorToast(error, 'com_nav_stt_process_error');
+    onError: (error: unknown, formData) => {
+      if (cancelledRequestsRef.current.has(formData)) {
+        return;
+      }
+      pendingRequestRef.current = null;
+      failedRecordingRef.current = { formData, send: sendWhenTranscribedRef.current };
+      sendWhenTranscribedRef.current = false;
+      recordError(getErrorInfo(error));
+      showRetryWarning(getErrorMessage(error, localize, 'com_nav_stt_process_error'), () =>
+        retryTranscriptionRef.current(),
+      );
       setIsRequestBeingMade(false);
     },
   });
@@ -109,6 +152,12 @@ const useSpeechToTextExternal = (
   };
 
   const handleStop = () => {
+    if (discardRecordingRef.current) {
+      discardRecordingRef.current = false;
+      audioChunksRef.current = [];
+      cleanup();
+      return;
+    }
     if (audioChunksRef.current.length > 0) {
       const audioBlob = new Blob(audioChunksRef.current, { type: audioMimeType });
       const fileExtension = getFileExtension(audioMimeType);
@@ -122,9 +171,14 @@ const useSpeechToTextExternal = (
       }
       setIsRequestBeingMade(true);
       cleanup();
+      pendingRequestRef.current = formData;
       processAudio(formData);
     } else {
-      showToast({ message: localize('com_nav_stt_too_short'), status: 'warning' });
+      showRetryWarning(
+        localize('com_nav_stt_too_short'),
+        () => startRecordingRef.current(),
+        'com_nav_stt_record_again',
+      );
     }
   };
 
@@ -197,7 +251,7 @@ const useSpeechToTextExternal = (
         setAudioMimeType(bestMimeType);
 
         mediaRecorderRef.current = new MediaRecorder(audioStream.current, {
-          mimeType: audioMimeType,
+          mimeType: bestMimeType,
         });
         mediaRecorderRef.current.addEventListener('dataavailable', (event: BlobEvent) => {
           audioChunksRef.current.push(event.data);
@@ -211,10 +265,14 @@ const useSpeechToTextExternal = (
         setIsListening(true);
       } catch (error) {
         console.error('[useSpeechToTextExternal] Failed to start recording', error);
-        showToast({ message: localize('com_nav_stt_start_error'), status: 'error' });
+        audioStream.current?.getTracks().forEach((track) => track.stop());
+        audioStream.current = null;
+        showRetryWarning(localize('com_nav_stt_start_error'), () => startRecordingRef.current());
       }
     } else {
-      showToast({ message: localize('com_nav_stt_permission_denied'), status: 'error' });
+      showRetryWarning(localize('com_nav_stt_permission_denied'), () =>
+        startRecordingRef.current(),
+      );
     }
   };
 
@@ -255,21 +313,58 @@ const useSpeechToTextExternal = (
     startRecording();
   };
 
-  const externalStopRecording = () => {
+  /** `send` stops the recording and sends the message once the text arrives */
+  const externalStopRecording = ({ send = false }: { send?: boolean } = {}) => {
     if (!isListening) {
       showToast({ message: localize('com_nav_stt_not_listening'), status: 'warning' });
       return;
     }
 
+    sendWhenTranscribedRef.current = send;
     stopRecording();
   };
+
+  /** Throws the recording away, or ignores the transcription already on its way. Nothing is sent. */
+  const cancelRecording = () => {
+    sendWhenTranscribedRef.current = false;
+    failedRecordingRef.current = null;
+    if (isListening) {
+      discardRecordingRef.current = true;
+      stopRecording();
+      return;
+    }
+    const pending = pendingRequestRef.current;
+    if (!pending) {
+      return;
+    }
+    cancelledRequestsRef.current.add(pending);
+    pendingRequestRef.current = null;
+    setIsRequestBeingMade(false);
+  };
+
+  /** Resends the recording that failed, so the user does not have to speak again */
+  const retryTranscription = () => {
+    const failed = failedRecordingRef.current;
+    if (!failed || pendingRequestRef.current) {
+      return;
+    }
+    failedRecordingRef.current = null;
+    sendWhenTranscribedRef.current = failed.send;
+    pendingRequestRef.current = failed.formData;
+    setIsRequestBeingMade(true);
+    processAudio(failed.formData);
+  };
+
+  startRecordingRef.current = externalStartRecording;
+  retryTranscriptionRef.current = retryTranscription;
 
   return {
     isListening,
     analyserRef,
+    cancelRecording,
     externalStopRecording,
     externalStartRecording,
-    isLoading: isProcessing,
+    isLoading: isProcessing && isRequestBeingMade,
   };
 };
 
