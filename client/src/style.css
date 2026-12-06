@@ -598,11 +598,30 @@ html:not(.dark) .lc-auth-network-background-light { filter: invert(1) grayscale(
 .lc-voice-bars:not([data-live]) > span:nth-child(2), .lc-voice-bars:not([data-live]) > span:nth-child(4) { animation-delay: -0.35s; }
 .lc-voice-bars:not([data-live]) > span:nth-child(3) { animation-delay: -0.7s; }
 @keyframes lc-voice-idle { 0%, 100% { transform: scaleY(0.3); } 50% { transform: scaleY(0.85); } }
+/* Transcribing: the bars roll in a wave, then fold into bouncing dots until the text arrives (replaces the spinner). */
+.lc-voice-transcribing { display: grid; place-items: center; width: 24px; height: 20px; }
+.lc-voice-transcribing > [aria-hidden] { grid-area: 1 / 1; display: flex; align-items: center; }
+.lc-voice-wave { gap: 2.5px; height: 20px; animation: lc-voice-fold 220ms ease-in 900ms forwards; }
+.lc-voice-wave > span { width: 3px; height: 18px; border-radius: 9999px; background: rgb(var(--status-success)); transform: scaleY(0.25); animation: lc-voice-wave 640ms ease-in-out infinite; }
+.lc-voice-wave > span:nth-child(2) { animation-delay: 80ms; }
+.lc-voice-wave > span:nth-child(3) { animation-delay: 160ms; }
+.lc-voice-wave > span:nth-child(4) { animation-delay: 240ms; }
+.lc-voice-wave > span:nth-child(5) { animation-delay: 320ms; }
+.lc-voice-dots { gap: 3px; opacity: 0; animation: lc-voice-unfold 220ms ease-out 1000ms forwards; }
+.lc-voice-dots > span { width: 4px; height: 4px; border-radius: 9999px; background: rgb(var(--status-success)); animation: lc-voice-dot 1s ease-in-out infinite; }
+.lc-voice-dots > span:nth-child(2) { animation-delay: 150ms; }
+.lc-voice-dots > span:nth-child(3) { animation-delay: 300ms; }
+@keyframes lc-voice-wave { 0%, 100% { transform: scaleY(0.25); } 40% { transform: scaleY(0.95); } }
+@keyframes lc-voice-fold { to { opacity: 0; transform: scaleY(0.15); } }
+@keyframes lc-voice-unfold { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: scale(1); } }
+@keyframes lc-voice-dot { 0%, 100% { transform: translateY(0); opacity: 0.45; } 40% { transform: translateY(-4px); opacity: 1; } }
 .lc-composer[data-recording] { box-shadow: 0 0 calc(6px + var(--lc-voice-level, 0) * 26px) calc(var(--lc-voice-level, 0) * 4px) color-mix(in srgb, var(--lc-action-background) calc(14% + var(--lc-voice-level, 0) * 30%), transparent); }
 .lc-composer[data-recording]::before { opacity: 1; padding: calc(1.5px + var(--lc-voice-level, 0) * 1.5px); background: conic-gradient(from var(--lc-orbit-angle), rgb(var(--status-error)), var(--lc-action-background) 40%, #328a8a 70%, rgb(var(--status-error))); animation: lc-orbit 5s linear infinite; }
 @media (prefers-reduced-motion: reduce) {
   .lc-voice-bars > span, .lc-voice-bars:not([data-live]) > span { animation: none; transition: none; transform: scaleY(0.6); }
   .lc-composer[data-recording]::before { animation: none; }
+  .lc-voice-wave { display: none !important; }
+  .lc-voice-dots, .lc-voice-dots > span { animation: none; opacity: 1; }
 }
 .dark .lc-model-pill { background: var(--lc-model-pill-background); border-color: #30363a; box-shadow: none; }
 .dark .lc-footer { color: rgb(var(--lc-footer-body)); }
