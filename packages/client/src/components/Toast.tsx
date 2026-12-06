@@ -1,13 +1,27 @@
-import { X } from 'lucide-react';
+import { X, RotateCcw, AlertTriangle } from 'lucide-react';
 import { JSX } from 'react/jsx-runtime';
 import * as RadixToast from '@radix-ui/react-toast';
 import { useToast, useLocalize } from '~/hooks';
 import { NotificationSeverity } from '~/common';
+import { cn } from '~/utils';
 
 export function Toast(): JSX.Element {
   const localize = useLocalize();
   const { toast, onOpenChange } = useToast();
   const persistent = toast.duration !== undefined && !Number.isFinite(toast.duration);
+  const soft = toast.tone === 'soft';
+  const softClassName = {
+    [NotificationSeverity.INFO]: 'border-status-info-border bg-status-info-subtle',
+    [NotificationSeverity.SUCCESS]: 'border-status-success-border bg-status-success-subtle',
+    [NotificationSeverity.WARNING]: 'border-status-warning-border bg-status-warning-subtle',
+    [NotificationSeverity.ERROR]: 'border-status-error-border bg-status-error-subtle',
+  };
+  const softIconClassName = {
+    [NotificationSeverity.INFO]: 'text-status-info',
+    [NotificationSeverity.SUCCESS]: 'text-status-success',
+    [NotificationSeverity.WARNING]: 'text-status-warning',
+    [NotificationSeverity.ERROR]: 'text-status-error',
+  };
   const severityClassName = {
     [NotificationSeverity.INFO]: 'border-status-info-strong bg-status-info-strong',
     [NotificationSeverity.SUCCESS]: 'border-status-success-strong bg-status-success-strong',
@@ -28,11 +42,20 @@ export function Toast(): JSX.Element {
     >
       <div className="w-full p-1 text-center md:w-auto md:text-justify">
         <div
-          className={`alert-root pointer-events-auto inline-flex flex-row gap-2 rounded-md border px-3 py-2 font-bold text-text-on-status ${
-            severityClassName[toast.severity]
-          }`}
+          className={cn(
+            'alert-root pointer-events-auto inline-flex flex-row gap-2 border',
+            soft
+              ? `items-center rounded-xl py-2 pe-2 ps-3 text-sm text-text-primary shadow-lg ${softClassName[toast.severity]}`
+              : `rounded-md px-3 py-2 font-bold text-text-on-status ${severityClassName[toast.severity]}`,
+          )}
         >
-          {toast.showIcon && (
+          {toast.showIcon && soft && (
+            <AlertTriangle
+              className={cn('icon-sm shrink-0', softIconClassName[toast.severity])}
+              aria-hidden="true"
+            />
+          )}
+          {toast.showIcon && !soft && (
             <div className="mt-1 flex-shrink-0 flex-grow-0">
               <svg
                 stroke="currentColor"
@@ -60,13 +83,19 @@ export function Toast(): JSX.Element {
               <button
                 type="button"
                 onClick={toast.action.onClick}
-                className="ml-1 shrink-0 self-center rounded border border-current px-2 py-0.5 text-xs font-semibold underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-current"
+                className={cn(
+                  'shrink-0 self-center focus:outline-none focus-visible:ring-2',
+                  soft
+                    ? 'inline-flex items-center gap-1.5 rounded-full border border-border-medium bg-surface-primary px-3 py-1 text-xs font-semibold text-text-primary hover:bg-surface-hover focus-visible:ring-ring-primary'
+                    : 'ml-1 rounded border border-current px-2 py-0.5 text-xs font-semibold underline-offset-2 hover:underline focus-visible:ring-current',
+                )}
               >
+                {soft && <RotateCcw className="size-3.5" aria-hidden="true" />}
                 {toast.action.label}
               </button>
             </RadixToast.Action>
           )}
-          {persistent && (
+          {(persistent || soft) && (
             <RadixToast.Close
               aria-label={localize('com_ui_close')}
               className="shrink-0 self-center rounded p-0.5 opacity-80 hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-current"

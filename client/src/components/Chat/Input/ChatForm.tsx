@@ -6,6 +6,7 @@ import { Constants, isAssistantsEndpoint, isAgentsEndpoint } from 'librechat-dat
 import type { TChatProject, TMessage, TConversation } from 'librechat-data-provider';
 import type { ExtendedFile, FileSetter, ConvoGenerator } from '~/common';
 import type { QueuedMessageContext } from '~/hooks/Chat/useSteering';
+import type { VoiceControl, VoiceStatus } from './AudioRecorder';
 import {
   useTextarea,
   useAutoSave,
@@ -85,6 +86,9 @@ const ChatForm = memo(function ChatForm({
   const submitButtonRef = useRef<HTMLButtonElement>(null);
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
+  const voiceRef = useRef<VoiceControl | null>(null);
+  const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>('idle');
+  const handleVoiceSend = useCallback(() => voiceRef.current?.stopAndSend(), []);
   useFocusChatEffect(textAreaRef);
   const localize = useLocalize();
 
@@ -693,6 +697,8 @@ const ChatForm = memo(function ChatForm({
                     disabled={disableInputs || isNotAppendable}
                     isSubmitting={isSubmitting}
                     composerRef={composerRef}
+                    voiceRef={voiceRef}
+                    onStatusChange={setVoiceStatus}
                   />
                 )}
                 {/* Synapse Browser: hands the typed task to the extension, which opens it in a new tab. */}
@@ -724,7 +730,9 @@ const ChatForm = memo(function ChatForm({
                           ref={submitButtonRef}
                           control={methods.control}
                           fileCount={submittableFileCount}
+                          onVoiceSend={voiceStatus === 'listening' ? handleVoiceSend : undefined}
                           disabled={
+                            voiceStatus === 'transcribing' ||
                             filesLoading ||
                             disableInputs ||
                             isNotAppendable ||

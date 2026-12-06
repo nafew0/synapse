@@ -615,13 +615,18 @@ html:not(.dark) .lc-auth-network-background-light { filter: invert(1) grayscale(
 @keyframes lc-voice-fold { to { opacity: 0; transform: scaleY(0.15); } }
 @keyframes lc-voice-unfold { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: scale(1); } }
 @keyframes lc-voice-dot { 0%, 100% { transform: translateY(0); opacity: 0.45; } 40% { transform: translateY(-4px); opacity: 1; } }
+/* Words beside the mic: "Listening… 0:07" with a blinking dot, then "Transcribing…" with the same dots as the mic. */
+.lc-voice-status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; white-space: nowrap; margin-inline-end: 6px; }
+.lc-voice-status-dot { width: 7px; height: 7px; border-radius: 9999px; animation: lc-voice-blink 1.2s ease-in-out infinite; }
+.lc-voice-status .lc-voice-dots { display: inline-flex; align-items: center; opacity: 1; animation: none; }
+@keyframes lc-voice-blink { 50% { opacity: 0.3; } }
 .lc-composer[data-recording] { box-shadow: 0 0 calc(6px + var(--lc-voice-level, 0) * 26px) calc(var(--lc-voice-level, 0) * 4px) color-mix(in srgb, var(--lc-action-background) calc(14% + var(--lc-voice-level, 0) * 30%), transparent); }
 .lc-composer[data-recording]::before { opacity: 1; padding: calc(1.5px + var(--lc-voice-level, 0) * 1.5px); background: conic-gradient(from var(--lc-orbit-angle), rgb(var(--status-error)), var(--lc-action-background) 40%, #328a8a 70%, rgb(var(--status-error))); animation: lc-orbit 5s linear infinite; }
 @media (prefers-reduced-motion: reduce) {
   .lc-voice-bars > span, .lc-voice-bars:not([data-live]) > span { animation: none; transition: none; transform: scaleY(0.6); }
   .lc-composer[data-recording]::before { animation: none; }
   .lc-voice-wave { display: none !important; }
-  .lc-voice-dots, .lc-voice-dots > span { animation: none; opacity: 1; }
+  .lc-voice-dots, .lc-voice-dots > span, .lc-voice-status-dot { animation: none; opacity: 1; }
 }
 .dark .lc-model-pill { background: var(--lc-model-pill-background); border-color: #30363a; box-shadow: none; }
 .dark .lc-footer { color: rgb(var(--lc-footer-body)); }
