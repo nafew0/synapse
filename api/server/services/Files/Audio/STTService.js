@@ -11,6 +11,7 @@ const {
   applySSRFSafeAgentIfDirect,
   getVoiceCharge,
   recordVoiceCharge,
+  toPublicErrorBody,
 } = require('@librechat/api');
 const { extractEnvVariable, STTProviders } = require('librechat-data-provider');
 const { getAppConfig } = require('~/server/services/Config');
@@ -394,8 +395,13 @@ class STTService {
       );
       res.json({ text });
     } catch (error) {
-      logAxiosError({ message: 'An error occurred while processing the audio:', error });
-      res.sendStatus(500);
+      res.status(500).json(
+        toPublicErrorBody(error, {
+          requestId: req.requestId,
+          userId: req.user?.id,
+          route: req.originalUrl?.split('?')[0],
+        }),
+      );
     } finally {
       try {
         await fs.unlink(req.file.path);

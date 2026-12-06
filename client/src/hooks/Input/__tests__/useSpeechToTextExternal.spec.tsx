@@ -176,6 +176,27 @@ describe('useSpeechToTextExternal cancel', () => {
     await waitFor(() => expect(setText).toHaveBeenCalledWith('আজকের মিটিং কখন?'));
   });
 
+  it('says voice input is unavailable when the provider refuses, not that the recording failed', async () => {
+    mockSpeechToText.mockImplementationOnce(() =>
+      Promise.reject({
+        response: { status: 500, data: { code: 'model_unavailable', requestId: 'req-1' } },
+      }),
+    );
+    const { result } = await startListening();
+
+    act(() => result.current.externalStopRecording());
+
+    await waitFor(() =>
+      expect(mockShowToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'com_nav_stt_unavailable',
+          status: 'warning',
+          action: expect.objectContaining({ label: 'com_ui_try_again' }),
+        }),
+      ),
+    );
+  });
+
   it('offers to start the microphone again when it is blocked', async () => {
     Object.defineProperty(navigator, 'mediaDevices', {
       configurable: true,

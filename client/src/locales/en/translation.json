@@ -734,6 +734,7 @@
   "com_nav_stt_record_again": "Record again",
   "com_nav_stt_request_pending": "A transcription is already in progress. Please wait.",
   "com_nav_stt_start_error": "The microphone didn't start.",
+  "com_nav_stt_unavailable": "Voice input isn't working right now. Try again in a little while, or type your message.",
   "com_nav_stt_too_short": "That was too short to hear. Hold or tap the mic and speak a little longer.",
   "com_nav_text_to_speech": "Text to Speech",
   "com_nav_theme": "Theme",

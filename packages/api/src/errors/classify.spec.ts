@@ -97,6 +97,23 @@ describe('classifyError', () => {
     expect(classifyError(error)).toBe(PublicErrorCodes.SERVICE_UNAVAILABLE);
   });
 
+  it('maps an OpenRouter out-of-credit 402 (speech to text) to model_unavailable', () => {
+    const error = new AxiosError(
+      'Request failed with status code 402',
+      AxiosError.ERR_BAD_REQUEST,
+      undefined,
+      undefined,
+      {
+        status: 402,
+        statusText: 'Payment Required',
+        data: { error: { message: 'This request requires more credits', code: 402 } },
+        headers: {},
+        config: { headers: new axios.AxiosHeaders() },
+      },
+    );
+    expect(classifyError(error)).toBe(PublicErrorCodes.MODEL_UNAVAILABLE);
+  });
+
   it('maps an axios 404 from an internal service to not_found', () => {
     const error = new AxiosError(
       'Request failed with status code 404 (http://rag_api:8000/documents/abc)',
