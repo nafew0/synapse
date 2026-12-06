@@ -2,13 +2,20 @@
 jest.mock('axios');
 jest.mock('form-data');
 jest.mock('https-proxy-agent');
-jest.mock('@librechat/data-schemas', () => ({ logger: { warn: jest.fn(), error: jest.fn() } }));
+jest.mock('@librechat/data-schemas', () => ({
+  logger: { warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
+}));
 jest.mock('@librechat/api', () => ({
   genAzureEndpoint: jest.fn(),
   logAxiosError: jest.fn(),
   applyAxiosProxyConfig: jest.fn(),
   applySSRFSafeAgentIfDirect: jest.fn(),
   resolveConfigSecret: (value) => value,
+  getVoiceCharge: jest.fn(),
+  toPublicErrorBody: jest.fn((error, ctx) => ({
+    code: 'model_unavailable',
+    requestId: ctx.requestId,
+  })),
 }));
 jest.mock('librechat-data-provider', () => ({
   extractEnvVariable: jest.fn(),
@@ -218,5 +225,40 @@ describe('STTService.sttRequest language fallback', () => {
       serverError,
     );
     expect(axios.post).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('STTService.processSpeechToText provider failure', () => {
+  const fs = require('fs').promises;
+  const { toPublicErrorBody } = require('@librechat/api');
+
+  it('answers with a public error code instead of a bare 500', async () => {
+    jest.spyOn(fs, 'readFile').mockResolvedValue(Buffer.from('audio'));
+    jest.spyOn(fs, 'unlink').mockResolvedValue();
+    const service = new STTService();
+    const outOfCredit = Object.assign(new Error('Request failed with status code 402'), {
+      response: { status: 402 },
+    });
+    jest.spyOn(service, 'getProviderSchema').mockResolvedValue(['openai', {}, []]);
+    jest.spyOn(service, 'sttRequest').mockRejectedValue(outOfCredit);
+    const json = jest.fn();
+    const res = { status: jest.fn(() => ({ json })) };
+    const req = {
+      requestId: 'req-1',
+      user: { id: 'u1' },
+      originalUrl: '/api/files/speech/stt',
+      body: {},
+      file: { path: '/tmp/a.webm', originalname: 'a.webm', mimetype: 'audio/webm', size: 5 },
+    };
+
+    await service.processSpeechToText(req, res);
+
+    expect(toPublicErrorBody).toHaveBeenCalledWith(outOfCredit, {
+      requestId: 'req-1',
+      userId: 'u1',
+      route: '/api/files/speech/stt',
+    });
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(json).toHaveBeenCalledWith({ code: 'model_unavailable', requestId: 'req-1' });
   });
 });
