@@ -1,9 +1,11 @@
-import { QueryKeys, dataService } from 'librechat-data-provider';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { QueryKeys, MutationKeys, dataService } from 'librechat-data-provider';
 import type {
   TSkill,
   TSkillFile,
   TCreateSkill,
+  TSkillDraft,
+  TGenerateSkillDraft,
   TUpdateSkillVariables,
   TUpdateSkillResponse,
   TDeleteSkillResponse,
@@ -19,6 +21,7 @@ import type {
   UploadSkillFileOptions,
   ImportSkillOptions,
   DeleteSkillFileOptions,
+  GenerateSkillDraftOptions,
 } from 'librechat-data-provider';
 import type { InfiniteData, QueryKey, UseMutationResult } from '@tanstack/react-query';
 
@@ -140,6 +143,16 @@ export const useCreateSkillMutation = (
     },
   });
 };
+
+/** Draft a skill from a prompt. Writes no cache: nothing is saved until the user creates it. */
+export const useGenerateSkillDraftMutation = (
+  options?: GenerateSkillDraftOptions,
+): UseMutationResult<TSkillDraft, unknown, TGenerateSkillDraft> =>
+  useMutation({
+    mutationKey: [MutationKeys.generateSkillDraft],
+    mutationFn: (payload: TGenerateSkillDraft) => dataService.generateSkillDraft(payload),
+    ...options,
+  });
 
 /**
  * Import a skill from a .md, .zip, or .skill file. On success, writes the

@@ -1,4 +1,6 @@
 export * from './binary';
+export * from './builder';
+export * from './generate';
 export * from './handlers';
 export * from './import';
 export * from './path';

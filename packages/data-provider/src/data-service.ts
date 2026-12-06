@@ -1,12 +1,12 @@
 import type { AxiosResponse } from 'axios';
 import type { TInsightsAccessResponse, TInsightsParams, TInsightsResponse } from './types/insights';
+import type { UploadStageHandler, UploadProgressHandler } from './upload';
 import type { TIssueReportRequest } from './errors';
 import type { TFileConfig } from './file-config';
 import type * as t from './types';
+import { uploadEventStream, getUploadConfig } from './upload';
 import * as permissions from './accessPermissions';
 import * as endpoints from './api-endpoints';
-import { uploadEventStream, getUploadConfig } from './upload';
-import type { UploadStageHandler, UploadProgressHandler } from './upload';
 import * as mcp from './types/mcpServers';
 import * as a from './types/assistants';
 import * as m from './types/mutations';
@@ -1088,6 +1088,10 @@ export function getSkill(id: string): Promise<sk.TSkill> {
 
 export function createSkill(payload: sk.TCreateSkill): Promise<sk.TSkill> {
   return request.post(endpoints.skills(), payload);
+}
+
+export function generateSkillDraft(payload: sk.TGenerateSkillDraft): Promise<sk.TSkillDraft> {
+  return request.post(endpoints.generateSkill(), payload);
 }
 
 export function updateSkill(variables: sk.TUpdateSkillVariables): Promise<sk.TUpdateSkillResponse> {

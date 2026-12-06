@@ -623,6 +623,13 @@ endpoints:
     # raise their own limit (recursion_limit in config/phase-one-office-agents.yaml);
     # every other agent keeps the 50-step default.
     maxRecursionLimit: 150
+    # Skills → + → Generate with AI drafts a SKILL.md from a description. Remove `builder`
+    # to hide the option. Each draft is one capped call (about 4k output tokens), billed
+    # to the user like a title.
+    skills:
+      builder:
+        endpoint: OpenRouter
+        model: openai/gpt-6-luna
     capabilities:
       - 'subagents'
       - 'execute_code'

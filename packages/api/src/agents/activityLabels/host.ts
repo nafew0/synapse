@@ -274,6 +274,110 @@ export function resolveReasoningLabelConfig(
   };
 }
 
+/** Inputs for {@link buildSideCallClientOptions}. */
+export interface SideCallOptionsParams {
+  endpoint: string;
+  model?: string;
+  provider: Providers;
+  llmConfig?: ClientOptions;
+  configOptions?: OpenAIConfiguration;
+  /** Output cap that replaces the stripped primary-generation caps. */
+  maxOutputTokens: number;
+}
+
+/** Client options for a side call (labels, skill drafts) that runs a different, capped model than the primary generation. */
+export function buildSideCallClientOptions(params: SideCallOptionsParams): {
+  provider: Providers;
+  clientOptions: MaybeAzureConfig & {
+    clientOptions?: { defaultHeaders?: unknown };
+    modelKwargs?: Record<string, unknown>;
+  };
+} {
+  const llmConfig = params.llmConfig as MaybeAzureConfig | undefined;
+  const { endpoint, model, maxOutputTokens } = params;
+  let provider = params.provider;
+  if (endpoint === EModelEndpoint.azureOpenAI && llmConfig?.azureOpenAIApiInstanceName == null) {
+    provider = Providers.OPENAI;
+  } else if (
+    endpoint === EModelEndpoint.azureOpenAI &&
+    llmConfig?.azureOpenAIApiInstanceName != null &&
+    provider !== Providers.AZURE
+  ) {
+    provider = Providers.AZURE;
+  }
+  /** Sanitized copy, exactly like the title path: the label often runs a
+   *  DIFFERENT (cheaper) model than the primary generation, so
+   *  primary-generation options must not ride along. `omitTitleOptions`
+   *  drops thinking/streaming/output-cap keys that can make the label
+   *  request fail outright on the substitute model — or spend extended
+   *  thinking on a 4–9 word header and blow the settlement window. The
+   *  `modelKwargs` output caps go for the same reason (copied, not mutated:
+   *  `llmConfig` is shared with the memoized provider resolution). */
+  const rawOptions = { ...(llmConfig ?? {}) } as MaybeAzureConfig & {
+    maxTokens?: number;
+    modelKwargs?: Record<string, unknown>;
+    clientOptions?: { defaultHeaders?: unknown };
+  };
+  /** Top-level `maxTokens` too, exactly like the title path — it is not in
+   *  `omitTitleOptions`, and a primary cap sized for the agent's model can
+   *  be unsupported or absurd on the substitute label model. */
+  delete rawOptions.maxTokens;
+  if (rawOptions.modelKwargs != null) {
+    const modelKwargs = { ...rawOptions.modelKwargs };
+    delete modelKwargs.max_completion_tokens;
+    delete modelKwargs.max_output_tokens;
+    rawOptions.modelKwargs = modelKwargs;
+  }
+  /** The filter drops the Anthropic `clientOptions` carrier, so restore it
+   *  WHENEVER it exists — by the SAME reference. It holds client
+   *  CONSTRUCTION options, not generation parameters: proxy
+   *  `defaultHeaders`, and for user-provided base URLs the SSRF-safe
+   *  `fetchOptions` (guarded Undici dispatcher, `redirect: 'error'`).
+   *  Restoring only when headers were present silently stripped those
+   *  guards from label calls to user-controlled URLs, re-opening DNS
+   *  rebinding/redirect paths the endpoint validation exists to block; the
+   *  same-reference restore also lets `resolveConfigHeaders` mutate the
+   *  object the client is actually built from. */
+  const anthropicCarrier = rawOptions.clientOptions;
+  const clientOptions = Object.fromEntries(
+    Object.entries(rawOptions).filter(([key]) => !omitTitleOptions.has(key)),
+  ) as MaybeAzureConfig & {
+    clientOptions?: { defaultHeaders?: unknown };
+    modelKwargs?: Record<string, unknown>;
+  };
+  if (anthropicCarrier != null && clientOptions.clientOptions == null) {
+    clientOptions.clientOptions = anthropicCarrier;
+  }
+  /** Replace the stripped primary caps with the caller's `maxOutputTokens`,
+   *  routed with the SAME model/API
+   *  conversion as the OpenAI builder (endpoints/openai/llm.ts): GPT-5+
+   *  rejects `max_tokens`, so its cap goes to `modelKwargs`
+   *  (responses-API aware); o-series reasoning models get NO cap at all,
+   *  matching the title path, since they reject `max_tokens` and have no
+   *  stable kwargs cap across API surfaces (the 200-char persistence bound
+   *  still applies); Google-family wrappers read `maxOutputTokens`. */
+  const isGpt5Plus = model != null && /\bgpt-[5-9](?:\.\d+)?\b/i.test(model);
+  const isOSeries = model != null && /\bo[1-9](?:[-.]|\b)/i.test(model);
+  if (provider === Providers.GOOGLE || provider === Providers.VERTEXAI) {
+    (clientOptions as { maxOutputTokens?: number }).maxOutputTokens = maxOutputTokens;
+  } else if (isGpt5Plus) {
+    const paramName =
+      (rawOptions as { useResponsesApi?: boolean }).useResponsesApi === true
+        ? 'max_output_tokens'
+        : 'max_completion_tokens';
+    clientOptions.modelKwargs = {
+      ...(clientOptions.modelKwargs ?? {}),
+      [paramName]: maxOutputTokens,
+    };
+  } else if (!isOSeries) {
+    (clientOptions as { maxTokens?: number }).maxTokens = maxOutputTokens;
+  }
+  if (params.configOptions) {
+    clientOptions.configuration = params.configOptions;
+  }
+  return { provider, clientOptions };
+}
+
 /**
  * Resolves provider + client options for the label model, mirroring
  * `titleConvo`'s resolution. Model precedence: the endpoint's
@@ -393,89 +497,14 @@ export async function resolveActivityLabelModel({
     model_parameters: { model },
     db,
   });
-  const llmConfig = options.llmConfig as MaybeAzureConfig | undefined;
-  let provider = (options.provider ??
-    providerConfig.overrideProvider ??
-    agent.provider) as Providers;
-  if (endpoint === EModelEndpoint.azureOpenAI && llmConfig?.azureOpenAIApiInstanceName == null) {
-    provider = Providers.OPENAI;
-  } else if (
-    endpoint === EModelEndpoint.azureOpenAI &&
-    llmConfig?.azureOpenAIApiInstanceName != null &&
-    provider !== Providers.AZURE
-  ) {
-    provider = Providers.AZURE;
-  }
-  /** Sanitized copy, exactly like the title path: the label often runs a
-   *  DIFFERENT (cheaper) model than the primary generation, so
-   *  primary-generation options must not ride along. `omitTitleOptions`
-   *  drops thinking/streaming/output-cap keys that can make the label
-   *  request fail outright on the substitute model — or spend extended
-   *  thinking on a 4–9 word header and blow the settlement window. The
-   *  `modelKwargs` output caps go for the same reason (copied, not mutated:
-   *  `llmConfig` is shared with the memoized provider resolution). */
-  const rawOptions = { ...(llmConfig ?? {}) } as MaybeAzureConfig & {
-    maxTokens?: number;
-    modelKwargs?: Record<string, unknown>;
-    clientOptions?: { defaultHeaders?: unknown };
-  };
-  /** Top-level `maxTokens` too, exactly like the title path — it is not in
-   *  `omitTitleOptions`, and a primary cap sized for the agent's model can
-   *  be unsupported or absurd on the substitute label model. */
-  delete rawOptions.maxTokens;
-  if (rawOptions.modelKwargs != null) {
-    const modelKwargs = { ...rawOptions.modelKwargs };
-    delete modelKwargs.max_completion_tokens;
-    delete modelKwargs.max_output_tokens;
-    rawOptions.modelKwargs = modelKwargs;
-  }
-  /** The filter drops the Anthropic `clientOptions` carrier, so restore it
-   *  WHENEVER it exists — by the SAME reference. It holds client
-   *  CONSTRUCTION options, not generation parameters: proxy
-   *  `defaultHeaders`, and for user-provided base URLs the SSRF-safe
-   *  `fetchOptions` (guarded Undici dispatcher, `redirect: 'error'`).
-   *  Restoring only when headers were present silently stripped those
-   *  guards from label calls to user-controlled URLs, re-opening DNS
-   *  rebinding/redirect paths the endpoint validation exists to block; the
-   *  same-reference restore also lets `resolveConfigHeaders` mutate the
-   *  object the client is actually built from. */
-  const anthropicCarrier = rawOptions.clientOptions;
-  const clientOptions = Object.fromEntries(
-    Object.entries(rawOptions).filter(([key]) => !omitTitleOptions.has(key)),
-  ) as MaybeAzureConfig & {
-    clientOptions?: { defaultHeaders?: unknown };
-    modelKwargs?: Record<string, unknown>;
-  };
-  if (anthropicCarrier != null && clientOptions.clientOptions == null) {
-    clientOptions.clientOptions = anthropicCarrier;
-  }
-  /** Replace the stripped primary caps with a SMALL one — see
-   *  {@link LABEL_MAX_OUTPUT_TOKENS} — routed with the SAME model/API
-   *  conversion as the OpenAI builder (endpoints/openai/llm.ts): GPT-5+
-   *  rejects `max_tokens`, so its cap goes to `modelKwargs`
-   *  (responses-API aware); o-series reasoning models get NO cap at all,
-   *  matching the title path, since they reject `max_tokens` and have no
-   *  stable kwargs cap across API surfaces (the 200-char persistence bound
-   *  still applies); Google-family wrappers read `maxOutputTokens`. */
-  const isGpt5Plus = model != null && /\bgpt-[5-9](?:\.\d+)?\b/i.test(model);
-  const isOSeries = model != null && /\bo[1-9](?:[-.]|\b)/i.test(model);
-  if (provider === Providers.GOOGLE || provider === Providers.VERTEXAI) {
-    (clientOptions as { maxOutputTokens?: number }).maxOutputTokens = LABEL_MAX_OUTPUT_TOKENS;
-  } else if (isGpt5Plus) {
-    const paramName =
-      (rawOptions as { useResponsesApi?: boolean }).useResponsesApi === true
-        ? 'max_output_tokens'
-        : 'max_completion_tokens';
-    clientOptions.modelKwargs = {
-      ...(clientOptions.modelKwargs ?? {}),
-      [paramName]: LABEL_MAX_OUTPUT_TOKENS,
-    };
-  } else if (!isOSeries) {
-    (clientOptions as { maxTokens?: number }).maxTokens = LABEL_MAX_OUTPUT_TOKENS;
-  }
-  if (options.configOptions) {
-    clientOptions.configuration = options.configOptions;
-  }
+  const { provider, clientOptions } = buildSideCallClientOptions({
+    endpoint,
+    model,
+    provider: (options.provider ?? providerConfig.overrideProvider ?? agent.provider) as Providers,
+    llmConfig: options.llmConfig,
+    configOptions: options.configOptions,
+    maxOutputTokens: LABEL_MAX_OUTPUT_TOKENS,
+  });
   /** Resolve request-based header placeholders across provider-specific
    *  header locations, mirroring titleConvo — proxies that key on
    *  conversation/user metadata need them on label calls too. */
