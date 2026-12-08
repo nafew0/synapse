@@ -61,7 +61,8 @@ describe('Error', () => {
       'An error occurred while processing the request: 429 Rate limit reached for gpt-x in organization org-abc';
     const { container } = renderError(raw);
 
-    expect(screen.getByText(catalog.com_error_unknown)).toBeInTheDocument();
+    expect(screen.getByText(catalog.com_error_title_unknown)).toBeInTheDocument();
+    expect(screen.getByText(catalog.com_error_chat_unknown)).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/org-abc|gpt-x|429/);
   });
 
@@ -69,7 +70,7 @@ describe('Error', () => {
     const payload = JSON.stringify({ type: ErrorTypes.GOOGLE_ERROR, info: 'gpt-x org-abc' });
     const { container } = renderError(payload);
 
-    expect(screen.getByText(catalog.com_error_unknown)).toBeInTheDocument();
+    expect(screen.getByText(catalog.com_error_chat_unknown)).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/org-abc|gpt-x/);
   });
 
@@ -80,28 +81,32 @@ describe('Error', () => {
     });
     const { container } = renderError(payload);
 
-    expect(screen.getByText(catalog.com_error_model_unavailable)).toBeInTheDocument();
+    expect(screen.getByText(catalog.com_error_chat_unavailable)).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/gpt-x|openAI/i);
   });
 
   it.each([
-    [PublicErrorCodes.SERVICE_BUSY, 'com_error_service_busy'],
-    [PublicErrorCodes.CONTEXT_TOO_LONG, 'com_error_context_too_long'],
-    [PublicErrorCodes.TOOLS_UNAVAILABLE, 'com_error_tools_unavailable'],
-    [ErrorTypes.INPUT_LENGTH, 'com_error_context_too_long'],
-    [ErrorTypes.REFUSAL, 'com_error_content_filtered'],
-    ['concurrent', 'com_error_concurrent'],
-    ['message_limit', 'com_error_message_limit'],
-    [ViolationTypes.BAN, 'com_error_ban'],
-    [ViolationTypes.TOKEN_BALANCE, 'com_error_token_balance'],
-    ['insufficient_quota', 'com_error_model_unavailable'],
-  ])('maps %s to %s', (code, key) => {
+    [PublicErrorCodes.SERVICE_BUSY, 'com_error_title_busy', 'com_error_chat_busy'],
+    [PublicErrorCodes.SERVICE_UNAVAILABLE, 'com_error_title_offline', 'com_error_chat_offline'],
+    [PublicErrorCodes.REQUEST_FAILED, 'com_error_title_rejected', 'com_error_chat_rejected'],
+    [PublicErrorCodes.CONTEXT_TOO_LONG, 'com_error_title_too_long', 'com_error_context_too_long'],
+    [PublicErrorCodes.TOOLS_UNAVAILABLE, 'com_error_title_tools', 'com_error_chat_tools'],
+    [ErrorTypes.INPUT_LENGTH, 'com_error_title_too_long', 'com_error_context_too_long'],
+    [ErrorTypes.REFUSAL, 'com_error_title_filtered', 'com_error_content_filtered'],
+    ['concurrent', 'com_error_title_limit', 'com_error_concurrent'],
+    ['message_limit', 'com_error_title_limit', 'com_error_message_limit'],
+    [ViolationTypes.BAN, 'com_error_title_access', 'com_error_ban'],
+    [ViolationTypes.TOKEN_BALANCE, 'com_error_title_limit', 'com_error_token_balance'],
+    ['insufficient_quota', 'com_error_title_unavailable', 'com_error_chat_unavailable'],
+  ])('explains %s with a title and a plain explanation', (code, title, body) => {
     renderError(JSON.stringify({ type: code }));
-    expect(screen.getByText(catalog[key])).toBeInTheDocument();
+    expect(screen.getByText(catalog[title])).toBeInTheDocument();
+    expect(screen.getByText(catalog[body])).toBeInTheDocument();
   });
 
   it('renders the localized copy for a rejected Google video', () => {
     renderError(JSON.stringify({ type: ErrorTypes.GOOGLE_VIDEO_UNPROCESSABLE }));
+    expect(screen.getByText(catalog.com_error_title_rejected)).toBeInTheDocument();
     expect(screen.getByText(catalog.com_error_google_video_unprocessable)).toBeInTheDocument();
   });
 
@@ -110,22 +115,19 @@ describe('Error', () => {
       'An error occurred while processing the request: 404 404 page not found Troubleshooting URL: https://docs.langchain.com/oss/javascript/langchain/errors/MODEL_NOT_FOUND/';
     const { container } = renderError(raw);
 
-    expect(screen.getByText(catalog.com_error_model_unavailable)).toBeInTheDocument();
+    expect(screen.getByText(catalog.com_error_chat_unavailable)).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/langchain/i);
   });
 
-  it('shows the short reference and passes the request id to the report button', () => {
-    renderError(JSON.stringify({ type: PublicErrorCodes.SERVICE_BUSY, requestId }));
+  it('shows no code to the user but passes the request id to the report button', () => {
+    const { container } = renderError(
+      JSON.stringify({ type: PublicErrorCodes.SERVICE_BUSY, requestId }),
+    );
 
-    expect(screen.getByText('Reference: 3f2a9c1e')).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/3f2a9c1e|service_busy|Reference/);
     const report = screen.getByTestId('report');
     expect(report).toHaveAttribute('data-code', PublicErrorCodes.SERVICE_BUSY);
     expect(report).toHaveAttribute('data-request-id', requestId);
-  });
-
-  it('omits the reference when there is no request id', () => {
-    renderError(JSON.stringify({ type: PublicErrorCodes.SERVICE_BUSY }));
-    expect(screen.queryByText(/Reference:/)).not.toBeInTheDocument();
   });
 
   it('records the error once for issue reports', () => {
@@ -152,6 +154,20 @@ describe('Error', () => {
 
     fireEvent.click(screen.getByText(catalog.com_ui_try_again));
     expect(regenerate).toHaveBeenCalledWith(failed, expect.any(Object));
+  });
+
+  it.each([
+    PublicErrorCodes.MODEL_UNAVAILABLE,
+    PublicErrorCodes.CONTEXT_TOO_LONG,
+    ViolationTypes.TOKEN_BALANCE,
+  ])('hides "Try again" for %s, where retrying cannot help', (code) => {
+    renderError(JSON.stringify({ type: code }), {
+      regenerate: jest.fn(),
+      isSubmitting: false,
+      conversation: { endpoint: 'agents' } as TChat['conversation'],
+      getMessages: () => [],
+    });
+    expect(screen.queryByText(catalog.com_ui_try_again)).not.toBeInTheDocument();
   });
 
   it('hides "Try again" while a response is streaming', () => {

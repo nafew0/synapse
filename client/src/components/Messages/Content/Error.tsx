@@ -1,16 +1,11 @@
 import { useContext, useEffect, useMemo } from 'react';
 import { Button } from '@librechat/client';
-import {
-  ErrorTypes,
-  ViolationTypes,
-  PublicErrorCodes,
-  toErrorReference,
-} from 'librechat-data-provider';
+import { ErrorTypes, ViolationTypes, PublicErrorCodes } from 'librechat-data-provider';
 import type { ContextType } from 'react';
 import type { TQuotaExceeded } from './QuotaNotice';
 import type { TErrorInfo } from '~/utils/errors';
 import type { TranslationKeys } from '~/hooks';
-import { getErrorInfo, publicErrorKeys, recordError } from '~/utils/errors';
+import { getErrorInfo, recordError } from '~/utils/errors';
 import { useGenerationsByLatest, useLocalize } from '~/hooks';
 import { ChatContext, useMessageContext } from '~/Providers';
 import { ReportButton } from '~/components/Report';
@@ -24,41 +19,92 @@ export const UNFINISHED_ERROR_CODE = 'response_incomplete';
 
 const langChainModelNotFoundUrl = /langchain\.com\/.*\/MODEL_NOT_FOUND(?:\/|\b)/i;
 
+type TChatErrorCopy = {
+  title: TranslationKeys;
+  body: TranslationKeys;
+  /** Whether "Try again" can help; false when the user or an administrator must act first. */
+  retry: boolean;
+};
+
+const copy = (title: TranslationKeys, body: TranslationKeys, retry = true): TChatErrorCopy => ({
+  title,
+  body,
+  retry,
+});
+
+const busy = copy('com_error_title_busy', 'com_error_chat_busy');
+const offline = copy('com_error_title_offline', 'com_error_chat_offline');
+const unavailable = copy('com_error_title_unavailable', 'com_error_chat_unavailable', false);
+const unknown = copy('com_error_title_unknown', 'com_error_chat_unknown');
+const setup = (body: TranslationKeys) => copy('com_error_title_setup', body, false);
+const limit = (body: TranslationKeys, retry = false) => copy('com_error_title_limit', body, retry);
+const access = (body: TranslationKeys) => copy('com_error_title_access', body, false);
+
 /**
- * Every code the chat can show. None interpolate model, provider or endpoint names;
- * anything not listed (including legacy raw error text) renders the generic message.
+ * Every code the chat can show, as a plain title and an explanation. None name a model,
+ * provider, endpoint or technical detail; anything not listed renders the generic copy.
  */
-const errorKeys: Record<string, TranslationKeys> = {
-  ...publicErrorKeys,
-  [ErrorTypes.MODERATION]: 'com_error_moderation',
-  [ErrorTypes.NO_USER_KEY]: 'com_error_no_user_key',
-  [ErrorTypes.INVALID_USER_KEY]: 'com_error_invalid_user_key',
-  [ErrorTypes.EXPIRED_USER_KEY]: 'com_error_user_key_expired',
-  [ErrorTypes.NO_BASE_URL]: 'com_error_no_base_url',
-  [ErrorTypes.INVALID_BASE_URL]: 'com_error_invalid_base_url',
-  [ErrorTypes.INVALID_ACTION]: 'com_error_invalid_action_error',
-  [ErrorTypes.INVALID_REQUEST]: 'com_error_invalid_request_error',
-  [ErrorTypes.NO_SYSTEM_MESSAGES]: 'com_error_no_system_messages',
-  [ErrorTypes.REFUSAL]: 'com_error_content_filtered',
-  [ErrorTypes.INPUT_LENGTH]: 'com_error_context_too_long',
-  [ErrorTypes.MISSING_MODEL]: 'com_error_no_model_selected',
-  [ErrorTypes.MODELS_NOT_LOADED]: 'com_error_models_not_loaded',
-  [ErrorTypes.ENDPOINT_MODELS_NOT_LOADED]: 'com_error_models_not_loaded',
-  [ErrorTypes.INVALID_AGENT_PROVIDER]: 'com_error_model_unavailable',
-  [ErrorTypes.GOOGLE_ERROR]: 'com_error_unknown',
-  [ErrorTypes.GOOGLE_TOOL_CONFLICT]: 'com_error_google_tool_conflict',
-  [ErrorTypes.GOOGLE_VIDEO_UNPROCESSABLE]: 'com_error_google_video_unprocessable',
-  [ErrorTypes.RESOURCE_RECOVERY_REQUIRED]: 'com_error_resource_recovery_required',
-  [ErrorTypes.STREAM_EXPIRED]: 'com_error_stream_expired',
-  [ViolationTypes.BAN]: 'com_error_ban',
-  [ViolationTypes.TOKEN_BALANCE]: 'com_error_token_balance',
-  [ViolationTypes.ILLEGAL_MODEL_REQUEST]: 'com_error_model_unavailable',
-  invalid_api_key: 'com_error_model_unavailable',
-  insufficient_quota: 'com_error_model_unavailable',
-  concurrent: 'com_error_concurrent',
-  message_limit: 'com_error_message_limit',
-  [ErrorTypes.CHAT_ACCESS_ENDED]: 'com_error_access_ended',
-  [UNFINISHED_ERROR_CODE]: 'com_error_response_incomplete',
+const chatErrors: Record<string, TChatErrorCopy> = {
+  [PublicErrorCodes.SERVICE_BUSY]: busy,
+  [PublicErrorCodes.SERVICE_UNAVAILABLE]: offline,
+  [PublicErrorCodes.MODEL_UNAVAILABLE]: unavailable,
+  [PublicErrorCodes.REQUEST_FAILED]: copy('com_error_title_rejected', 'com_error_chat_rejected'),
+  [PublicErrorCodes.CONTEXT_TOO_LONG]: copy(
+    'com_error_title_too_long',
+    'com_error_context_too_long',
+    false,
+  ),
+  [PublicErrorCodes.CONTENT_FILTERED]: copy(
+    'com_error_title_filtered',
+    'com_error_content_filtered',
+    false,
+  ),
+  [PublicErrorCodes.TOOLS_UNAVAILABLE]: copy('com_error_title_tools', 'com_error_chat_tools'),
+  [PublicErrorCodes.CONNECTION_LOST]: copy(
+    'com_error_title_interrupted',
+    'com_error_connection_lost',
+  ),
+  [PublicErrorCodes.STEP_LIMIT]: copy('com_error_title_stopped', 'com_error_step_limit'),
+  [PublicErrorCodes.NOT_FOUND]: unknown,
+  [PublicErrorCodes.FORBIDDEN]: access('com_error_forbidden'),
+  [PublicErrorCodes.UNKNOWN]: unknown,
+  [ErrorTypes.MODERATION]: copy('com_error_title_filtered', 'com_error_moderation', false),
+  [ErrorTypes.REFUSAL]: copy('com_error_title_filtered', 'com_error_content_filtered', false),
+  [ErrorTypes.INPUT_LENGTH]: copy('com_error_title_too_long', 'com_error_context_too_long', false),
+  [ErrorTypes.NO_USER_KEY]: setup('com_error_no_user_key'),
+  [ErrorTypes.INVALID_USER_KEY]: setup('com_error_invalid_user_key'),
+  [ErrorTypes.EXPIRED_USER_KEY]: setup('com_error_user_key_expired'),
+  [ErrorTypes.NO_BASE_URL]: setup('com_error_no_base_url'),
+  [ErrorTypes.INVALID_BASE_URL]: setup('com_error_invalid_base_url'),
+  [ErrorTypes.MISSING_MODEL]: setup('com_error_no_model_selected'),
+  [ErrorTypes.MODELS_NOT_LOADED]: setup('com_error_models_not_loaded'),
+  [ErrorTypes.ENDPOINT_MODELS_NOT_LOADED]: setup('com_error_models_not_loaded'),
+  [ErrorTypes.INVALID_ACTION]: access('com_error_invalid_action_error'),
+  [ErrorTypes.INVALID_REQUEST]: copy('com_error_title_rejected', 'com_error_chat_rejected'),
+  [ErrorTypes.NO_SYSTEM_MESSAGES]: unavailable,
+  [ErrorTypes.INVALID_AGENT_PROVIDER]: unavailable,
+  [ErrorTypes.GOOGLE_ERROR]: unknown,
+  [ErrorTypes.GOOGLE_TOOL_CONFLICT]: setup('com_error_google_tool_conflict'),
+  [ErrorTypes.GOOGLE_VIDEO_UNPROCESSABLE]: copy(
+    'com_error_title_rejected',
+    'com_error_google_video_unprocessable',
+    false,
+  ),
+  [ErrorTypes.RESOURCE_RECOVERY_REQUIRED]: copy(
+    'com_error_title_files',
+    'com_error_resource_recovery_required',
+    false,
+  ),
+  [ErrorTypes.STREAM_EXPIRED]: copy('com_error_title_interrupted', 'com_error_stream_expired'),
+  [ViolationTypes.BAN]: access('com_error_ban'),
+  [ViolationTypes.TOKEN_BALANCE]: limit('com_error_token_balance'),
+  [ViolationTypes.ILLEGAL_MODEL_REQUEST]: unavailable,
+  invalid_api_key: unavailable,
+  insufficient_quota: unavailable,
+  concurrent: limit('com_error_concurrent', true),
+  message_limit: limit('com_error_message_limit'),
+  [ErrorTypes.CHAT_ACCESS_ENDED]: access('com_error_access_ended'),
+  [UNFINISHED_ERROR_CODE]: copy('com_error_title_stopped', 'com_error_response_incomplete'),
 };
 
 type TChat = NonNullable<ContextType<typeof ChatContext>>;
@@ -135,11 +181,12 @@ const Error = ({ text, messageId, conversationId }: TErrorProps) => {
   const messageContext = useMessageContext();
   const { code, requestId } = useMemo(() => parseError(text), [text]);
   const quota = useMemo(() => parseQuotaNotice(text), [text]);
-  const reference = toErrorReference(requestId);
   const targetMessageId = messageId ?? messageContext.messageId;
   const targetConversationId = conversationId ?? messageContext.conversationId ?? undefined;
 
-  const message = localize(Object.hasOwn(errorKeys, code) ? errorKeys[code] : 'com_error_unknown');
+  const { title, body, retry } = Object.hasOwn(chatErrors, code) ? chatErrors[code] : unknown;
+  const heading = localize(title);
+  const explanation = localize(body);
 
   useEffect(() => {
     recordError({ code, requestId });
@@ -151,22 +198,20 @@ const Error = ({ text, messageId, conversationId }: TErrorProps) => {
 
   return (
     <>
-      <p>{message}</p>
+      <p className="font-medium text-text-primary">{heading}</p>
+      <p>{explanation}</p>
       <Deliverables attachments={messageContext.attachments} />
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        {chat && targetMessageId ? <RetryButton chat={chat} messageId={targetMessageId} /> : null}
+        {retry && chat && targetMessageId ? (
+          <RetryButton chat={chat} messageId={targetMessageId} />
+        ) : null}
         <ReportButton
           code={code}
           requestId={requestId}
-          shownMessage={message}
+          shownMessage={`${heading} ${explanation}`}
           messageId={targetMessageId}
           conversationId={targetConversationId}
         />
-        {reference ? (
-          <span className="text-xs text-text-tertiary">
-            {localize('com_error_reference', { 0: reference })}
-          </span>
-        ) : null}
       </div>
     </>
   );
