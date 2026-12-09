@@ -1,12 +1,12 @@
-# reader.bdren.ai — web reader gateway (web-reader compose stack in /opt/web-reader on 203.96.189.202),
+# web-reader.bdren.ai — web reader gateway (web-reader compose stack in /opt/web-reader on 203.96.189.202),
 # used by Synapse's webpage_reader tool for page reads (GET /<url>) and image downloads (GET /image).
 # Lives in the same live ~/caddy/Caddyfile as kb.bdren.ai and rag.bdren.ai; add this block by hand
 # (docs/web-reader-sandbox-deploy.md step 5). Caddy reaches the gateway over the reader_edge docker
 # network, which deploy/deploy.sh creates and joins Caddy to.
-# DNS: Cloudflare A reader.bdren.ai -> 203.96.189.202, DNS only (grey cloud): a proxied record
+# DNS: Cloudflare A web-reader.bdren.ai -> 203.96.189.202, DNS only (grey cloud): a proxied record
 # would show Cloudflare's address to remote_ip and refuse everyone.
 
-reader.bdren.ai {
+web-reader.bdren.ai {
 	# Prod app server (.213) and the dev server on Imtiaz-VM (.220) only; the gateway also checks
 	# its bearer token on every route except /healthz.
 	@notAllowed not remote_ip 203.96.189.213 203.96.189.220
