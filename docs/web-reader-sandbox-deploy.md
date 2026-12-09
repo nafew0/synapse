@@ -1,9 +1,9 @@
-# Web reader: deploy it on synapse-sandbox at reader.bdren.ai and connect Synapse
+# Web reader: deploy it on synapse-sandbox at web-reader.bdren.ai and connect Synapse
 
 Today the web reader (`BdREN-Innovation/web-reader`) runs only on Imtiaz-VM (`~/web-reader`, an
 rsync copy), and only dev uses it, on `http://127.0.0.1:3088`. Production needs it on a host
 that synapse-main can reach. This plan puts it on **synapse-sandbox**, next to Docling, RAG and
-the code interpreter, and serves it as **`https://reader.bdren.ai`** through the sandbox's Caddy,
+the code interpreter, and serves it as **`https://web-reader.bdren.ai`** through the sandbox's Caddy,
 exactly the way Docling is served as `kb.bdren.ai`.
 
 Background: [`webpage-reader-tool-plan.md`](webpage-reader-tool-plan.md),
@@ -64,11 +64,11 @@ Four containers from `compose.yml`, plus `compose.sandbox.yml` on the sandbox:
 | Biggest users | Docling (capped 4 CPU / 4 GB, 2.3 GB in use), sandbox-runner (1.2 GB), Langfuse (about 2.9 GB in all) |
 | Disk | 206 GB free |
 | Port 3088 | free |
-| Caddy sites | interpreter, rag, langfuse, langfuse-storage, kb (`.bdren.ai`); no `reader` yet |
+| Caddy sites | interpreter, rag, langfuse, langfuse-storage, kb (`.bdren.ai`); no `web-reader` yet |
 | Caddy networks | `docling_edge`, `rag_edge`, interpreter and Langfuse networks; no `reader_edge` yet |
 | `/opt/web-reader` | does not exist |
 | Deploy keys in `~/.ssh` | `kb_service_deploy`, `rag_api_deploy`; none for web-reader |
-| DNS `reader.bdren.ai` | no record (`kb.bdren.ai` → 203.96.189.202 works) |
+| DNS `web-reader.bdren.ai` | no record (`kb.bdren.ai` → 203.96.189.202 works) |
 
 One reader copy (2 CPUs, 4 GB) plus the image fetcher (0.5 CPU, 256 MB) fits with room to spare.
 Two copies (4 CPUs, 8 GB) would let Docling and the reader together claim all 8 CPUs in a busy
@@ -113,7 +113,7 @@ ssh -T github-web-reader      # "Hi BdREN-Innovation/web-reader! You've successf
 | Field | Value |
 |---|---|
 | Type | `A` |
-| Name | `reader` |
+| Name | `web-reader` |
 | IPv4 address | `203.96.189.202` |
 | Proxy status | **DNS only** (grey cloud) |
 | TTL | Auto |
@@ -130,9 +130,9 @@ Why **DNS only**, the same as `kb.bdren.ai`:
 Wait until the name resolves everywhere that matters:
 
 ```bash
-dig +short reader.bdren.ai @1.1.1.1         # laptop: 203.96.189.202
-ssh synapse-sandbox 'dig +short reader.bdren.ai'
-ssh synapse-main    'dig +short reader.bdren.ai'
+dig +short web-reader.bdren.ai @1.1.1.1         # laptop: 203.96.189.202
+ssh synapse-sandbox 'dig +short web-reader.bdren.ai'
+ssh synapse-main    'dig +short web-reader.bdren.ai'
 ```
 
 If Cloudflare shows the record but `dig` returns nothing after 10 minutes, check that the record
@@ -198,7 +198,7 @@ docker network inspect reader_edge -f '{{range .Containers}}{{.Name}} {{end}}'  
 ## 5. Caddy site and certificate (sandbox)
 
 The block is in the Synapse repo as
-[`deploy/caddy/reader.bdren.ai.Caddyfile`](../deploy/caddy/reader.bdren.ai.Caddyfile). Add it to the
+[`deploy/caddy/web-reader.bdren.ai.Caddyfile`](../deploy/caddy/web-reader.bdren.ai.Caddyfile). Add it to the
 live Caddyfile, after the `kb.bdren.ai` block:
 
 ```bash
@@ -206,10 +206,10 @@ nano /home/bdren/caddy/Caddyfile     # nano edits in place; other editors break 
 ```
 
 ```
-# reader.bdren.ai: web reader gateway (/opt/web-reader) for Synapse's webpage_reader tool.
+# web-reader.bdren.ai: web reader gateway (/opt/web-reader) for Synapse's webpage_reader tool.
 # Prod app server (.213) and the dev server on Imtiaz-VM (.220) only; the gateway also checks
 # its bearer token.
-reader.bdren.ai {
+web-reader.bdren.ai {
 	@notAllowed not remote_ip 203.96.189.213 203.96.189.220
 	respond @notAllowed "Forbidden" 403
 	request_body {
@@ -225,13 +225,13 @@ reader.bdren.ai {
 ```
 
 ```bash
-docker exec caddy grep -n "^reader.bdren.ai" /etc/caddy/Caddyfile      # must show the block
+docker exec caddy grep -n "^web-reader.bdren.ai" /etc/caddy/Caddyfile      # must show the block
 docker exec caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 docker exec caddy caddy reload   --config /etc/caddy/Caddyfile --adapter caddyfile
-docker logs --since 2m caddy 2>&1 | grep -iE "reader.bdren.ai|certificate obtained|error"
+docker logs --since 2m caddy 2>&1 | grep -iE "web-reader.bdren.ai|certificate obtained|error"
 ```
 
-Expect `certificate obtained successfully` for `reader.bdren.ai` within a minute. If the `grep`
+Expect `certificate obtained successfully` for `web-reader.bdren.ai` within a minute. If the `grep`
 on the container finds nothing, the editor replaced the file: run `docker restart caddy` at a
 quiet time. If the certificate fails with a DNS or connection error, DNS has not reached Let's
 Encrypt yet (step 2); Caddy retries on its own.
@@ -242,19 +242,19 @@ From the app servers (both must pass):
 
 ```bash
 ssh synapse-main      # and again from: ssh Imtiaz-VM
-curl -s -o /dev/null -w "%{http_code}\n" https://reader.bdren.ai/healthz                  # 200
-curl -s -o /dev/null -w "%{http_code}\n" https://reader.bdren.ai/https://example.com      # 401: no token
+curl -s -o /dev/null -w "%{http_code}\n" https://web-reader.bdren.ai/healthz                  # 200
+curl -s -o /dev/null -w "%{http_code}\n" https://web-reader.bdren.ai/https://example.com      # 401: no token
 read -rs T          # paste the sandbox READER_TOKEN; stays out of shell history
 curl -s -H "Authorization: Bearer $T" -H 'Accept: application/json' \
-  https://reader.bdren.ai/https://example.com | head -c 300; echo                         # page JSON
+  https://web-reader.bdren.ai/https://example.com | head -c 300; echo                         # page JSON
 curl -s -o /dev/null -w "%{http_code} %{content_type} %{size_download}\n" -H "Authorization: Bearer $T" \
-  "https://reader.bdren.ai/image?url=https%3A%2F%2Fupload.wikimedia.org%2Fwikipedia%2Fcommons%2F4%2F47%2FPNG_transparency_demonstration_1.png"
+  "https://web-reader.bdren.ai/image?url=https%3A%2F%2Fupload.wikimedia.org%2Fwikipedia%2Fcommons%2F4%2F47%2FPNG_transparency_demonstration_1.png"
                                                                                           # 200 image/png …
 unset T
 ```
 
-From the laptop (or any other machine): `curl -sI https://reader.bdren.ai/healthz` → **403**, and
-`curl -svI https://reader.bdren.ai/healthz 2>&1 | grep -i "issuer"` shows Let's Encrypt.
+From the laptop (or any other machine): `curl -sI https://web-reader.bdren.ai/healthz` → **403**, and
+`curl -svI https://web-reader.bdren.ai/healthz 2>&1 | grep -i "issuer"` shows Let's Encrypt.
 
 ## 7. Dev on the sandbox reader (Imtiaz-VM)
 
@@ -264,7 +264,7 @@ Dev moves first, so the sandbox service gets real traffic before production:
 ssh Imtiaz-VM
 cd /opt/synapse-dev/shared
 cp .env .env.bak-reader-$(date +%Y%m%d%H%M)
-nano .env       # WEB_READER_URL=https://reader.bdren.ai   WEB_READER_TOKEN=<sandbox token>
+nano .env       # WEB_READER_URL=https://web-reader.bdren.ai   WEB_READER_TOKEN=<sandbox token>
 pm2 delete synapse-dev && pm2 start /opt/synapse-dev/current/deploy/dev/ecosystem.config.js && pm2 save
 ```
 
@@ -293,7 +293,7 @@ service first (steps 1-6), then the code, then these settings.
 ssh synapse-main
 cd /opt/synapse
 cp .env .env.bak-reader-$(date +%Y%m%d%H%M)
-nano .env       # WEB_READER_URL=https://reader.bdren.ai   WEB_READER_TOKEN=<same sandbox token>
+nano .env       # WEB_READER_URL=https://web-reader.bdren.ai   WEB_READER_TOKEN=<same sandbox token>
 pm2 reload synapse --update-env
 ```
 
@@ -372,7 +372,7 @@ show `reason=busy` on more than a few reads a day; it needs 2 more CPUs and up t
 - `docker stats` on the sandbox: the reader at rest uses about 1 GB per copy and peaks near 2.3 GB
   with 6 reads running. Steady growth after reads end means the memory leak is back
   (`kb/gotchas/jina-reader-self-host.md`); `deploy/smoke.sh` checks the setting that prevents it.
-- Caddy renews the certificate on its own; `docker logs caddy | grep reader.bdren.ai` shows renewals.
+- Caddy renews the certificate on its own; `docker logs caddy | grep web-reader.bdren.ai` shows renewals.
 
 ## 11. Rotate the token
 
