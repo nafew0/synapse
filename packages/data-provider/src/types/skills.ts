@@ -296,6 +296,23 @@ export type TCreateSkill = {
   alwaysApply?: boolean;
 };
 
+/** Limits for a skill-builder request, shared by the dialog and the server validator. */
+export const SKILL_BUILDER_PROMPT_MAX_LENGTH = 4000;
+export const SKILL_BUILDER_FEEDBACK_MAX_LENGTH = 2000;
+export const SKILL_BUILDER_MAX_EXAMPLES = 5;
+export const SKILL_BUILDER_EXAMPLE_MAX_LENGTH = 300;
+
+/** A model-written skill, returned for review. Nothing is saved until the user creates it. */
+export type TSkillDraft = Pick<TCreateSkill, 'name' | 'description' | 'body'>;
+
+/** POST `/api/skills/generate`. `draft` + `feedback` revise an earlier draft. */
+export type TGenerateSkillDraft = {
+  prompt: string;
+  examples?: string[];
+  draft?: TSkillDraft;
+  feedback?: string;
+};
+
 /** Partial payload for PATCH `/api/skills/:id` — all fields optional. */
 export type TUpdateSkillPayload = {
   name?: string;
