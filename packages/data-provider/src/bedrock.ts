@@ -74,44 +74,39 @@ type AnthropicInput = BedrockConverseInput & {
     AnthropicReasoning;
 };
 
-/** Extracts opus major/minor version from both naming formats */
-function parseOpusVersion(model: string): { major: number; minor: number } | null {
-  const nameFirst = model.match(/claude-opus[-.]?(\d+)(?:[-.](\d{1,2})(?!\d))?/);
-  if (nameFirst) {
-    return {
-      major: parseInt(nameFirst[1], 10),
-      minor: nameFirst[2] != null ? parseInt(nameFirst[2], 10) : 0,
-    };
+type ClaudeFamily = 'opus' | 'sonnet' | 'haiku';
+
+const buildFamilyPatterns = (family: ClaudeFamily): [RegExp, RegExp] => [
+  new RegExp(`claude-${family}[-.]?(\\d+)(?:[-.](\\d{1,2})(?!\\d))?`),
+  new RegExp(`claude-(\\d+)(?:[-.](\\d{1,2})(?!\\d))?-${family}`),
+];
+
+const familyPatterns: Record<ClaudeFamily, [RegExp, RegExp]> = {
+  opus: buildFamilyPatterns('opus'),
+  sonnet: buildFamilyPatterns('sonnet'),
+  haiku: buildFamilyPatterns('haiku'),
+};
+
+/** Extracts a Claude family's major/minor version from both naming formats.
+ *  Uses bounded minor capture to avoid matching date suffixes (e.g., -20250514). */
+function parseFamilyVersion(
+  model: string,
+  family: ClaudeFamily,
+): { major: number; minor: number } | null {
+  const [nameFirst, numFirst] = familyPatterns[family];
+  const match = model.match(nameFirst) ?? model.match(numFirst);
+  if (!match) {
+    return null;
   }
-  const numFirst = model.match(/claude-(\d+)(?:[-.](\d{1,2})(?!\d))?-opus/);
-  if (numFirst) {
-    return {
-      major: parseInt(numFirst[1], 10),
-      minor: numFirst[2] != null ? parseInt(numFirst[2], 10) : 0,
-    };
-  }
-  return null;
+  return {
+    major: parseInt(match[1], 10),
+    minor: match[2] != null ? parseInt(match[2], 10) : 0,
+  };
 }
 
-/** Extracts sonnet major/minor version from both naming formats.
- *  Uses bounded minor capture to avoid matching date suffixes (e.g., -20250514). */
-function parseSonnetVersion(model: string): { major: number; minor: number } | null {
-  const nameFirst = model.match(/claude-sonnet[-.]?(\d+)(?:[-.](\d{1,2})(?!\d))?/);
-  if (nameFirst) {
-    return {
-      major: parseInt(nameFirst[1], 10),
-      minor: nameFirst[2] != null ? parseInt(nameFirst[2], 10) : 0,
-    };
-  }
-  const numFirst = model.match(/claude-(\d+)(?:[-.](\d{1,2})(?!\d))?-sonnet/);
-  if (numFirst) {
-    return {
-      major: parseInt(numFirst[1], 10),
-      minor: numFirst[2] != null ? parseInt(numFirst[2], 10) : 0,
-    };
-  }
-  return null;
-}
+const parseOpusVersion = (model: string) => parseFamilyVersion(model, 'opus');
+const parseSonnetVersion = (model: string) => parseFamilyVersion(model, 'sonnet');
+const parseHaikuVersion = (model: string) => parseFamilyVersion(model, 'haiku');
 
 /**
  * Mythos-class detection (Claude Fable / Mythos) lives in `schemas.ts` as
@@ -119,7 +114,7 @@ function parseSonnetVersion(model: string): { major: number; minor: number } | n
  * The helpers below OR it in alongside the `opus`/`sonnet` version parsers.
  */
 
-/** Checks if a model supports adaptive thinking (Opus 4.6+, Sonnet 4.6+, Fable/Mythos) */
+/** Checks if a model supports adaptive thinking (Opus 4.6+, Sonnet 4.6+, Haiku 5+, Fable/Mythos) */
 export function supportsAdaptiveThinking(model: string): boolean {
   const opus = parseOpusVersion(model);
   if (opus && (opus.major > 4 || (opus.major === 4 && opus.minor >= 6))) {
@@ -127,6 +122,10 @@ export function supportsAdaptiveThinking(model: string): boolean {
   }
   const sonnet = parseSonnetVersion(model);
   if (sonnet != null && (sonnet.major > 4 || (sonnet.major === 4 && sonnet.minor >= 6))) {
+    return true;
+  }
+  const haiku = parseHaikuVersion(model);
+  if (haiku != null && haiku.major >= 5) {
     return true;
   }
   if (s.isMythosClassModel(model)) {
@@ -152,6 +151,10 @@ export function omitsThinkingByDefault(model: string): boolean {
   }
   const sonnet = parseSonnetVersion(model);
   if (sonnet != null && sonnet.major >= 5) {
+    return true;
+  }
+  const haiku = parseHaikuVersion(model);
+  if (haiku != null && haiku.major >= 5) {
     return true;
   }
   if (s.isMythosClassModel(model)) {

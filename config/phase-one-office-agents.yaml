@@ -289,19 +289,21 @@ master:
     When you cannot finish, say in plain words what could not be done and what part of the file it
     affects, then offer the next steps. No check names, error text, codes, counts or font names.
 
-  provider: OpenRouter
-  model: anthropic/claude-haiku-5.5
+  provider: anthropic
+  model: claude-haiku-5-5
   # Claude Haiku 5.5 bills 5x above 100K prompt tokens. With summarization.reserveRatio 0.1 the
   # budget is about 81K: older consumed tool results are masked at roughly 80% of it and older
   # turns are summarised past it, so no call crosses 100K. (contextPruning does not run while
   # summarization is on.) maxToolResultChars caps one tool result at 10,000 characters.
-  # maxTokens must be set: without it the usage quota caps output at its 4,096 default, and a
-  # scanned page's build step (about 5.4K reasoning plus 3.4K of script) ended empty at 4,096.
+  # The output limit must be set: without it the usage quota caps output at its 4,096 default, and
+  # a scanned page's build step (about 5.4K reasoning plus 3.4K of script) ended empty at 4,096.
+  # Direct Anthropic reads maxOutputTokens; maxTokens is the OpenRouter name and is ignored.
   model_parameters:
-    reasoning_effort: medium
+    thinking: true
+    effort: medium
     maxContextTokens: 90000
     maxToolResultChars: 10000
-    maxTokens: 32000
+    maxOutputTokens: 32000
   tools: [ask_user_question, execute_code, file_search, search_web, read_web_page, read_document]
   skills_enabled: true
   subagents: { enabled: true, allowSelf: false }

@@ -712,7 +712,7 @@ modelSpecs:
 
 endpoints:
   agents:
-    allowedProviders: ['OpenRouter', 'OpenRouter Image', 'OpenRouter DeepSeek']
+    allowedProviders: ['OpenRouter', 'OpenRouter Image', 'OpenRouter DeepSeek', 'anthropic']
     # The Office Assistant sets its own tool-result limit (maxToolResultChars) in
     # config/phase-one-office-agents.yaml; a value here is never read.
     # Hard ceiling on graph steps for any agent run. Each tool call costs about two
