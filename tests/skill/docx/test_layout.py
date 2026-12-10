@@ -113,6 +113,28 @@ def test_bulleted_cell_lines_are_split_and_the_plan_sets_column_alignment_and_bo
     assert not [p for p in problems if not p.startswith("validation")]
 
 
+def test_a_rule_is_a_paragraph_border_and_only_clear_colours_are_kept(page, tmp_path):
+    from docx.oxml.ns import qn
+
+    elements = [line("INVOICE / BILL", y0=100, y1=140), line("Bill To", y0=200, y1=240), table([["Item", "Amount"], ["Fee", "300"]])]
+    spec = {"blocks": [
+        {"type": "rule", "weight": "thick", "double": True, "color": "#8B1A1A"},
+        {"type": "text", "refs": ["e0.l0"], "color": "#C00000"},
+        {"type": "text", "refs": ["e1.l0"], "color": "#3A3A3A"},
+        {"type": "table", "table": "e2", "header_rows": 1, "row_colors": {"0": "#1F4E79", "-1": "not a colour"}},
+    ], "omit": []}
+    _, problems, out = build(spec, elements, page, tmp_path)
+    document = Document(out)
+    border = document.paragraphs[0]._p.find(qn("w:pPr")).find(qn("w:pBdr")).find(qn("w:bottom"))
+    assert (border.get(qn("w:val")), border.get(qn("w:color"))) == ("thickThinSmallGap", "8B1A1A")
+    red, grey = document.paragraphs[1].runs[0], document.paragraphs[2].runs[0]
+    assert str(red.font.color.rgb) == "C00000" and grey.font.color.rgb is None
+    rows = document.tables[0].rows
+    assert str(rows[0].cells[0].paragraphs[0].runs[0].font.color.rgb) == "1F4E79"
+    assert rows[1].cells[0].paragraphs[0].runs[0].font.color.rgb is None
+    assert not [p for p in problems if not p.startswith("validation")]
+
+
 def test_a_table_id_cited_as_text_is_reported(page, tmp_path):
     elements = [table([["ক", "খ"]])]
     spec = {"blocks": [{"type": "text", "refs": ["e0"]}, {"type": "table", "table": "e0"}], "omit": []}

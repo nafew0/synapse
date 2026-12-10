@@ -112,7 +112,9 @@ Return a JSON spec, top to bottom in reading order:
 - "text": cite the units in "refs". role "title"/"heading"/"paragraph" join the cited lines into one
   paragraph; role "lines" keeps each cited line on its own line (addresses, designations).
   Set align, size (small, normal, large, title) and bold from how the page looks; "indent" is the
-  left indent as a share of the column width (0-0.6).
+  left indent as a share of the column width (0-0.6). Give "color" ("#C00000") only for text printed
+  in a clear colour (red, blue, green), never for black or grey print. A line printed in another
+  colour, size or weight than the lines around it is its own block.
 - "list": one item per numbered or bulleted entry; each item cites the lines of that entry,
   including the marker (১।, ২-১২।, a)).
 - "table": when the reader's table (a [table] unit, its cells listed after it) has the rows and
@@ -120,7 +122,8 @@ Return a JSON spec, top to bottom in reading order:
   "widths" are relative column widths as printed, "header_rows" how many top rows are headings.
   "align" lists each column's alignment as printed (["left", "center", "right"]), "bold_rows" the rows
   printed bold below the headings (a total row; rows count from 0, -1 is the last), and "lead_bold": true
-  when a cell's first line (an item name above its details) is bold. Only
+  when a cell's first line (an item name above its details) is bold; "row_colors" {"0": "#1F4E79"}
+  for rows printed in colour. Only
   when the reader's grid is wrong, give "rows" of cells instead, each cell citing its units, with
   rowspan/colspan and header.
 - "picture": "kind" one of logo, signature, stamp, handwriting, figure. For a reader picture unit, cite
@@ -130,13 +133,15 @@ Return a JSON spec, top to bottom in reading order:
   handwritten note is a picture; do not also cite its read text, put that unit in "omit".
 - "row": blocks side by side, as printed (a signature beside an addressee, a memo number beside a
   date). Each column has a relative "width" and its own blocks (no rows inside rows).
+- "rule": a horizontal line printed across the page or a column (under a letterhead, above a
+  footer): "weight" thin or thick, "double": true for a thick line over a thin one, and "color".
 - "spacer": a visible vertical gap, in lines. "page_break": the next page of the scan starts.
 - A table that continues on the next page is one "table": cite its parts in order, "table": ["e9", "e15"],
   and name a header row the scan repeats in "drop_rows": ["e15.r0"] (rows count from 0).
 
 Answer with one JSON object: {"blocks": [...], "omit": [{"ref": id, "why": reason}]}. Block keys:
-type, role, refs, align, size, bold, indent, items [{refs}], table, header_rows, drop_rows, bold_rows, lead_bold, rows
-[[{refs, rowspan, colspan, header}]], widths, kind, page, ref, box_2d, lines, columns [{width, blocks}].
+type, role, refs, align, size, bold, indent, items [{refs}], table, header_rows, drop_rows, bold_rows, lead_bold, row_colors, rows
+[[{refs, rowspan, colspan, header}]], widths, color, weight, double, kind, page, ref, box_2d, lines, columns [{width, blocks}].
 Cover every page.
 
 Rules:

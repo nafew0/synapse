@@ -32,12 +32,12 @@ from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Cm, Pt
+from docx.shared import Cm, Pt, RGBColor
 from PIL import Image, ImageDraw, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from elements_spec import table_rows, with_colons  # noqa: E402
-from letter import TBL_PR_ORDER, insert_ordered  # noqa: E402
+from letter import P_PR_ORDER, TBL_PR_ORDER, insert_ordered  # noqa: E402
 from office.embed import embed_font  # noqa: E402
 
 A4 = (21.0, 29.7)
@@ -58,7 +58,11 @@ LIST_MARKER = re.compile(r"^\s*((?:[০-৯\d]+(?:\s*[-–]\s*[০-৯\d]+)?|[a-
 MIN_COLUMN_CM = 1.0
 MIN_MARGIN_CM, MAX_MARGIN_CM = 1.0, 3.0
 PICTURE_TYPES = {"Image", "Picture", "Figure"}
-BLOCK_TYPES = {"text", "list", "table", "picture", "spacer", "row", "page_break"}
+BLOCK_TYPES = {"text", "list", "table", "picture", "spacer", "rule", "row", "page_break"}
+HEX_COLOR = re.compile(r"^#?([0-9a-fA-F]{6})$")
+INK_CHROMA = 48
+RULE_STYLES = {"thin": ("single", 6), "thick": ("single", 18)}
+DOUBLE_RULE = ("thickThinSmallGap", 18)
 # Pictures cut from among printed lines: any line the plan places as text is painted out of them,
 # so a signature does not carry the name printed under it, or a logo the office name beside it.
 MASKED_KINDS = {"signature", "handwriting", "initials", "logo", "figure"}
@@ -193,9 +197,24 @@ def printed_lines(elements, pages):
     return found
 
 
-def set_run(run, size, bold=False):
+def colour(value, ink=True):
+    """The hex colour the plan read off the scan, or None. Text ("ink") keeps a colour only when it
+    is clearly coloured: a faded or grey-tinted scan of black print stays black."""
+    match = HEX_COLOR.match(value.strip()) if isinstance(value, str) else None
+    if not match:
+        return None
+    hex_value = match.group(1).upper()
+    channels = [int(hex_value[i : i + 2], 16) for i in (0, 2, 4)]
+    if ink and max(channels) - min(channels) < INK_CHROMA:
+        return None
+    return hex_value
+
+
+def set_run(run, size, bold=False, color=None):
     run.font.size = Pt(size)
     run.font.bold = bold
+    if color:
+        run.font.color.rgb = RGBColor.from_string(color)
     r_pr = run._element.get_or_add_rPr()
     fonts = r_pr.find(qn("w:rFonts"))
     if fonts is None:
@@ -533,7 +552,7 @@ class Builder:
             indent = number(block.get("indent"), 0)
             if indent > 0:
                 paragraph.paragraph_format.left_indent = Cm(min(indent, 0.6) * width_cm)
-            set_run(paragraph.add_run(" ".join(group)), size, bold)
+            set_run(paragraph.add_run(" ".join(group)), size, bold, colour(block.get("color")))
 
     def list_block(self, container, block, width_cm):
         size = SIZES.get(block.get("size", "normal"), SIZES["normal"])
@@ -597,6 +616,11 @@ class Builder:
         named = block.get("bold_rows") if isinstance(block.get("bold_rows"), list) else []
         bold_rows = {len(rows) + int(n) if int(n) < 0 else int(n) for n in named if isinstance(n, (int, float))}
         lead_bold = bool(block.get("lead_bold"))
+        named_colors = block.get("row_colors") if isinstance(block.get("row_colors"), dict) else {}
+        row_colors = {}
+        for key, value in named_colors.items():
+            if str(key).lstrip("-").isdigit() and colour(value):
+                row_colors[len(rows) + int(key) if int(key) < 0 else int(key)] = colour(value)
         taken = set()
         for r, row in enumerate(rows):
             c = 0
@@ -612,10 +636,10 @@ class Builder:
                 if end is not target:
                     target = target.merge(end)
                 taken.update((r + i, c + j) for i in range(down) for j in range(across))
-                self.cell_text(target, cell, r in bold_rows, aligns[c] if c < len(aligns) else None, lead_bold)
+                self.cell_text(target, cell, r in bold_rows, aligns[c] if c < len(aligns) else None, lead_bold, row_colors.get(r))
                 c += across
 
-    def cell_text(self, target, cell, bold_row, align, lead_bold):
+    def cell_text(self, target, cell, bold_row, align, lead_bold, color=None):
         """A cell's text, one paragraph per bulleted line the reader joined into one string. A table
         whose items print their name in bold over their details sets "lead_bold"."""
         header = bool(cell.get("header"))
@@ -628,7 +652,7 @@ class Builder:
             elif align in ALIGN:
                 paragraph.alignment = ALIGN[align]
             lead = lead_bold and index == 0 and len(pieces) > 1
-            set_run(paragraph.add_run(piece), SIZES["small"], header or bold_row or lead)
+            set_run(paragraph.add_run(piece), SIZES["small"], header or bold_row or lead, color)
 
     def picture_place(self, block):
         """Page and [x0, y0, x1, y1] box for a picture block: a reader picture cited by "ref", a
@@ -716,9 +740,25 @@ class Builder:
             self.table(container, block, width_cm)
         elif kind == "picture":
             self.picture(container, block, width_cm)
+        elif kind == "rule":
+            self.rule(container, block)
         elif kind == "spacer":
             lines = min(max(number(block.get("lines"), 1), 0), 10)
             plain(container.add_paragraph(), 0).paragraph_format.space_after = Pt(6 * lines)
+
+    def rule(self, container, block):
+        """A printed horizontal line: a paragraph border, so it stays a line in Word."""
+        style, size = DOUBLE_RULE if block.get("double") else RULE_STYLES.get(str(block.get("weight")), RULE_STYLES["thin"])
+        paragraph = plain(container.add_paragraph(), 0)
+        paragraph.paragraph_format.line_spacing = Pt(4)
+        p_pr = paragraph._p.get_or_add_pPr()
+        borders = OxmlElement("w:pBdr")
+        bottom = OxmlElement("w:bottom")
+        color = colour(block.get("color"), ink=False) or "000000"
+        for key, value in (("w:val", style), ("w:sz", str(size)), ("w:space", "1"), ("w:color", color)):
+            bottom.set(qn(key), value)
+        borders.append(bottom)
+        insert_ordered(p_pr, borders, P_PR_ORDER)
 
     def row(self, document, block):
         columns = [c for c in block.get("columns") or [] if isinstance(c, dict)]
