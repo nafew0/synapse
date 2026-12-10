@@ -220,7 +220,7 @@ async function readDocument(
     };
   }
 
-  const { texts, kinds } = await readPdfPages(
+  const { texts, kinds, lines, sizes } = await readPdfPages(
     new Uint8Array(buffer),
     defaultAutoPreparation.ocrMinCharsPerPage,
   );
@@ -234,7 +234,7 @@ async function readDocument(
   ) {
     const usable = texts.map((text, index) => (needed.includes(index + 1) ? '' : text));
     return {
-      elements: mergePages({ ocrElements: [], ocrPages: [], texts: usable }),
+      elements: mergePages({ ocrElements: [], ocrPages: [], texts: usable, lines, sizes }),
       pagesRead: [],
       pagesSkipped: needed,
       pagesCharged: 0,
@@ -252,7 +252,7 @@ async function readDocument(
   /* A skipped page's parser text is damaged or empty, so it is left out rather than passed on. */
   const usable = texts.map((text, index) => (pagesSkipped.includes(index + 1) ? '' : text));
   return {
-    elements: mergePages({ ocrElements, ocrPages: pagesRead, texts: usable }),
+    elements: mergePages({ ocrElements, ocrPages: pagesRead, texts: usable, lines, sizes }),
     pagesRead,
     pagesSkipped,
     pagesCharged: countPagesReturned(ocrElements),

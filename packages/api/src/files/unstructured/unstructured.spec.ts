@@ -187,6 +187,27 @@ describe('merge', () => {
     expect(merged.map((e) => e.text)).not.toContain('damaged layer');
   });
 
+  it('gives each typed line its own element with its box when the parser knows where lines sit', () => {
+    const merged = mergePages({
+      ocrPages: [2],
+      texts: ['অফিস আদেশ তারিখ', ''],
+      lines: [
+        [
+          { text: 'অফিস আদেশ', box: [100, 50, 300, 70] },
+          { text: 'তারিখ', box: [400, 50, 500, 70] },
+        ],
+        [],
+      ],
+      sizes: [
+        [600, 800],
+        [600, 800],
+      ],
+      ocrElements: [{ type: 'Title', text: 'স্ক্যান', metadata: { page_number: 1 } }],
+    });
+    expect(merged.map((e) => e.text)).toEqual(['অফিস আদেশ', 'তারিখ', 'স্ক্যান']);
+    expect(layoutUnits(merged)[1]).toMatchObject({ page: 1, box: [667, 63, 833, 88] });
+  });
+
   it('repairs the Khmer sign the model writes for a Bangla visarga', () => {
     const [element] = mergePages({
       ocrPages: [1],
@@ -458,6 +479,7 @@ describe('read_document', () => {
       model: 'openai/gpt-6-luna',
       costUsd,
       attempts: 1,
+      calls: 1,
     }));
 
   it('puts the layout plan in the sandbox, names layout.py first and charges its cost once', async () => {

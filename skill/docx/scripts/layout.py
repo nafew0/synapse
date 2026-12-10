@@ -12,6 +12,10 @@ spec: which units form a heading, paragraph, list or table, what sits side by si
 crop the handwriting. This script copies each unit's text exactly as read, so the model decides
 structure only and can never change a word or a number. It then checks that every unit appears
 once, that no column is too narrow and that Bangla runs use Nikosh, and prints the report.
+Before building it puts right what the scan clearly shows and the plan missed (a picture stacked
+against the text beside it; a one-line block's alignment), with a "note:" for each change, and
+after it prints a "layout:" line for each block still placed differently from the scan. Those
+lines do not fail the check.
 Exit code: 0 passed, 2 the checks failed (the file is still written), 1 the build broke.
 """
 
@@ -28,12 +32,12 @@ from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Cm, Pt
+from docx.shared import Cm, Pt, RGBColor
 from PIL import Image, ImageDraw, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from elements_spec import table_rows, with_colons  # noqa: E402
-from letter import TBL_PR_ORDER, insert_ordered  # noqa: E402
+from letter import P_PR_ORDER, TBL_PR_ORDER, insert_ordered  # noqa: E402
 from office.embed import embed_font  # noqa: E402
 
 A4 = (21.0, 29.7)
@@ -49,11 +53,16 @@ ALIGN = {
 BANGLA = re.compile("[ঀ-৿]")
 SPLIT_REF = re.compile(r"^([^<>]+)([<>])(.+)$")
 ROW_REF = re.compile(r"^(e\d+)\.r(\d+)$")
+CELL_BULLET = re.compile(r"(?<=[^\d\s])\s+(?=[*•●▪]\s)")
 LIST_MARKER = re.compile(r"^\s*((?:[০-৯\d]+(?:\s*[-–]\s*[০-৯\d]+)?|[a-zA-Zক-হ])\s*[।.)]|[•\-–])\s*")
 MIN_COLUMN_CM = 1.0
 MIN_MARGIN_CM, MAX_MARGIN_CM = 1.0, 3.0
 PICTURE_TYPES = {"Image", "Picture", "Figure"}
-BLOCK_TYPES = {"text", "list", "table", "picture", "spacer", "row", "page_break"}
+BLOCK_TYPES = {"text", "list", "table", "picture", "spacer", "rule", "row", "page_break"}
+HEX_COLOR = re.compile(r"^#?([0-9a-fA-F]{6})$")
+INK_CHROMA = 48
+RULE_STYLES = {"thin": ("single", 6), "thick": ("single", 18)}
+DOUBLE_RULE = ("thickThinSmallGap", 18)
 # Pictures cut from among printed lines: any line the plan places as text is painted out of them,
 # so a signature does not carry the name printed under it, or a logo the office name beside it.
 MASKED_KINDS = {"signature", "handwriting", "initials", "logo", "figure"}
@@ -188,9 +197,24 @@ def printed_lines(elements, pages):
     return found
 
 
-def set_run(run, size, bold=False):
+def colour(value, ink=True):
+    """The hex colour the plan read off the scan, or None. Text ("ink") keeps a colour only when it
+    is clearly coloured: a faded or grey-tinted scan of black print stays black."""
+    match = HEX_COLOR.match(value.strip()) if isinstance(value, str) else None
+    if not match:
+        return None
+    hex_value = match.group(1).upper()
+    channels = [int(hex_value[i : i + 2], 16) for i in (0, 2, 4)]
+    if ink and max(channels) - min(channels) < INK_CHROMA:
+        return None
+    return hex_value
+
+
+def set_run(run, size, bold=False, color=None):
     run.font.size = Pt(size)
     run.font.bold = bold
+    if color:
+        run.font.color.rgb = RGBColor.from_string(color)
     r_pr = run._element.get_or_add_rPr()
     fonts = r_pr.find(qn("w:rFonts"))
     if fonts is None:
@@ -288,6 +312,171 @@ def shares(values, count):
     return [v / total for v in values]
 
 
+def drawn_box(block):
+    """A picture block's own page and [x0, y0, x1, y1] box from "box_2d" [ymin, xmin, ymax, xmax] or
+    "box"; None for the box when it has neither."""
+    page = int(number(block.get("page"), 1)) or 1
+    if isinstance(block.get("box_2d"), list) and len(block["box_2d"]) == 4:
+        y0, x0, y1, x1 = (number(v, -1) for v in block["box_2d"])
+        return page, [x0, y0, x1, y1]
+    if isinstance(block.get("box"), list) and len(block["box"]) == 4:
+        return page, [number(v, -1) for v in block["box"]]
+    return page, None
+
+
+# Two blocks sit side by side when their heights overlap by this share of the shorter one.
+BESIDE = 0.5
+# A block that starts this far (0-1000 grid) above the block placed before it is out of order.
+OUT_OF_ORDER = 30
+SIDE_BY_SIDE_TYPES = {"text", "picture"}
+
+
+def unit_places(unit_list, lines):
+    """Unit id -> (page, box) where the scan shows it: each line found on the page, each picture,
+    and each table (which only widens the printed area; table blocks are not moved)."""
+    places = dict(lines or {})
+    for unit in unit_list:
+        if unit["kind"] in ("picture", "table") and unit.get("box"):
+            places[unit["id"]] = (unit.get("page", 1), unit["box"])
+    return places
+
+
+def union(boxes):
+    return [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
+
+
+def block_place(block, places):
+    """(page, box) a block covers on the scan, from the units it cites on its first page; None when
+    none of them was found."""
+    block = normal_block(block)
+    if block is None:
+        return None
+    if block.get("type") == "picture":
+        if block.get("ref"):
+            return places.get(str(block["ref"]))
+        page, box = drawn_box(block)
+        return (page, box) if box and all(0 <= v <= 1000 for v in box) else None
+    found = [places[ref] for ref in sorted(cited_refs([block])) if ref in places]
+    if block.get("type") == "row":
+        for column in block.get("columns") or []:
+            for leaf in column.get("blocks") or [] if isinstance(column, dict) else []:
+                where = block_place(leaf, places)
+                if where:
+                    found.append(where)
+    if not found:
+        return None
+    page = min(where[0] for where in found)
+    return page, union([box for where_page, box in found if where_page == page])
+
+
+def beside(a, b):
+    """Whether two placed blocks are printed side by side: same page, heights overlapping, apart across."""
+    (page_a, box_a), (page_b, box_b) = a, b
+    if page_a != page_b:
+        return False
+    overlap = min(box_a[3], box_b[3]) - max(box_a[1], box_b[1])
+    shorter = min(box_a[3] - box_a[1], box_b[3] - box_b[1])
+    return shorter > 0 and overlap >= BESIDE * shorter and (box_a[2] <= box_b[0] or box_b[2] <= box_a[0])
+
+
+def describe(block):
+    block = normal_block(block) or {}
+    ids = sorted(cited_refs([block]))
+    if block.get("type") == "picture":
+        return f"{block.get('kind', 'picture')} {block.get('ref') or ''}".strip()
+    return f"{block.get('type')} {', '.join(ids[:2])}{'…' if len(ids) > 2 else ''}"
+
+
+def printed_area(places):
+    """(left, right) of everything found on the document's pages: the margins a line is aligned
+    within. A page with one short line has no margins of its own."""
+    boxes = [box for _page, box in places.values()]
+    if not boxes:
+        return 0, 1000
+    return min(b[0] for b in boxes), max(b[2] for b in boxes)
+
+
+def scan_align(where, area):
+    """How a one-line block sits across the printed area: "center", "right", "left", or None."""
+    _page, box = where
+    left, right = area
+    width = right - left
+    if width <= 0:
+        return None
+    before, after = box[0] - left, right - box[2]
+    if before < 0.03 * width:
+        return "left"
+    if after < 0.03 * width and before > 0.3 * width:
+        return "right"
+    if before > 0.1 * width and abs(before - after) < 0.06 * width:
+        return "center"
+    return None
+
+
+def arrange(spec, places):
+    """The plan with what the scan clearly shows put right, and a note for each change:
+    a picture and the text beside it that the plan stacked are put side by side in a row, and a
+    one-line text block without an alignment gets the alignment it has on the scan."""
+    blocks = [normal_block(b) for b in spec.get("blocks") or []]
+    blocks = [b for b in blocks if b is not None]
+    notes = []
+    area = printed_area(places)
+    arranged = []
+    index = 0
+    while index < len(blocks):
+        block = blocks[index]
+        following = blocks[index + 1] if index + 1 < len(blocks) else None
+        here = block_place(block, places)
+        there = block_place(following, places) if following else None
+        types = {block.get("type"), (following or {}).get("type")}
+        if here and there and types <= SIDE_BY_SIDE_TYPES and "picture" in types and beside(here, there):
+            pair = sorted([(here, block), (there, following)], key=lambda item: item[0][1][0])
+            (left_place, left), (right_place, right) = pair
+            middle = (left_place[1][2] + right_place[1][0]) / 2
+            widths = [max(middle - left_place[1][0], 1), max(right_place[1][2] - middle, 1)]
+            arranged.append({"type": "row", "columns": [
+                {"width": widths[0], "blocks": [left]}, {"width": widths[1], "blocks": [right]},
+            ]})
+            notes.append(f"put {describe(left)} and {describe(right)} side by side, as on page {here[0]} of the scan")
+            index += 2
+            continue
+        if block.get("type") == "text" and "align" not in block and len(cited_refs([block])) == 1 and here:
+            align = scan_align(here, area)
+            if align in ("center", "right"):
+                block = {**block, "align": align}
+                notes.append(f"aligned {describe(block)} {align}, as on the scan")
+        arranged.append(block)
+        index += 1
+    return {**spec, "blocks": arranged}, notes
+
+
+def placement_problems(spec, places):
+    """Where the plan places blocks differently from the scan, as plain lines. They do not fail the
+    check: the file still holds every word, and the rules rebuild would not place them better."""
+    problems = []
+    area = printed_area(places)
+    previous = None
+    for block in (normal_block(b) for b in spec.get("blocks") or []):
+        if block is None or block.get("type") in ("page_break", "spacer"):
+            previous = None if (block or {}).get("type") == "page_break" else previous
+            continue
+        here = block_place(block, places)
+        if here and previous:
+            before_block, before = previous
+            if beside(before, here):
+                problems.append(f"page {here[0]}: {describe(before_block)} and {describe(block)} sit side by side on the scan but are placed one above the other")
+            elif here[0] == before[0] and here[1][1] < before[1][1] - OUT_OF_ORDER and here[1][3] <= before[1][1]:
+                problems.append(f"page {here[0]}: {describe(block)} is printed above {describe(before_block)} but placed after it")
+        if here and block.get("type") == "text" and len(cited_refs([block])) == 1:
+            shown = scan_align(here, area)
+            placed = block.get("align", "left")
+            if shown and isinstance(placed, str) and placed in ALIGN and shown != placed and {shown, placed} != {"left", "justify"}:
+                problems.append(f"page {here[0]}: {describe(block)} is {shown}-aligned on the scan but placed {placed}")
+        if here:
+            previous = (block, here)
+    return problems
+
+
 class Builder:
     def __init__(self, spec, unit_list, pages, qa, lines=None):
         self.spec = spec
@@ -359,11 +548,11 @@ class Builder:
         groups = [[piece] for piece in pieces] if block.get("role") == "lines" else [pieces]
         for group in groups:
             paragraph = plain(container.add_paragraph())
-            paragraph.alignment = ALIGN.get(block.get("align", "left"), WD_ALIGN_PARAGRAPH.LEFT)
+            paragraph.alignment = ALIGN.get(str(block.get("align", "left")), WD_ALIGN_PARAGRAPH.LEFT)
             indent = number(block.get("indent"), 0)
             if indent > 0:
                 paragraph.paragraph_format.left_indent = Cm(min(indent, 0.6) * width_cm)
-            set_run(paragraph.add_run(" ".join(group)), size, bold)
+            set_run(paragraph.add_run(" ".join(group)), size, bold, colour(block.get("color")))
 
     def list_block(self, container, block, width_cm):
         size = SIZES.get(block.get("size", "normal"), SIZES["normal"])
@@ -423,6 +612,15 @@ class Builder:
             return
         widths = [share * width_cm for share in shares(block.get("widths"), columns)]
         table = fixed_table(container, widths, len(rows), ruled=True)
+        aligns = block.get("align") if isinstance(block.get("align"), list) else []
+        named = block.get("bold_rows") if isinstance(block.get("bold_rows"), list) else []
+        bold_rows = {len(rows) + int(n) if int(n) < 0 else int(n) for n in named if isinstance(n, (int, float))}
+        lead_bold = bool(block.get("lead_bold"))
+        named_colors = block.get("row_colors") if isinstance(block.get("row_colors"), dict) else {}
+        row_colors = {}
+        for key, value in named_colors.items():
+            if str(key).lstrip("-").isdigit() and colour(value):
+                row_colors[len(rows) + int(key) if int(key) < 0 else int(key)] = colour(value)
         taken = set()
         for r, row in enumerate(rows):
             c = 0
@@ -438,9 +636,23 @@ class Builder:
                 if end is not target:
                     target = target.merge(end)
                 taken.update((r + i, c + j) for i in range(down) for j in range(across))
-                paragraph = plain(target.paragraphs[0], 0)
-                set_run(paragraph.add_run(" ".join(self.text_of(cell.get("refs")))), SIZES["small"], bool(cell.get("header")))
+                self.cell_text(target, cell, r in bold_rows, aligns[c] if c < len(aligns) else None, lead_bold, row_colors.get(r))
                 c += across
+
+    def cell_text(self, target, cell, bold_row, align, lead_bold, color=None):
+        """A cell's text, one paragraph per bulleted line the reader joined into one string. A table
+        whose items print their name in bold over their details sets "lead_bold"."""
+        header = bool(cell.get("header"))
+        text = " ".join(self.text_of(cell.get("refs")))
+        pieces = [text] if header else [piece for piece in CELL_BULLET.split(text) if piece] or [""]
+        for index, piece in enumerate(pieces):
+            paragraph = plain(target.paragraphs[0] if index == 0 else target.add_paragraph(), 0)
+            if header and align:
+                paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            elif align in ALIGN:
+                paragraph.alignment = ALIGN[align]
+            lead = lead_bold and index == 0 and len(pieces) > 1
+            set_run(paragraph.add_run(piece), SIZES["small"], header or bold_row or lead, color)
 
     def picture_place(self, block):
         """Page and [x0, y0, x1, y1] box for a picture block: a reader picture cited by "ref", a
@@ -451,13 +663,8 @@ class Builder:
                 self.unknown.append(str(block["ref"]))
                 return None, None
             return unit.get("page", 1), unit["box"]
-        page = int(number(block.get("page"), 1)) or 1
-        if isinstance(block.get("box_2d"), list) and len(block["box_2d"]) == 4:
-            y0, x0, y1, x1 = (number(v, -1) for v in block["box_2d"])
-            box = [x0, y0, x1, y1]
-        elif isinstance(block.get("box"), list) and len(block["box"]) == 4:
-            box = [number(v, -1) for v in block["box"]]
-        else:
+        page, box = drawn_box(block)
+        if box is None:
             self.bad.append(f"picture ({block.get('kind', 'no kind')}) has no ref, box_2d or box")
             return None, None
         x0, y0, x1, y1 = box
@@ -501,7 +708,7 @@ class Builder:
         crop.save(path)
         size_cm = min(crop.width / w * self.page[0], width_cm)
         paragraph = plain(container.add_paragraph(), 0)
-        paragraph.alignment = ALIGN.get(block.get("align", "center"), WD_ALIGN_PARAGRAPH.CENTER)
+        paragraph.alignment = ALIGN.get(str(block.get("align", "center")), WD_ALIGN_PARAGRAPH.CENTER)
         paragraph.add_run().add_picture(str(path), width=Cm(size_cm))
 
     def without_print(self, crop, page, origin, size):
@@ -533,9 +740,25 @@ class Builder:
             self.table(container, block, width_cm)
         elif kind == "picture":
             self.picture(container, block, width_cm)
+        elif kind == "rule":
+            self.rule(container, block)
         elif kind == "spacer":
             lines = min(max(number(block.get("lines"), 1), 0), 10)
             plain(container.add_paragraph(), 0).paragraph_format.space_after = Pt(6 * lines)
+
+    def rule(self, container, block):
+        """A printed horizontal line: a paragraph border, so it stays a line in Word."""
+        style, size = DOUBLE_RULE if block.get("double") else RULE_STYLES.get(str(block.get("weight")), RULE_STYLES["thin"])
+        paragraph = plain(container.add_paragraph(), 0)
+        paragraph.paragraph_format.line_spacing = Pt(4)
+        p_pr = paragraph._p.get_or_add_pPr()
+        borders = OxmlElement("w:pBdr")
+        bottom = OxmlElement("w:bottom")
+        color = colour(block.get("color"), ink=False) or "000000"
+        for key, value in (("w:val", style), ("w:sz", str(size)), ("w:space", "1"), ("w:color", color)):
+            bottom.set(qn(key), value)
+        borders.append(bottom)
+        insert_ordered(p_pr, borders, P_PR_ORDER)
 
     def row(self, document, block):
         columns = [c for c in block.get("columns") or [] if isinstance(c, dict)]
@@ -644,16 +867,26 @@ def main(argv):
             spec = layout
             with Image.open(pages[0]) as image:
                 unit_list = units(elements, image.size)
-        builder = Builder(spec, unit_list, pages, qa, printed_lines(elements, pages))
+        lines = printed_lines(elements, pages)
+        places = unit_places(unit_list, lines)
+        spec, fixes = arrange(spec if isinstance(spec, dict) else {}, places)
+        builder = Builder(spec, unit_list, pages, qa, lines)
+        builder.notes.extend(fixes)
         builder.build(argv[4])
         problems = check(spec, unit_list, builder, argv[4])
+        placement = placement_problems(spec, places)
         print(f"file: {argv[4]}")
         print(f"pictures placed: {builder.pictures}")
         for note in builder.notes:
             print(f"note: {note}")
+        for line in placement:
+            print(f"layout: {line}")
         print("check: passed" if not problems else "check: FAILED\n" + "\n".join(f"- {p}" for p in problems))
         if report_path:
-            report = {"passed": not problems, "problems": problems, "notes": builder.notes, "pictures": builder.pictures}
+            report = {
+                "passed": not problems, "problems": problems, "notes": builder.notes,
+                "layout": placement, "pictures": builder.pictures,
+            }
             Path(report_path).write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
         return 0 if not problems else 2
     print(__doc__)

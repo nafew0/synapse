@@ -11,7 +11,7 @@ pytest.importorskip("docx")
 from PIL import Image  # noqa: E402
 from docx import Document  # noqa: E402
 
-from layout import Builder, check, units  # noqa: E402
+from layout import Builder, arrange, check, placement_problems, unit_places, units  # noqa: E402
 
 
 def line(text, x0=100, y0=100, x1=900, y1=140):
@@ -88,6 +88,50 @@ def test_a_whole_table_citation_copies_the_reader_grid_and_drops_a_repeated_head
     _, problems, out = build(spec, elements, page, tmp_path)
     rows = [[cell.text for cell in row.cells] for row in Document(out).tables[0].rows]
     assert rows == [["ক্রমিক", "বিবরণ"], ["০১", "ফি ৩০০/-"], ["০২", "ফি ২৫০/-"]]
+    assert not [p for p in problems if not p.startswith("validation")]
+
+
+def test_bulleted_cell_lines_are_split_and_the_plan_sets_column_alignment_and_bold(page, tmp_path):
+    elements = [table([
+        ["Description", "Qty", "Amount"],
+        ["Photo Booth * Size: 4 x 7 fit * 5mm PVC Board", "1 pcs", "7,000/-"],
+        ["Rate 2 * 3", "---", "600/-"],
+        ["Total :", "", "7,600/-"],
+    ])]
+    spec = {"blocks": [{"type": "table", "table": "e0", "header_rows": 1, "widths": [3, 1, 1],
+                        "align": ["left", "center", "center"], "bold_rows": [-1], "lead_bold": True}], "omit": []}
+    _, problems, out = build(spec, elements, page, tmp_path)
+    rows = Document(out).tables[0].rows
+    item = rows[1].cells[0].paragraphs
+    assert [p.text for p in item] == ["Photo Booth", "* Size: 4 x 7 fit", "* 5mm PVC Board"]
+    assert [bool(p.runs[0].bold) for p in item] == [True, False, False]
+    assert [p.text for p in rows[2].cells[0].paragraphs] == ["Rate 2 * 3"]
+    assert not rows[2].cells[0].paragraphs[0].runs[0].bold
+    assert rows[0].cells[0].paragraphs[0].alignment == 1
+    assert rows[1].cells[1].paragraphs[0].alignment == 1 and rows[1].cells[0].paragraphs[0].alignment == 0
+    assert all(p.runs[0].bold for p in rows[3].cells[0].paragraphs + rows[3].cells[2].paragraphs)
+    assert not [p for p in problems if not p.startswith("validation")]
+
+
+def test_a_rule_is_a_paragraph_border_and_only_clear_colours_are_kept(page, tmp_path):
+    from docx.oxml.ns import qn
+
+    elements = [line("INVOICE / BILL", y0=100, y1=140), line("Bill To", y0=200, y1=240), table([["Item", "Amount"], ["Fee", "300"]])]
+    spec = {"blocks": [
+        {"type": "rule", "weight": "thick", "double": True, "color": "#8B1A1A"},
+        {"type": "text", "refs": ["e0.l0"], "color": "#C00000"},
+        {"type": "text", "refs": ["e1.l0"], "color": "#3A3A3A"},
+        {"type": "table", "table": "e2", "header_rows": 1, "row_colors": {"0": "#1F4E79", "-1": "not a colour"}},
+    ], "omit": []}
+    _, problems, out = build(spec, elements, page, tmp_path)
+    document = Document(out)
+    border = document.paragraphs[0]._p.find(qn("w:pPr")).find(qn("w:pBdr")).find(qn("w:bottom"))
+    assert (border.get(qn("w:val")), border.get(qn("w:color"))) == ("thickThinSmallGap", "8B1A1A")
+    red, grey = document.paragraphs[1].runs[0], document.paragraphs[2].runs[0]
+    assert str(red.font.color.rgb) == "C00000" and grey.font.color.rgb is None
+    rows = document.tables[0].rows
+    assert str(rows[0].cells[0].paragraphs[0].runs[0].font.color.rgb) == "1F4E79"
+    assert rows[1].cells[0].paragraphs[0].runs[0].font.color.rgb is None
     assert not [p for p in problems if not p.startswith("validation")]
 
 
@@ -230,3 +274,58 @@ def test_a_handwriting_box_drawn_over_print_is_read_the_other_way_or_left_out(pa
     on_print = build_with([295, 160, 335, 300])
     assert on_print.pictures == 0
     assert any("left out" in note for note in on_print.notes)
+
+
+def picture(x0, y0, x1, y1):
+    element = line("", x0, y0, x1, y1)
+    element["type"] = "Image"
+    return element
+
+
+def places_of(elements):
+    unit_list = units(elements, (1000, 1400))
+    lines = {u["id"]: (1, u["box"]) for u in unit_list if u["kind"] == "line"}
+    return unit_places(unit_list, lines)
+
+
+def test_a_logo_the_plan_stacked_above_the_heading_beside_it_goes_beside_it():
+    elements = [picture(80, 50, 200, 150), line("বাংলাদেশ মেরিটাইম বিশ্ববিদ্যালয়", 260, 80, 800, 120), line("অফিস আদেশ", 340, 300, 540, 340)]
+    spec = {"blocks": [
+        {"type": "picture", "ref": "e0", "kind": "logo"},
+        {"type": "text", "refs": ["e1.l0"], "role": "title", "align": "center"},
+        {"type": "text", "refs": ["e2.l0"]},
+    ]}
+    arranged, notes = arrange(spec, places_of(elements))
+    row = arranged["blocks"][0]
+    assert row["type"] == "row"
+    assert [c["blocks"][0].get("ref") or c["blocks"][0]["refs"][0] for c in row["columns"]] == ["e0", "e1.l0"]
+    assert row["columns"][0]["width"] < row["columns"][1]["width"]
+    assert arranged["blocks"][1] == {"type": "text", "refs": ["e2.l0"], "align": "center"}
+    assert any("side by side" in n for n in notes) and any("aligned" in n for n in notes)
+    assert placement_problems(arranged, places_of(elements)) == []
+
+
+def test_text_already_aligned_or_printed_under_a_picture_is_left_as_planned():
+    elements = [picture(400, 50, 600, 150), line("শিরোনাম", 100, 200, 900, 240)]
+    spec = {"blocks": [{"type": "picture", "ref": "e0", "kind": "logo"}, {"type": "text", "refs": ["e1.l0"], "align": "left"}]}
+    arranged, notes = arrange(spec, places_of(elements))
+    assert arranged["blocks"] == spec["blocks"]
+    assert notes == []
+
+
+def test_blocks_placed_unlike_the_scan_are_reported_without_failing():
+    elements = [
+        line("স্মারক নং ৯১৬৮", 100, 100, 400, 140), line("তারিখ: ১৬/০৯/২০২৬", 600, 100, 900, 140),
+        line("উপরের লাইন", 100, 200, 900, 240), line("নিচের লাইন", 100, 400, 900, 440),
+        line("মাঝখানে", 400, 600, 600, 640),
+    ]
+    spec = {"blocks": [
+        {"type": "text", "refs": ["e0.l0"]}, {"type": "text", "refs": ["e1.l0"], "align": "right"},
+        {"type": "text", "refs": ["e3.l0"]}, {"type": "text", "refs": ["e2.l0"]},
+        {"type": "text", "refs": ["e4.l0"], "align": "left"},
+    ]}
+    problems = placement_problems(spec, places_of(elements))
+    assert any("side by side" in p and "e0.l0" in p and "e1.l0" in p for p in problems)
+    assert any("e2.l0 is printed above" in p for p in problems)
+    assert any("e4.l0 is center-aligned on the scan but placed left" in p for p in problems)
+    assert len(problems) == 3

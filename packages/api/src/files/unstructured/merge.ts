@@ -1,4 +1,5 @@
 import type { UnstructuredElement } from './types';
+import type { PageLine } from '../scan/read';
 
 /** The model sometimes writes Khmer's ៖ for Bangla's ঃ; they look alike on a scan. */
 const MISREAD_VISARGA = /\u17d6/g;
@@ -36,21 +37,54 @@ export function elementsToMarkdown(elements: UnstructuredElement[]): string {
   return blocks.join('\n\n');
 }
 
+/** A typed page's printed lines as elements with their boxes, so the layout can place them as on a scan. */
+function typedLines(
+  page: number,
+  lines: PageLine[],
+  [width, height]: [number, number],
+): UnstructuredElement[] {
+  return lines.map(({ text, box: [x0, y0, x1, y1] }) => ({
+    type: 'NarrativeText',
+    text,
+    metadata: {
+      page_number: page,
+      source: 'parser',
+      coordinates: {
+        points: [
+          [x0, y0],
+          [x0, y1],
+          [x1, y1],
+          [x1, y0],
+        ],
+        system: 'PixelSpace',
+        layout_width: width,
+        layout_height: height,
+      },
+    },
+  }));
+}
+
 /**
  * The whole document in page order: OCR's elements on the pages it read, the parser's text on the
- * rest. OCR numbered its pages within the subset, so they are mapped back to the original numbers.
- * Crops are dropped: they are large, and the sandbox cuts its own from the page.
+ * rest, one element per printed line where the parser knows where each line sits. OCR numbered its
+ * pages within the subset, so they are mapped back to the original numbers. Crops are dropped: they
+ * are large, and the sandbox cuts its own from the page.
  */
 export function mergePages({
   ocrElements,
   ocrPages,
   texts,
+  lines,
+  sizes,
 }: {
   ocrElements: UnstructuredElement[];
   /** Original page number of each page sent, in the order sent. */
   ocrPages: number[];
   /** Parser text per original page; empty for an image, which has no parser pages. */
   texts: string[];
+  /** Parser lines per original page; used for a page whose text is kept. */
+  lines?: PageLine[][];
+  sizes?: [number, number][];
 }): UnstructuredElement[] {
   const byPage = new Map<number, UnstructuredElement[]>();
   for (const element of ocrElements) {
@@ -69,6 +103,8 @@ export function mergePages({
     const text = texts[page - 1]?.trim();
     if (read.has(page)) {
       merged.push(...(byPage.get(page) ?? []));
+    } else if (text && lines?.[page - 1]?.length && sizes?.[page - 1]) {
+      merged.push(...typedLines(page, lines[page - 1], sizes[page - 1]));
     } else if (text) {
       merged.push({
         type: 'NarrativeText',
