@@ -117,7 +117,10 @@ Return a JSON spec, top to bottom in reading order:
   including the marker (১।, ২-১২।, a)).
 - "table": when the reader's table (a [table] unit, its cells listed after it) has the rows and
   columns as printed, cite it whole: {"type": "table", "table": "e9", "widths": [...], "header_rows": 1}.
-  "widths" are relative column widths as printed, "header_rows" how many top rows are headings. Only
+  "widths" are relative column widths as printed, "header_rows" how many top rows are headings.
+  "align" lists each column's alignment as printed (["left", "center", "right"]), "bold_rows" the rows
+  printed bold below the headings (a total row; rows count from 0, -1 is the last), and "lead_bold": true
+  when a cell's first line (an item name above its details) is bold. Only
   when the reader's grid is wrong, give "rows" of cells instead, each cell citing its units, with
   rowspan/colspan and header.
 - "picture": "kind" one of logo, signature, stamp, handwriting, figure. For a reader picture unit, cite
@@ -132,7 +135,7 @@ Return a JSON spec, top to bottom in reading order:
   and name a header row the scan repeats in "drop_rows": ["e15.r0"] (rows count from 0).
 
 Answer with one JSON object: {"blocks": [...], "omit": [{"ref": id, "why": reason}]}. Block keys:
-type, role, refs, align, size, bold, indent, items [{refs}], table, header_rows, drop_rows, rows
+type, role, refs, align, size, bold, indent, items [{refs}], table, header_rows, drop_rows, bold_rows, lead_bold, rows
 [[{refs, rowspan, colspan, header}]], widths, kind, page, ref, box_2d, lines, columns [{width, blocks}].
 Cover every page.
 

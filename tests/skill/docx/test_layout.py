@@ -91,6 +91,28 @@ def test_a_whole_table_citation_copies_the_reader_grid_and_drops_a_repeated_head
     assert not [p for p in problems if not p.startswith("validation")]
 
 
+def test_bulleted_cell_lines_are_split_and_the_plan_sets_column_alignment_and_bold(page, tmp_path):
+    elements = [table([
+        ["Description", "Qty", "Amount"],
+        ["Photo Booth * Size: 4 x 7 fit * 5mm PVC Board", "1 pcs", "7,000/-"],
+        ["Rate 2 * 3", "---", "600/-"],
+        ["Total :", "", "7,600/-"],
+    ])]
+    spec = {"blocks": [{"type": "table", "table": "e0", "header_rows": 1, "widths": [3, 1, 1],
+                        "align": ["left", "center", "center"], "bold_rows": [-1], "lead_bold": True}], "omit": []}
+    _, problems, out = build(spec, elements, page, tmp_path)
+    rows = Document(out).tables[0].rows
+    item = rows[1].cells[0].paragraphs
+    assert [p.text for p in item] == ["Photo Booth", "* Size: 4 x 7 fit", "* 5mm PVC Board"]
+    assert [bool(p.runs[0].bold) for p in item] == [True, False, False]
+    assert [p.text for p in rows[2].cells[0].paragraphs] == ["Rate 2 * 3"]
+    assert not rows[2].cells[0].paragraphs[0].runs[0].bold
+    assert rows[0].cells[0].paragraphs[0].alignment == 1
+    assert rows[1].cells[1].paragraphs[0].alignment == 1 and rows[1].cells[0].paragraphs[0].alignment == 0
+    assert all(p.runs[0].bold for p in rows[3].cells[0].paragraphs + rows[3].cells[2].paragraphs)
+    assert not [p for p in problems if not p.startswith("validation")]
+
+
 def test_a_table_id_cited_as_text_is_reported(page, tmp_path):
     elements = [table([["ক", "খ"]])]
     spec = {"blocks": [{"type": "text", "refs": ["e0"]}, {"type": "table", "table": "e0"}], "omit": []}

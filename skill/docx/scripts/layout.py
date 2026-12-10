@@ -53,6 +53,7 @@ ALIGN = {
 BANGLA = re.compile("[ঀ-৿]")
 SPLIT_REF = re.compile(r"^([^<>]+)([<>])(.+)$")
 ROW_REF = re.compile(r"^(e\d+)\.r(\d+)$")
+CELL_BULLET = re.compile(r"(?<=[^\d\s])\s+(?=[*•●▪]\s)")
 LIST_MARKER = re.compile(r"^\s*((?:[০-৯\d]+(?:\s*[-–]\s*[০-৯\d]+)?|[a-zA-Zক-হ])\s*[।.)]|[•\-–])\s*")
 MIN_COLUMN_CM = 1.0
 MIN_MARGIN_CM, MAX_MARGIN_CM = 1.0, 3.0
@@ -450,7 +451,7 @@ def placement_problems(spec, places):
         if here and block.get("type") == "text" and len(cited_refs([block])) == 1:
             shown = scan_align(here, area)
             placed = block.get("align", "left")
-            if shown and placed in ALIGN and shown != placed and {shown, placed} != {"left", "justify"}:
+            if shown and isinstance(placed, str) and placed in ALIGN and shown != placed and {shown, placed} != {"left", "justify"}:
                 problems.append(f"page {here[0]}: {describe(block)} is {shown}-aligned on the scan but placed {placed}")
         if here:
             previous = (block, here)
@@ -528,7 +529,7 @@ class Builder:
         groups = [[piece] for piece in pieces] if block.get("role") == "lines" else [pieces]
         for group in groups:
             paragraph = plain(container.add_paragraph())
-            paragraph.alignment = ALIGN.get(block.get("align", "left"), WD_ALIGN_PARAGRAPH.LEFT)
+            paragraph.alignment = ALIGN.get(str(block.get("align", "left")), WD_ALIGN_PARAGRAPH.LEFT)
             indent = number(block.get("indent"), 0)
             if indent > 0:
                 paragraph.paragraph_format.left_indent = Cm(min(indent, 0.6) * width_cm)
@@ -592,6 +593,10 @@ class Builder:
             return
         widths = [share * width_cm for share in shares(block.get("widths"), columns)]
         table = fixed_table(container, widths, len(rows), ruled=True)
+        aligns = block.get("align") if isinstance(block.get("align"), list) else []
+        named = block.get("bold_rows") if isinstance(block.get("bold_rows"), list) else []
+        bold_rows = {len(rows) + int(n) if int(n) < 0 else int(n) for n in named if isinstance(n, (int, float))}
+        lead_bold = bool(block.get("lead_bold"))
         taken = set()
         for r, row in enumerate(rows):
             c = 0
@@ -607,9 +612,23 @@ class Builder:
                 if end is not target:
                     target = target.merge(end)
                 taken.update((r + i, c + j) for i in range(down) for j in range(across))
-                paragraph = plain(target.paragraphs[0], 0)
-                set_run(paragraph.add_run(" ".join(self.text_of(cell.get("refs")))), SIZES["small"], bool(cell.get("header")))
+                self.cell_text(target, cell, r in bold_rows, aligns[c] if c < len(aligns) else None, lead_bold)
                 c += across
+
+    def cell_text(self, target, cell, bold_row, align, lead_bold):
+        """A cell's text, one paragraph per bulleted line the reader joined into one string. A table
+        whose items print their name in bold over their details sets "lead_bold"."""
+        header = bool(cell.get("header"))
+        text = " ".join(self.text_of(cell.get("refs")))
+        pieces = [text] if header else [piece for piece in CELL_BULLET.split(text) if piece] or [""]
+        for index, piece in enumerate(pieces):
+            paragraph = plain(target.paragraphs[0] if index == 0 else target.add_paragraph(), 0)
+            if header and align:
+                paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            elif align in ALIGN:
+                paragraph.alignment = ALIGN[align]
+            lead = lead_bold and index == 0 and len(pieces) > 1
+            set_run(paragraph.add_run(piece), SIZES["small"], header or bold_row or lead)
 
     def picture_place(self, block):
         """Page and [x0, y0, x1, y1] box for a picture block: a reader picture cited by "ref", a
@@ -665,7 +684,7 @@ class Builder:
         crop.save(path)
         size_cm = min(crop.width / w * self.page[0], width_cm)
         paragraph = plain(container.add_paragraph(), 0)
-        paragraph.alignment = ALIGN.get(block.get("align", "center"), WD_ALIGN_PARAGRAPH.CENTER)
+        paragraph.alignment = ALIGN.get(str(block.get("align", "center")), WD_ALIGN_PARAGRAPH.CENTER)
         paragraph.add_run().add_picture(str(path), width=Cm(size_cm))
 
     def without_print(self, crop, page, origin, size):
