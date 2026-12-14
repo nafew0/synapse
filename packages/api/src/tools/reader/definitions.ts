@@ -51,7 +51,7 @@ export interface WebpageReaderToolDefinition {
 
 export const webpageReaderDefinition: WebpageReaderToolDefinition = {
   name: WEBPAGE_READER_TOOL_NAME,
-  description: `Reads web pages or PDFs and returns the main content of each as markdown. Pass every page you need in one call, up to ${MAX_URLS_PER_CALL}; they are read at the same time. Use it for every URL the user gives and for the search results you rely on. Long pages are truncated. It can also download images (images), alone or with pages.`,
+  description: `Reads web pages or PDFs and returns the main content of each as markdown. Pass every page you need in one call, up to ${MAX_URLS_PER_CALL}; they are read at the same time. Use it for every URL the user gives and for the search results you rely on. Long pages are truncated. It can also download images (images), alone or with pages. Each page read has a "Cite as" code under its URL: in a chat reply, put the code right after the sentence that uses that page, copied exactly. Never put the codes in files, documents or slides.`,
   schema: webpageReaderSchema,
 };
 

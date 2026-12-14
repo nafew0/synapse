@@ -128,6 +128,40 @@ describe('webpage_reader tool', () => {
     expect(text).not.toMatch(/firecrawl|jina/i);
   });
 
+  it('numbers the pages it read for citing, one turn per call, and hands them to the chat', async () => {
+    const tool = make({ firecrawl: null });
+    const call = (id: string) =>
+      tool.invoke({
+        id,
+        name: tool.name,
+        type: 'tool_call',
+        args: { urls: ['https://site.test/a', 'https://site.test/scan.pdf'] },
+      });
+
+    const first = await call('call-1');
+    expect(first.content).toContain('Cite as: \\ue202turn100search0');
+    expect(first.artifact.web_search).toMatchObject({
+      turn: 100,
+      organic: [{ position: 1, link: expect.stringContaining('site.test/a'), title: 'Page' }],
+    });
+    expect(first.artifact.web_search.organic).toHaveLength(1);
+
+    const second = await call('call-2');
+    expect(second.content).toContain('Cite as: \\ue202turn101search0');
+    expect(second.artifact.web_search.turn).toBe(101);
+  });
+
+  it('hands nothing to cite when no page could be read', async () => {
+    const result = await make({ firecrawl: null }).invoke({
+      id: 'call-3',
+      name: 'webpage_reader',
+      type: 'tool_call',
+      args: { urls: ['https://site.test/scan.pdf'] },
+    });
+    expect(result.content).not.toContain('Cite as');
+    expect(result.artifact).toBeUndefined();
+  });
+
   it('falls back for a page the reader cannot read when a key is set', async () => {
     const text = await make().invoke({ urls: ['https://site.test/scan.pdf'] });
     expect(text).toContain('# Fallback');

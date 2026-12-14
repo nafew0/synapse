@@ -142,4 +142,97 @@ describe('Citation', () => {
       'https://example.com',
     );
   });
+
+  const readerPages = {
+    '100': {
+      turn: 100,
+      organic: [
+        {
+          attribution: 'bdren.net.bd',
+          link: 'https://www.bdren.net.bd/services',
+          snippet: 'A research network for universities.',
+          title: 'Services',
+        },
+        {
+          attribution: 'eduroam.org',
+          link: 'https://eduroam.org/where',
+          snippet: 'Roaming Wi-Fi for campuses.',
+          title: 'Where can I eduroam?',
+        },
+      ],
+    },
+  };
+
+  /** jsdom has no PointerEvent, so the pointer type is set on a plain event. */
+  const pointerDown = (target: Element, pointerType: string) => {
+    const event = new Event('pointerdown', { bubbles: true });
+    Object.defineProperty(event, 'pointerType', { value: pointerType });
+    target.dispatchEvent(event);
+  };
+
+  const readerCitation = (index: number) => (
+    <Citation
+      citationId={`reader-${index}`}
+      citationType="standalone"
+      node={{
+        properties: {
+          citation: { turn: 100, refType: 'search', index },
+          citationId: `reader-${index}`,
+        },
+      }}
+    />
+  );
+
+  it('shows a page the reader read as its site icon, named for screen readers', () => {
+    renderWithProviders(readerCitation(0), readerPages as any);
+
+    const link = screen.getByRole('link', { name: 'bdren.net.bd' });
+    expect(link).toHaveAttribute('href', 'https://www.bdren.net.bd/services');
+    const icon = link.querySelector('img');
+    expect(icon).toHaveAttribute('src', expect.stringContaining('domain=bdren.net.bd'));
+    expect(link).toHaveClass('group/cite');
+  });
+
+  it('opens the source card on the first tap of a touch screen instead of leaving the chat', async () => {
+    renderWithProviders(readerCitation(1), readerPages as any);
+
+    const link = screen.getByRole('link', { name: 'eduroam.org' });
+    pointerDown(link, 'touch');
+    const tap = new MouseEvent('click', { bubbles: true, cancelable: true });
+    link.dispatchEvent(tap);
+
+    expect(tap.defaultPrevented).toBe(true);
+    expect(await screen.findByText('Roaming Wi-Fi for campuses.')).toBeInTheDocument();
+  });
+
+  it('lets a mouse click follow the link', () => {
+    renderWithProviders(readerCitation(0), readerPages as any);
+
+    const link = screen.getByRole('link', { name: 'bdren.net.bd' });
+    pointerDown(link, 'mouse');
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+    link.dispatchEvent(click);
+
+    expect(click.defaultPrevented).toBe(false);
+  });
+
+  it('shows a grouped web citation as the first site icon and a count of the rest', () => {
+    renderWithProviders(
+      <CompositeCitation
+        node={{
+          properties: {
+            citationId: 'reader-group',
+            citations: [
+              { turn: 100, refType: 'search', index: 0 },
+              { turn: 100, refType: 'search', index: 1 },
+            ],
+          },
+        }}
+      />,
+      readerPages as any,
+    );
+
+    const link = screen.getByRole('link', { name: 'bdren.net.bd' });
+    expect(link).toHaveTextContent('+1');
+  });
 });

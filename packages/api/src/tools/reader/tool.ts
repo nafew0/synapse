@@ -1,6 +1,8 @@
 import { randomUUID } from 'crypto';
+import { Tools } from 'librechat-data-provider';
 import { tool } from '@librechat/agents/langchain/tools';
 import type { DynamicStructuredTool } from '@librechat/agents/langchain/tools';
+import type { SearchResultData } from 'librechat-data-provider';
 import type { FirecrawlBudgetScope } from '~/tools/firecrawl/budget';
 import type { FirecrawlConfig } from '~/tools/firecrawl/client';
 import type { FirecrawlLedger } from '~/tools/firecrawl/ledger';
@@ -18,6 +20,7 @@ import { reserveCall } from '~/tools/firecrawl/budget';
 import { getWebReaderConfig } from './reader';
 import { getWebReaderStore } from './store';
 import { readWebPages, PAGE_SEPARATOR } from './batch';
+import { citePages, READER_FIRST_TURN } from './citations';
 
 interface ToolRunConfig {
   signal?: AbortSignal;
@@ -54,6 +57,8 @@ export interface WebpageReaderToolOptions {
 export interface WebpageReaderArtifact {
   content?: Array<{ type: 'image_url'; image_url: { url: string } }>;
   [SAVED_FILES_ARTIFACT_KEY]?: unknown[];
+  /** The pages read, which the chat shows as source chips where the reply cites them. */
+  [Tools.web_search]?: SearchResultData;
 }
 
 const urlsOf = ({ urls, url }: WebpageReaderInput): string[] => [
@@ -120,6 +125,7 @@ export function createWebpageReaderTool({
 }: WebpageReaderToolOptions = {}): DynamicStructuredTool {
   const fallback = settings.fallback ? firecrawl : null;
   const usedNames = new Set<string>();
+  let nextTurn = READER_FIRST_TURN;
   return tool(
     async (
       input: WebpageReaderInput,
@@ -160,13 +166,23 @@ export function createWebpageReaderTool({
               runConfig?.signal,
             );
       const [pageText, downloaded] = await Promise.all([readPages(), readImages()]);
-      const text = [pageText, downloaded?.text].filter(Boolean).join(PAGE_SEPARATOR);
-      if (!downloaded || downloaded.savedFiles.length === 0) {
+      const cited = pageText ? citePages(pageText, nextTurn) : null;
+      if (cited) {
+        nextTurn++;
+      }
+      const text = [cited?.text ?? pageText, downloaded?.text].filter(Boolean).join(PAGE_SEPARATOR);
+      const saved = downloaded && downloaded.savedFiles.length > 0 ? downloaded : null;
+      if (!cited && !saved) {
         return [text, undefined];
       }
       return [
         text,
-        { content: downloaded.content, [SAVED_FILES_ARTIFACT_KEY]: downloaded.savedFiles },
+        {
+          ...(cited ? { [Tools.web_search]: cited.sources } : {}),
+          ...(saved
+            ? { content: saved.content, [SAVED_FILES_ARTIFACT_KEY]: saved.savedFiles }
+            : {}),
+        },
       ];
     },
     { ...webpageReaderDefinitionFor(name), responseFormat: 'content_and_artifact' },
