@@ -122,8 +122,9 @@ describe('webpage_reader tool', () => {
       urls: ['https://site.test/a', 'https://site.test/scan.pdf'],
     });
     const blocks = text.split(PAGE_SEPARATOR);
-    expect(blocks[0]).toContain('# Page');
-    expect(blocks[1]).toBe("The page at https://site.test/scan.pdf can't be read.");
+    expect(blocks[0]).toContain('Cite as: \\ue202turn100search0');
+    expect(blocks[1]).toContain('# Page');
+    expect(blocks[2]).toBe("The page at https://site.test/scan.pdf can't be read.");
     expect(firecrawlCalls).toBe(0);
     expect(text).not.toMatch(/firecrawl|jina/i);
   });
