@@ -8,13 +8,19 @@ import { PAGE_SEPARATOR } from './batch';
 export const READER_FIRST_TURN = 100;
 
 const SNIPPET_CHARS = 220;
+/** Titles in the source list are cut here, so the list stays small with many pages. */
+const LIST_TITLE_CHARS = 100;
 /** A paragraph this long, on one line and with a sentence end, is prose rather than a menu or infobox. */
 const PROSE_MIN_CHARS = 80;
 /** A readable page block starts with its header: an optional `# title` line, then `URL:`. */
 const BLOCK_HEADER = /^(?:# (.+)\n)?URL: (\S+)/;
 
 export interface CitedPages {
-  /** The tool result with a `Cite as:` code under each readable page's URL. */
+  /**
+   * The tool result, opening with a list of every readable page and its citation code, then a
+   * `Cite as:` code under each page's URL. The list comes first because a result over the agent's
+   * tool-result limit loses its middle: the codes of later pages must survive that cut.
+   */
   text: string;
   /** The pages, in citation order, as the chat's source cards read them. */
   sources: SearchResultData;
@@ -61,6 +67,18 @@ export function snippetOf(body: string): string {
   return `${(lastSpace > SNIPPET_CHARS / 2 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
 }
 
+const cutTitle = (title: string): string =>
+  title.length <= LIST_TITLE_CHARS ? title : `${title.slice(0, LIST_TITLE_CHARS).trimEnd()}…`;
+
+const sourceList = (organic: ProcessedOrganic[], turn: number): string =>
+  [
+    'Pages read, each with the code to cite it by:',
+    ...organic.map(
+      ({ title, link }, index) =>
+        `${index + 1}. ${cutTitle(title ?? link)}\n   ${link}\n   Cite as: ${citationCode(turn, index)}`,
+    ),
+  ].join('\n');
+
 const domainOf = (link: string): string => {
   try {
     return new URL(link).hostname.replace(/^www\./, '');
@@ -95,7 +113,7 @@ export function citePages(text: string, turn: number): CitedPages | null {
     return null;
   }
   return {
-    text: blocks.join(PAGE_SEPARATOR),
+    text: [sourceList(organic, turn), ...blocks].join(PAGE_SEPARATOR),
     sources: { turn, organic, topStories: [], images: [], references: [] },
   };
 }
