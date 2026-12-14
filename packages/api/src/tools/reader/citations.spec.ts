@@ -1,3 +1,4 @@
+import { truncateToolResultContent } from '@librechat/agents';
 import { citePages, citationCode, snippetOf, READER_FIRST_TURN } from './citations';
 import { PAGE_SEPARATOR } from './batch';
 
@@ -19,7 +20,18 @@ describe('citePages', () => {
     const cited = citePages(text, READER_FIRST_TURN);
 
     expect(cited).not.toBeNull();
-    const blocks = cited!.text.split(PAGE_SEPARATOR);
+    const [list, ...blocks] = cited!.text.split(PAGE_SEPARATOR);
+    expect(list).toBe(
+      [
+        'Pages read, each with the code to cite it by:',
+        '1. Services',
+        '   https://www.bdren.net.bd/services',
+        '   Cite as: \\ue202turn100search0',
+        '2. eduroam.org',
+        '   https://eduroam.org/where',
+        '   Cite as: \\ue202turn100search1',
+      ].join('\n'),
+    );
     expect(blocks[0]).toBe(
       page(
         'Services',
@@ -54,6 +66,31 @@ describe('citePages', () => {
       images: [],
       references: [],
     });
+  });
+
+  it('keeps every code when the agent cuts the middle of a long result', () => {
+    const longBody = (name: string): string =>
+      Array.from({ length: 300 }, (_, i) => `${name} paragraph ${i} with enough words.`).join('\n');
+    const text = [
+      page('First', 'https://one.example/a', longBody('one')),
+      page('Second', 'https://two.example/b', longBody('two')),
+      page('Third', 'https://three.example/c', longBody('three')),
+    ].join(PAGE_SEPARATOR);
+
+    const seen = truncateToolResultContent(citePages(text, 100)!.text, 10000);
+
+    expect(seen).toContain('[truncated:');
+    expect(seen).not.toContain('URL: https://two.example/b');
+    for (const index of [0, 1, 2]) {
+      expect(seen).toContain(`Cite as: ${citationCode(100, index)}`);
+    }
+  });
+
+  it('cuts long titles in the list but not in the source card', () => {
+    const title = 'A'.repeat(150);
+    const cited = citePages(page(title, 'https://long.example', 'Body.'), 100)!;
+    expect(cited.text.split('\n')[1]).toBe(`1. ${'A'.repeat(100)}…`);
+    expect(cited.sources.organic?.[0].title).toBe(title);
   });
 
   it('does not count a URL line inside page text as a page', () => {
