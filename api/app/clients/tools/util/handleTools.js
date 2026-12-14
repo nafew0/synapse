@@ -7,6 +7,8 @@ const {
   mcpToolPattern,
   isFirecrawlTool,
   createFirecrawlTool,
+  isWebpageReaderTool,
+  createWebpageReaderTool,
   resolveServicePricing,
   getEmbeddingBilling,
   INSTITUTION_KB_TOOL_NAME,
@@ -68,7 +70,7 @@ const {
 const { getMCPRequestContext } = require('~/server/services/MCPRequestContext');
 const { createFileSearchTool, primeFiles: primeSearchFiles } = require('./fileSearch');
 const { createServiceMeter } = require('~/server/services/serviceMeter');
-const { createChatFileTool } = require('~/server/services/Files/authoring');
+const { createChatFileTool, createWebImageSaver } = require('~/server/services/Files/authoring');
 const { createDocumentReader } = require('~/server/services/Files/documents');
 const { primeFiles: primeCodeFiles } = require('~/server/services/Files/Code/process');
 const { getUserPluginAuthValue } = require('~/server/services/PluginService');
@@ -471,9 +473,9 @@ const loadTools = async ({
           createInstitutionKbTool({ ragApiUrl, tenantId, knownDocumentIds });
       }
       continue;
-    } else if (isFirecrawlTool(tool)) {
-      requestedTools[tool] = async () =>
-        createFirecrawlTool(tool, {
+    } else if (isFirecrawlTool(tool) || isWebpageReaderTool(tool)) {
+      requestedTools[tool] = async () => {
+        const webToolOptions = {
           budgetScope: resolveFirecrawlBudgetScope({
             req: options.req,
             userId: user,
@@ -489,7 +491,18 @@ const loadTools = async ({
               .pricePerCreditUsd,
             meter: await createServiceMeter(options.req?.user),
           },
-        });
+        };
+        return isWebpageReaderTool(tool)
+          ? createWebpageReaderTool({
+              name: tool,
+              ...webToolOptions,
+              saveImage: options.req?.user?.id
+                ? createWebImageSaver(options.req, options.sandboxCodeContext)
+                : undefined,
+              sandboxPaths: !!options.sandboxCodeContext,
+            })
+          : createFirecrawlTool(tool, webToolOptions);
+      };
       continue;
     } else if (tool === SET_MEMORY_TOOL_NAME || tool === DELETE_MEMORY_TOOL_NAME) {
       requestedTools[tool] = () =>

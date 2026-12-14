@@ -25,6 +25,7 @@ const {
   createBackgroundCodeResultHandler: createCodeHarvestHandler,
   HOST_FILE_AUTHORING_ARTIFACT_KEY,
   SAVED_FILE_ARTIFACT_KEY,
+  SAVED_FILES_ARTIFACT_KEY,
   isCodeSessionToolName,
   isSandboxDirkeep,
   isSandboxWorkingFile,
@@ -962,11 +963,10 @@ function createToolEndCallback({ req, res, artifactPromises, streamId = null, jo
       );
     }
 
-    /** A file a chat model saved with `save_file` / `patch_file`: already stored, so only shown. */
-    if (output.artifact[SAVED_FILE_ARTIFACT_KEY]) {
+    for (const storedFile of storedFilesOf(output.artifact)) {
       artifactPromises.push(
         (async () => {
-          const attachment = Object.assign({}, output.artifact[SAVED_FILE_ARTIFACT_KEY], {
+          const attachment = Object.assign({}, storedFile, {
             messageId: metadata.run_id,
             toolCallId: output.tool_call_id,
             conversationId: metadata.thread_id,
@@ -989,8 +989,13 @@ function createToolEndCallback({ req, res, artifactPromises, streamId = null, jo
      * Those are the agent's working views, not deliverables — a nine-slide
      * deck would otherwise arrive with nine near-duplicate images beside the
      * file itself. The model still receives `artifact.content` either way.
+     * A tool that stored its own files (`saved_files`) sends `content` only for the model to see.
      */
-    if (output.artifact.content && output.name !== Tools.read_file) {
+    if (
+      output.artifact.content &&
+      output.name !== Tools.read_file &&
+      !output.artifact[SAVED_FILES_ARTIFACT_KEY]
+    ) {
       /** @type {FormattedContent[]} */
       const content = output.artifact.content;
       for (let i = 0; i < content.length; i++) {
@@ -1220,6 +1225,15 @@ function createBackgroundCodeResultHandler({ req, updateToolCallResult }) {
 }
 
 /**
+ * Files a tool already stored: one from `save_file` / `patch_file`, or several, such as the images
+ * `webpage_reader` downloads. They are only shown, never stored again.
+ */
+function storedFilesOf(artifact) {
+  const many = artifact[SAVED_FILES_ARTIFACT_KEY];
+  return [artifact[SAVED_FILE_ARTIFACT_KEY], ...(Array.isArray(many) ? many : [])].filter(Boolean);
+}
+
+/**
  * Helper to write attachment events in Open Responses format (librechat:attachment)
  * @param {ServerResponse} res - The server response object
  * @param {Object} tracker - The response tracker with sequence number
@@ -1325,14 +1339,34 @@ function createResponsesToolEndCallback({ req, res, tracker, artifactPromises })
       );
     }
 
+    for (const storedFile of storedFilesOf(output.artifact)) {
+      artifactPromises.push(
+        (async () => {
+          const attachment = Object.assign({}, storedFile, { toolCallId: output.tool_call_id });
+          if (res.headersSent && !res.writableEnded) {
+            writeResponsesAttachment(res, tracker, attachment, metadata);
+          }
+          return attachment;
+        })().catch((error) => {
+          logger.error('Error processing saved file artifact:', error);
+          return null;
+        }),
+      );
+    }
+
     /**
      * `read_file` hands an image to the model so it can look at it: a slide
      * render during a deck's visual check, a cropped page during PDF work.
      * Those are the agent's working views, not deliverables — a nine-slide
      * deck would otherwise arrive with nine near-duplicate images beside the
      * file itself. The model still receives `artifact.content` either way.
+     * A tool that stored its own files (`saved_files`) sends `content` only for the model to see.
      */
-    if (output.artifact.content && output.name !== Tools.read_file) {
+    if (
+      output.artifact.content &&
+      output.name !== Tools.read_file &&
+      !output.artifact[SAVED_FILES_ARTIFACT_KEY]
+    ) {
       /** @type {FormattedContent[]} */
       const content = output.artifact.content;
       for (let i = 0; i < content.length; i++) {

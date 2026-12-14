@@ -7,7 +7,12 @@ import type { TranslationKeys } from '~/hooks';
 import { buildMilestones, argPath } from '~/utils/milestones';
 import { getToolDisplayLabel } from '~/utils/toolLabels';
 import parseJsonField from './Parts/parseJsonField';
-import { parsePageSource, parseSearchSources } from './Parts/sources';
+import {
+  parsePageSources,
+  parseSearchSources,
+  parseRequestedUrls,
+  parseRequestedImages,
+} from './Parts/sources';
 import { summarizeThought } from './Parts/Reasoning';
 import { getToolCallIntent } from './Parts/intent';
 import { AttachmentGroup } from './Parts';
@@ -40,14 +45,19 @@ function sourceCount(calls: StepCall[]): number {
 }
 
 function pageName(call: StepCall): string {
-  const page = parsePageSource(call.output, call.args);
+  const [page, ...more] = parsePageSources(call.output, call.args);
   if (!page) {
     return '';
   }
-  return page.title || page.link.replace(/(^\w+:|^)\/\//, '').split('/')[0];
+  const name = page.title || page.link.replace(/(^\w+:|^)\/\//, '').split('/')[0];
+  return more.length > 0 ? `${name} +${more.length}` : name;
 }
 
 /** One call's own line: the model's label, else what the call did. */
+/** A page-reader call that only downloads images, with no page to read. */
+const imagesOnly = (call: StepCall): boolean =>
+  parseRequestedUrls(call.args).length === 0 && parseRequestedImages(call.args).length > 0;
+
 function callLabel(call: StepCall, kind: Milestone['kind'], localize: Localize): string {
   const intent = getToolCallIntent(call.args, call.name);
   if (intent) {
@@ -61,6 +71,9 @@ function callLabel(call: StepCall, kind: Milestone['kind'], localize: Localize):
     case 'search':
       return localize('com_ui_web_searched');
     case 'page':
+      if (imagesOnly(call)) {
+        return localize('com_ui_web_images_downloaded');
+      }
       return localize('com_ui_read_file', {
         0: pageName(call) || localize('com_ui_web_page_read'),
       });
@@ -93,8 +106,18 @@ function milestoneLabel(milestone: Milestone, localize: Localize): string {
   switch (kind) {
     case 'search':
       return localize('com_ui_activity_searched_n', { 0: calls.length });
-    case 'page':
-      return localize('com_ui_activity_read_n_pages', { 0: calls.length });
+    case 'page': {
+      const pageCalls = calls.filter((call) => !imagesOnly(call));
+      if (pageCalls.length === 0) {
+        return localize('com_ui_web_images_downloaded');
+      }
+      return localize('com_ui_activity_read_n_pages', {
+        0: pageCalls.reduce(
+          (total, call) => total + Math.max(1, parsePageSources(call.output, call.args).length),
+          0,
+        ),
+      });
+    }
     case 'read':
       return localize('com_ui_activity_read_n_files', { 0: calls.length });
     case 'write':

@@ -6,6 +6,8 @@ export const PATCH_FILE_TOOL_NAME = 'patch_file';
 
 /** Artifact key a saved file travels under from the tool to the attachment callback. */
 export const SAVED_FILE_ARTIFACT_KEY = 'saved_file';
+/** Artifact key for several files a tool already stored, attached to the reply as they are. */
+export const SAVED_FILES_ARTIFACT_KEY = 'saved_files';
 
 export const fileAuthoringToolNames: ReadonlySet<string> = new Set([
   READ_ATTACHMENT_TOOL_NAME,

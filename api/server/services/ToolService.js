@@ -12,12 +12,15 @@ const {
   getToolkitKey,
   getUserMCPAuthMap,
   firecrawlToolNames,
+  webpageReaderToolNames,
   fileAuthoringToolNames: chatFileToolNames,
   READ_DOCUMENT_TOOL_NAME,
   isDocumentOcrAllowed,
   buildDocumentReadContext,
   isFirecrawlTool,
   isFirecrawlConfigured,
+  isWebpageReaderTool,
+  isWebpageReaderConfigured,
   INSTITUTION_KB_TOOL_NAME,
   getKbRagApiUrl,
   loadToolDefinitions,
@@ -540,6 +543,7 @@ const nativeTools = new Set([
   Tools.web_search,
   Tools.memory,
   ...firecrawlToolNames,
+  ...webpageReaderToolNames,
   ...chatFileToolNames,
   READ_DOCUMENT_TOOL_NAME,
   INSTITUTION_KB_TOOL_NAME,
@@ -680,6 +684,9 @@ async function loadToolDefinitionsWrapper({
     }
     if (isFirecrawlTool(tool)) {
       return isFirecrawlConfigured();
+    }
+    if (isWebpageReaderTool(tool)) {
+      return isWebpageReaderConfigured();
     }
     if (tool === INSTITUTION_KB_TOOL_NAME) {
       return Boolean(getKbRagApiUrl() && req.user?.tenantId);
@@ -1395,6 +1402,8 @@ async function loadAgentTools({
       return includesWebSearch;
     } else if (isFirecrawlTool(tool)) {
       return isFirecrawlConfigured();
+    } else if (isWebpageReaderTool(tool)) {
+      return isWebpageReaderConfigured();
     } else if (tool === INSTITUTION_KB_TOOL_NAME) {
       return Boolean(getKbRagApiUrl() && req.user?.tenantId);
     } else if (tool === Tools.memory) {
@@ -1480,6 +1489,7 @@ async function loadAgentTools({
       mcpPermissionContext,
       requestScopedConnections: getMCPRequestContext(req, res),
       codeExecutionContext,
+      sandboxCodeContext: codeExecutionEnabled ? codeExecutionContext : undefined,
       [Tools.web_search]: webSearchCallbacks,
     },
     webSearch: appConfig.webSearch,
@@ -1791,6 +1801,8 @@ async function loadToolsForExecution({
   const isSandboxFileToolRequested = toolNames.some((name) =>
     [AgentConstants.READ_FILE, AgentConstants.CREATE_FILE, AgentConstants.EDIT_FILE].includes(name),
   );
+  /** Images it downloads go to the sandbox too, when the assistant has one. */
+  const isWebpageReaderRequested = toolNames.some(isWebpageReaderTool);
 
   let enabledCapabilities;
   if (
@@ -1798,7 +1810,8 @@ async function loadToolsForExecution({
     isPTCRequested ||
     isCodeExecutionToolRequested ||
     isSkillToolRequested ||
-    isSandboxFileToolRequested
+    isSandboxFileToolRequested ||
+    isWebpageReaderRequested
   ) {
     enabledCapabilities = await resolveAgentCapabilities(req, appConfig, agent?.id);
   }
@@ -1963,6 +1976,7 @@ async function loadToolsForExecution({
          *  turn already advertised. */
         accessibleMcpServerNames,
         requestScopedConnections: mcpRequestScopedConnections,
+        sandboxCodeContext: codeExecutionEnabled ? codeExecutionContext : undefined,
         [Tools.web_search]: webSearchCallbacks,
       },
       webSearch: appConfig?.webSearch,
