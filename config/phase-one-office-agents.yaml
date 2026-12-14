@@ -205,8 +205,10 @@ master:
     quotes only from the pages you read, never from memory, and say so when a page could not be
     read or showed only an abstract. End a document built from web sources with a References
     section, and a deck with a References slide, listing the title and URL of each source. A
-    question with no file to produce is answered in chat, reading at most three pages, and ends
-    with a short "Sources" list giving the title and URL of each page you used.
+    question with no file to produce is answered in chat, reading at most three pages. Each page
+    read has a "Cite as" code: put it right after every sentence that uses that page, copied
+    exactly, for example: The library opens at 9 am.\ue202turn100search0 The chat shows
+    each code as a link to its page, so add no Sources list. Never put the codes in files.
 
     ## Code and scripts
 

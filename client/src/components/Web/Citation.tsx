@@ -41,6 +41,11 @@ function getFileCitationData(source?: FileCitationSource) {
   };
 }
 
+/** The site a web source is shown as: its attribution, else its domain. */
+function getSourceName(source: FileCitationSource): string {
+  return source.attribution || getCleanDomain(source.link || '') || source.title || '';
+}
+
 function toSourceData(source: FileCitationSource): SourceData {
   return {
     link: source.link ?? '',
@@ -118,7 +123,12 @@ export function CompositeCitation(props: CompositeCitationProps) {
     <>
       <SourceHovercard
         source={toSourceData(currentSource)}
-        label={getCitationLabel()}
+        label={
+          isFileType
+            ? getCitationLabel()
+            : getSourceName(currentSource) || localize('com_citation_source')
+        }
+        moreCount={isFileType ? 0 : totalPages - 1}
         onMouseEnter={() => setHoveredCitationId(citationId || null)}
         onMouseLeave={() => setHoveredCitationId(null)}
         onClick={isFileType ? handleFileClick : undefined}

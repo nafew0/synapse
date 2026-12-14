@@ -24,6 +24,8 @@ interface SourceHovercardProps {
   children?: ReactNode;
   filePages?: number[];
   fileRelevance?: number;
+  /** Further sources behind this chip (a grouped citation), shown as `+N` beside the icon. */
+  moreCount?: number;
 }
 
 function getFaviconUrl(domain: string) {
@@ -113,10 +115,24 @@ export function SourceHovercard({
   children,
   filePages,
   fileRelevance,
+  moreCount = 0,
 }: SourceHovercardProps) {
   const localize = useLocalize();
   const domain = getCleanDomain(source.link || '');
-  const hovercard = Ariakit.useHovercardStore({ showTimeout: 150, hideTimeout: 150 });
+  const hovercard = Ariakit.useHovercardStore({ showTimeout: 250, hideTimeout: 150 });
+  const pointerType = React.useRef<string>('');
+
+  /** A touch has no hover: the first tap opens the card, and the card's link opens the page. */
+  const handleLinkClick = React.useCallback(
+    (e: React.MouseEvent) => {
+      if (pointerType.current !== 'touch' || hovercard.getState().open) {
+        return;
+      }
+      e.preventDefault();
+      hovercard.show();
+    },
+    [hovercard],
+  );
 
   const handleFileClick = React.useCallback(
     (e: React.MouseEvent) => {
@@ -150,16 +166,37 @@ export function SourceHovercard({
                   href={source.link}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="ml-1 inline-block h-5 max-w-36 cursor-pointer items-center overflow-hidden text-ellipsis whitespace-nowrap rounded-xl border border-border-heavy bg-surface-secondary px-2 text-xs font-medium no-underline transition-colors hover:bg-surface-hover"
+                  aria-label={label}
+                  className="group/cite ml-0.5 inline-flex h-5 items-center rounded-full border border-border-medium bg-surface-secondary p-0.5 align-[-4px] text-xs font-medium !text-text-primary !no-underline transition-colors hover:bg-surface-hover focus-visible:bg-surface-hover focus-visible:outline-none"
                   onMouseEnter={onMouseEnter}
                   onMouseLeave={onMouseLeave}
+                  onPointerDown={(e) => {
+                    pointerType.current = e.pointerType;
+                  }}
+                  onClick={handleLinkClick}
                 >
-                  {label}
+                  <FaviconImage domain={domain} className="size-3.5" />
+                  {moreCount > 0 && (
+                    <span className="pl-1 pr-0.5 text-text-secondary" aria-hidden="true">
+                      +{moreCount}
+                    </span>
+                  )}
+                  <span
+                    aria-hidden="true"
+                    className="max-w-0 overflow-hidden whitespace-nowrap transition-[max-width,margin] duration-200 ease-out group-hover/cite:mx-1 group-hover/cite:max-w-36 group-focus-visible/cite:mx-1 group-focus-visible/cite:max-w-36 motion-reduce:transition-none"
+                  >
+                    {label}
+                  </span>
                 </a>
               )
             }
           />
-          <Ariakit.HovercardDisclosure className="ml-0.5 rounded-full text-text-primary focus:outline-none focus:ring-2 focus:ring-text-primary">
+          <Ariakit.HovercardDisclosure
+            className={cn(
+              'ml-0.5 rounded-full text-text-primary focus:outline-none focus:ring-2 focus:ring-text-primary',
+              !isFile && 'sr-only focus-visible:not-sr-only',
+            )}
+          >
             <VisuallyHidden>{localize('com_citation_more_details', { label })}</VisuallyHidden>
             <ChevronDown className="icon-sm" aria-hidden="true" />
           </Ariakit.HovercardDisclosure>

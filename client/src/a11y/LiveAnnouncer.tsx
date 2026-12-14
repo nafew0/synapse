@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import type { AnnounceOptions } from '~/common';
 import AnnouncerContext from '~/Providers/AnnouncerContext';
+import { CLEANUP_REGEX, INVALID_CITATION_REGEX } from '~/utils/citations';
 import { useLocalize } from '~/hooks';
 import Announcer from './Announcer';
 
@@ -46,7 +47,10 @@ const LiveAnnouncer: React.FC<LiveAnnouncerProps> = ({ children }) => {
 
   const announcePolite = useCallback(
     ({ message, isStatus = false }: AnnounceOptions) => {
-      const finalMessage = (events[message] ?? message).replace(/[*`_]/g, '');
+      const finalMessage = (events[message] ?? message)
+        .replace(INVALID_CITATION_REGEX, '')
+        .replace(CLEANUP_REGEX, '')
+        .replace(/[*`_]/g, '');
 
       if (isStatus) {
         announceStatus(finalMessage);
