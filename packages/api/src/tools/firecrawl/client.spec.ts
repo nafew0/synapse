@@ -122,7 +122,7 @@ describe('Firecrawl client', () => {
         },
       };
 
-      const text = await searchFirecrawl(config, {
+      const { text, sources } = await searchFirecrawl(config, {
         query: 'rice yield 2026',
         time_range: 'month',
         sources: ['web', 'news'],
@@ -141,15 +141,42 @@ describe('Firecrawl client', () => {
         timeout: 5000,
       });
       expect(text).toBe(
-        '1. Paper A\nURL: https://a.org/p\nAbout A\n\n2. News X\nURL: https://n.com/x\nDate: 2026-10-01\nToday',
+        [
+          '1. Paper A\nURL: https://a.org/p\nCite as: \\ue202turn200search0\nAbout A',
+          '2. News X\nURL: https://n.com/x\nCite as: \\ue202turn200search1\nDate: 2026-10-01\nToday',
+        ].join('\n\n'),
       );
+      expect(sources).toEqual({
+        turn: 200,
+        organic: [
+          {
+            position: 1,
+            link: 'https://a.org/p',
+            title: 'Paper A',
+            snippet: 'About A',
+            attribution: 'a.org',
+          },
+          {
+            position: 2,
+            link: 'https://n.com/x',
+            title: 'News X',
+            snippet: 'Today',
+            attribution: 'n.com',
+            date: '2026-10-01',
+          },
+        ],
+        topStories: [],
+        images: [],
+        references: [],
+      });
     });
 
     it('reports when nothing was found', async () => {
       reply = { status: 200, body: { success: true, data: { web: [] } } };
-      await expect(searchFirecrawl(config, { query: 'nothing' })).resolves.toBe(
-        'No results found for "nothing".',
-      );
+      await expect(searchFirecrawl(config, { query: 'nothing' })).resolves.toEqual({
+        text: 'No results found for "nothing".',
+        sources: null,
+      });
     });
 
     it('throws a provider-neutral error on a failed request', async () => {
@@ -222,7 +249,55 @@ describe('Firecrawl client', () => {
       };
       const searchTool = createFirecrawlTool('search_web', { config });
       expect(searchTool.name).toBe('search_web');
-      await expect(searchTool.invoke({ query: 'e' })).resolves.toBe('1. E\nURL: https://e.org');
+      await expect(searchTool.invoke({ query: 'e' })).resolves.toBe(
+        '1. E\nURL: https://e.org\nCite as: \\ue202turn200search0',
+      );
+    });
+
+    it('numbers each search of a request from turn 200 and sends the source cards', async () => {
+      reply = {
+        status: 200,
+        body: { success: true, data: { web: [{ url: 'https://www.e.org/a', title: 'E' }] } },
+      };
+      const searchTool = createFirecrawlTool('search_web', { config });
+      const call = (id: string) =>
+        searchTool.invoke({ id, name: 'search_web', type: 'tool_call', args: { query: id } });
+
+      const first = await call('one');
+      const second = await call('two');
+
+      expect(first.content).toContain('Cite as: \\ue202turn200search0');
+      expect(second.content).toContain('Cite as: \\ue202turn201search0');
+      expect(second.artifact).toEqual({
+        web_search: {
+          turn: 201,
+          organic: [
+            {
+              position: 1,
+              link: 'https://www.e.org/a',
+              title: 'E',
+              snippet: '',
+              attribution: 'e.org',
+            },
+          ],
+          topStories: [],
+          images: [],
+          references: [],
+        },
+      });
+    });
+
+    it('sends no source cards when nothing was found or the budget is spent', async () => {
+      reply = { status: 200, body: { success: true, data: { web: [] } } };
+      const searchTool = createFirecrawlTool('search_web', { config, budgetScope: {} });
+      const call = (id: string) =>
+        searchTool.invoke({ id, name: 'search_web', type: 'tool_call', args: { query: id } });
+      const empty = await call('a');
+      await call('b');
+      const refused = await call('c');
+      expect(empty.artifact).toBeUndefined();
+      expect(refused.content).toContain('Budget reached');
+      expect(refused.artifact).toBeUndefined();
     });
 
     it('counts searches and scrapes separately, and a new request gets a fresh budget', async () => {

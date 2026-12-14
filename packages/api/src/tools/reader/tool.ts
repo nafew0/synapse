@@ -20,7 +20,8 @@ import { reserveCall } from '~/tools/firecrawl/budget';
 import { getWebReaderConfig } from './reader';
 import { getWebReaderStore } from './store';
 import { readWebPages, PAGE_SEPARATOR } from './batch';
-import { citePages, READER_FIRST_TURN } from './citations';
+import { READER_FIRST_TURN } from '../citations';
+import { citePages } from './citations';
 
 interface ToolRunConfig {
   signal?: AbortSignal;

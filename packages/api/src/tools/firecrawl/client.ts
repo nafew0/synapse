@@ -1,8 +1,10 @@
 import { fetch } from 'undici';
 import { logger } from '@librechat/data-schemas';
+import type { ProcessedOrganic, SearchResultData } from 'librechat-data-provider';
 import type { RequestInit } from 'undici';
 import type { firecrawlSources, firecrawlTimeRanges } from './definitions';
 import type { FirecrawlLimits } from './budget';
+import { SEARCH_FIRST_TURN, citationCode, domainOf, snippetOf } from '../citations';
 import { firecrawlScrapeCredits, firecrawlSearchCredits } from '~/usage/charges';
 import { getEnvProxyDispatcher } from '~/utils/proxy';
 import { cleanMarkdown } from './markdown';
@@ -158,8 +160,19 @@ const logCredits = (call: 'search' | 'scrape', target: string, credits?: number)
   logger.info(`[Firecrawl] ${call} credits=${credits ?? 'unknown'} ${target.slice(0, 200)}`);
 };
 
-const formatSearchResult = (result: FirecrawlSearchResult, index: number): string => {
-  const lines = [`${index + 1}. ${result.title || result.url || 'Untitled'}`, `URL: ${result.url}`];
+/** A search result for the model, plus the source cards the chat shows for its citation codes. */
+export interface SearchResults {
+  text: string;
+  /** `null` when nothing was found. */
+  sources: SearchResultData | null;
+}
+
+const formatSearchResult = (result: FirecrawlSearchResult, index: number, turn: number): string => {
+  const lines = [
+    `${index + 1}. ${result.title || result.url || 'Untitled'}`,
+    `URL: ${result.url}`,
+    `Cite as: ${citationCode(turn, index)}`,
+  ];
   if (result.date) {
     lines.push(`Date: ${result.date}`);
   }
@@ -170,13 +183,29 @@ const formatSearchResult = (result: FirecrawlSearchResult, index: number): strin
   return lines.join('\n');
 };
 
-/** Runs a Firecrawl search and returns the results as compact text for the model. */
+const sourceCard = (result: FirecrawlSearchResult, index: number): ProcessedOrganic => {
+  const link = result.url ?? '';
+  return {
+    position: index + 1,
+    link,
+    title: result.title || domainOf(link),
+    snippet: snippetOf(result.description || result.snippet || ''),
+    attribution: domainOf(link),
+    ...(result.date ? { date: result.date } : {}),
+  };
+};
+
+/**
+ * Runs a Firecrawl search and returns the results as compact text for the model, each with a
+ * citation code numbered from `turn`, and the source cards those codes open in the chat.
+ */
 export async function searchFirecrawl(
   config: FirecrawlConfig,
   input: FirecrawlSearchInput,
   signal?: AbortSignal,
   onCredits?: FirecrawlCreditsReporter,
-): Promise<string> {
+  turn: number = SEARCH_FIRST_TURN,
+): Promise<SearchResults> {
   const json = await post<FirecrawlSearchResponse>(
     config,
     '/v2/search',
@@ -195,10 +224,19 @@ export async function searchFirecrawl(
   logCredits('search', input.query, json.creditsUsed);
   const results = [...(json.data?.web ?? []), ...(json.data?.news ?? [])].filter((r) => r.url);
   if (results.length === 0) {
-    return `No results found for "${input.query}".`;
+    return { text: `No results found for "${input.query}".`, sources: null };
   }
   await onCredits?.(providerCredits(json.creditsUsed) ?? firecrawlSearchCredits(input.limit ?? 5));
-  return results.map(formatSearchResult).join('\n\n');
+  return {
+    text: results.map((result, index) => formatSearchResult(result, index, turn)).join('\n\n'),
+    sources: {
+      turn,
+      organic: results.map(sourceCard),
+      topStories: [],
+      images: [],
+      references: [],
+    },
+  };
 }
 
 /** Parses and normalises a URL the model asked to read; only http and https are accepted. */
