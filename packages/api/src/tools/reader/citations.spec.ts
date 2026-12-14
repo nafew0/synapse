@@ -1,5 +1,6 @@
 import { truncateToolResultContent } from '@librechat/agents';
-import { citePages, citationCode, snippetOf, READER_FIRST_TURN } from './citations';
+import { citationCode, snippetOf, READER_FIRST_TURN } from '../citations';
+import { citePages } from './citations';
 import { PAGE_SEPARATOR } from './batch';
 
 const page = (title: string | null, url: string, body: string): string =>
