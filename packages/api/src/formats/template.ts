@@ -1,6 +1,17 @@
 import JSZip from 'jszip';
-import type { TFormatSpec } from 'librechat-data-provider';
-import { readDocumentXml } from './docx';
+import type { TFormatSpec, TFormatField } from 'librechat-data-provider';
+import type { DocxMark } from './docx';
+import {
+  BODY,
+  TOKEN,
+  ATTR,
+  decode,
+  placeOf,
+  partFile,
+  FILL_FIELD,
+  readDocumentXml,
+  headerFooterParts,
+} from './docx';
 
 type WordSpec = Extract<TFormatSpec, { kind: 'docx-fill' }>;
 
@@ -10,7 +21,6 @@ export const tagOf = (field: string, style?: string): string =>
 
 /** A number typed before a list item ("১।", "2.", "a)"), as `fill_docx.py` reads it. */
 const ITEM_NUMBER = /^(\s*)([০-৯0-9]+(?:\s*-\s*[০-৯0-9]+)?|[a-zA-Z]|[ivxIVX]+)(\s*[.)।:]\s*)/;
-const TOKEN = /<(\/?)([A-Za-z][\w.-]*:?[\w.-]*)([^>]*?)(\/?)>|([^<]+)/g;
 const MIN_LEFTOVER = 3;
 const MAX_LEFTOVER = 120;
 
@@ -33,19 +43,6 @@ interface Indexed {
   paragraphs: Paragraph[];
   drawings: Array<{ start: number; end: number }>;
 }
-
-const decode = (raw: string): string =>
-  raw.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (whole, entity: string) => {
-    const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
-    if (named[entity.toLowerCase()]) {
-      return named[entity.toLowerCase()];
-    }
-    const code =
-      entity[1] === 'x' || entity[1] === 'X'
-        ? parseInt(entity.slice(2), 16)
-        : parseInt(entity.slice(1), 10);
-    return Number.isFinite(code) ? String.fromCodePoint(code) : whole;
-  });
 
 const encode = (text: string): string =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -121,6 +118,8 @@ function indexDocument(xml: string): Indexed {
 
 export interface TaggedSpot {
   field: string;
+  /** "body", "header1"… */
+  part: string;
   paragraph: number;
   /** The sample's text the tag took the place of. */
   sample: string;
@@ -128,7 +127,7 @@ export interface TaggedSpot {
 
 export interface WordTemplate {
   buffer: Buffer;
-  /** One line per paragraph of the upload, in its numbering, as the template has it. */
+  /** One line per paragraph of every part, in the upload's numbering, as the template has it. */
   view: string;
   spots: TaggedSpot[];
   /** Mechanical problems: sample values still showing outside a tag. */
@@ -242,16 +241,23 @@ const listingLine = (index: number, editor: Editor): string =>
     ? `P${index}: (removed)`
     : `P${index}: ${JSON.stringify(editor.text(index))}`;
 
+interface PartDoc {
+  name: string;
+  xml: string;
+  editor: Editor;
+}
+
 /** Sample values that still show outside a tag: a spot the spec missed. */
-function findLeftovers(editor: Editor, spots: TaggedSpot[], header: string[]): string[] {
-  const kept = editor.texts
-    .map((_, index) => index)
-    .filter((index) => !editor.removed.has(index))
-    .map((index) => ({
-      where: `P${index}`,
-      text: editor.text(index).replace(/\{\{[^}]*\}\}/g, ''),
-    }));
-  const places = [...kept, ...header.map((text) => ({ where: 'the header', text }))];
+function findLeftovers(docs: PartDoc[], spots: TaggedSpot[]): string[] {
+  const places = docs.flatMap(({ name, editor }) =>
+    editor.texts
+      .map((_, index) => index)
+      .filter((index) => !editor.removed.has(index))
+      .map((index) => ({
+        where: placeOf(name, index),
+        text: editor.text(index).replace(/\{\{[^}]*\}\}/g, ''),
+      })),
+  );
   const problems = new Set<string>();
   for (const spot of spots) {
     const sample = spot.sample.trim();
@@ -273,88 +279,307 @@ function findLeftovers(editor: Editor, spots: TaggedSpot[], header: string[]): s
   return [...problems];
 }
 
-/**
- * Turns the institution's Word file into its template: every spot the spec names holds a
- * `{{field}}` tag instead of the previous document's value, the old body and list keep one tagged
- * paragraph each, and paragraphs and pictures of the previous document only are gone.
- * Everything else, letterhead and styles included, is the uploaded file byte for byte.
- */
-export async function tagWordFile(
-  buffer: Buffer,
-  spec: WordSpec,
-  header: string[] = [],
-): Promise<WordTemplate> {
-  const zip = await JSZip.loadAsync(buffer);
-  const xml = await zip.file('word/document.xml')?.async('string');
-  if (!xml) {
-    throw new Error('Not a Word document: word/document.xml is missing');
-  }
-  const indexed = indexDocument(xml);
-  const editor = new Editor(indexed);
-  const spots: TaggedSpot[] = [];
-  const count = indexed.paragraphs.length;
+interface Cut {
+  start: number;
+  end: number;
+}
 
-  const wholeParagraph = (index: number, tag: string, field: string) => {
-    const old = editor.text(index);
-    const number = ITEM_NUMBER.exec(old);
-    const from = number ? number[0].length : 0;
-    spots.push({ field, paragraph: index, sample: old.slice(from) });
-    editor.replace(index, from, old.length, tag);
+const applyCuts = (xml: string, cuts: Cut[]): string =>
+  [...cuts]
+    .sort((a, b) => b.start - a.start)
+    .reduce((out, { start, end }) => out.slice(0, start) + out.slice(end), xml);
+
+/**
+ * Takes the wrappers off content controls, merge fields and text form fields, keeping the text
+ * they show. Word refreshes a data-bound control and re-shows a merge field's «name» when fields
+ * update, which would undo a filled value; plain runs stay as filled. Galleries (tables of
+ * contents, cover pages), checkboxes and other fields, such as page numbers, are left alone.
+ */
+export function unwrapFillSpots(xml: string): string {
+  const cuts: Cut[] = [];
+  const controls: Array<{ skip: boolean; cuts: Cut[]; from: number }> = [];
+  const fields: Array<{ instr: string; cuts: Cut[] }> = [];
+  const simple: Array<{ fill: boolean; open: Cut }> = [];
+  let element: { from: number; to: Array<{ cuts: Cut[] }>; end?: () => void } | null = null;
+  let inInstr = false;
+
+  const endField = () => {
+    const field = fields.pop();
+    if (field && FILL_FIELD.test(field.instr)) {
+      cuts.push(...field.cuts);
+    }
   };
 
-  for (const edit of spec.edits) {
-    if (edit.paragraph >= count) {
-      continue;
-    }
-    if (edit.mode === 'remove') {
-      editor.remove(edit.paragraph);
-      continue;
-    }
-    if (edit.mode === 'text') {
-      const tag = tagOf(edit.field, edit.dateStyle);
-      const current = editor.text(edit.paragraph);
-      if (!edit.find) {
-        spots.push({ field: edit.field, paragraph: edit.paragraph, sample: current });
-        editor.replace(edit.paragraph, 0, current.length, tag);
-        continue;
-      }
-      const at = current.indexOf(edit.find);
-      if (at >= 0) {
-        spots.push({ field: edit.field, paragraph: edit.paragraph, sample: edit.find });
-        editor.replace(edit.paragraph, at, at + edit.find.length, tag);
+  for (const match of xml.matchAll(TOKEN)) {
+    const [whole, closing, tag, attrs = '', selfClosing, text] = match;
+    const at = match.index ?? 0;
+    const here = { start: at, end: at + whole.length };
+    const control = controls[controls.length - 1];
+    if (text !== undefined) {
+      if (inInstr && fields.length) {
+        fields[fields.length - 1].instr += decode(text);
       }
       continue;
     }
-    if (edit.mode === 'list') {
-      wholeParagraph(edit.paragraph, tagOf(edit.field), edit.field);
-    } else {
-      const old = editor.text(edit.paragraph);
-      spots.push({ field: edit.field, paragraph: edit.paragraph, sample: old });
-      editor.replace(edit.paragraph, 0, old.length, tagOf(edit.field));
-    }
-    for (const index of edit.also) {
-      if (index < count && index !== edit.paragraph) {
-        const old = editor.text(index);
-        const number = edit.mode === 'list' ? ITEM_NUMBER.exec(old) : null;
-        spots.push({
-          field: edit.field,
-          paragraph: index,
-          sample: old.slice(number?.[0].length ?? 0),
-        });
-        editor.remove(index);
+    if (closing) {
+      if ((tag === 'w:sdtPr' || tag === 'w:sdtEndPr') && control) {
+        control.cuts.push({ start: control.from, end: here.end });
+      } else if (tag === 'w:sdtContent' && control) {
+        control.cuts.push(here);
+      } else if (tag === 'w:sdt' && control) {
+        controls.pop();
+        if (!control.skip) {
+          cuts.push(...control.cuts, here);
+        }
+      } else if ((tag === 'w:fldChar' || tag === 'w:instrText') && element) {
+        element.to.forEach((owner) => owner.cuts.push({ start: element!.from, end: here.end }));
+        element.end?.();
+        element = null;
+        inInstr = false;
+      } else if (tag === 'w:fldSimple') {
+        const field = simple.pop();
+        if (field?.fill) {
+          cuts.push(field.open, here);
+        }
       }
+      continue;
+    }
+    switch (tag) {
+      case 'w:sdt':
+        if (!selfClosing) {
+          controls.push({ skip: false, cuts: [here], from: at });
+        }
+        break;
+      case 'w:sdtPr':
+      case 'w:sdtEndPr':
+        if (control && selfClosing) {
+          control.cuts.push(here);
+        } else if (control) {
+          control.from = at;
+        }
+        break;
+      case 'w:docPartObj':
+      case 'w14:checkbox':
+        if (control) {
+          control.skip = true;
+        }
+        break;
+      case 'w:sdtContent':
+        if (control && !selfClosing) {
+          control.cuts.push(here);
+        }
+        break;
+      case 'w:rStyle':
+        if (control && !control.skip && ATTR(attrs, 'w:val') === 'PlaceholderText') {
+          control.cuts.push(here);
+        }
+        break;
+      case 'w:fldChar': {
+        const type = ATTR(attrs, 'w:fldCharType');
+        if (type === 'begin') {
+          fields.push({ instr: '', cuts: [] });
+        }
+        const owner = fields[fields.length - 1];
+        if (!owner) {
+          break;
+        }
+        const end = type === 'end' ? endField : undefined;
+        if (selfClosing) {
+          owner.cuts.push(here);
+          end?.();
+        } else {
+          element = { from: at, to: [owner], end };
+        }
+        break;
+      }
+      case 'w:instrText':
+        if (fields.length && selfClosing) {
+          fields[fields.length - 1].cuts.push(here);
+        } else if (fields.length) {
+          element = { from: at, to: [fields[fields.length - 1]] };
+          inInstr = true;
+        }
+        break;
+      case 'w:fldSimple':
+        if (!selfClosing) {
+          simple.push({ fill: FILL_FIELD.test(decode(ATTR(attrs, 'w:instr') ?? '')), open: here });
+        }
+        break;
+      default:
+        break;
     }
   }
+  return applyCuts(xml, cuts);
+}
 
-  const problems = findLeftovers(editor, spots, header);
-  zip.file('word/document.xml', editor.write(xml, spec.dropImages));
+const MAX_FIELD_NAME = 48;
+const DATE_NAME = /date|তারিখ/i;
+
+const fieldNameOf = (name: string | undefined, used: Set<string>): string => {
+  const slug = (name ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  const base = (/^[a-z]/.test(slug) ? slug : `field_${slug}`.replace(/_+$/, '')).slice(
+    0,
+    MAX_FIELD_NAME - 3,
+  );
+  let candidate = base;
+  for (let n = 2; used.has(candidate); n++) {
+    candidate = `${base}_${n}`;
+  }
+  return candidate;
+};
+
+type WordEdit = WordSpec['edits'][number];
+
+const covers = (edit: WordEdit, mark: DocxMark): boolean => {
+  if ((edit.part ?? BODY) !== mark.part) {
+    return false;
+  }
+  const paragraphs = [edit.paragraph, ...('also' in edit ? edit.also : [])];
+  if (!paragraphs.includes(mark.paragraph)) {
+    return false;
+  }
+  if (edit.mode !== 'text' || !edit.find) {
+    return true;
+  }
+  const shown = mark.text.trim();
+  return edit.find.includes(shown) || shown.includes(edit.find.trim());
+};
+
+/**
+ * Adds an edit and a field for every content control, merge field and form field the spec left
+ * out, so a spot the file marks as one to fill is never kept with the previous value. Blank lines
+ * are left to the drafting model: some are for a pen, such as a signature.
+ */
+export function coverMarkedSpots(spec: WordSpec, marks: DocxMark[]): WordSpec {
+  const used = new Set(Object.keys(spec.fields));
+  const added = marks
+    .filter((mark) => mark.kind !== 'blank' && mark.text.trim())
+    .filter((mark) => !spec.edits.some((edit) => covers(edit, mark)));
+  if (!added.length) {
+    return spec;
+  }
+  const fields: Record<string, TFormatField> = { ...spec.fields };
+  const edits: WordEdit[] = [...spec.edits];
+  const byLabel = new Map<string, string>();
+  for (const mark of added) {
+    const label = (mark.name ?? mark.text.trim()).slice(0, 120);
+    const field = byLabel.get(label) ?? fieldNameOf(mark.name, used);
+    if (!byLabel.has(label)) {
+      byLabel.set(label, field);
+      used.add(field);
+      fields[field] = {
+        label,
+        type: DATE_NAME.test(label) ? 'date' : 'text',
+        source: ['user'],
+        sample: mark.text.trim().slice(0, 4000),
+      };
+    }
+    edits.push({
+      mode: 'text',
+      ...(mark.part === BODY ? {} : { part: mark.part }),
+      paragraph: mark.paragraph,
+      find: mark.text,
+      field,
+      dateStyle: 'field',
+    });
+  }
+  return { ...spec, edits, fields };
+}
+
+/** Applies one edit of the spec to its part. */
+function applyEdit(editor: Editor, edit: WordEdit, part: string, spots: TaggedSpot[]): void {
+  const count = editor.indexed.paragraphs.length;
+  if (edit.paragraph >= count) {
+    return;
+  }
+  const spot = (field: string, paragraph: number, sample: string) =>
+    spots.push({ field, part, paragraph, sample });
+  if (edit.mode === 'remove') {
+    editor.remove(edit.paragraph);
+    return;
+  }
+  if (edit.mode === 'text') {
+    const tag = tagOf(edit.field, edit.dateStyle);
+    const current = editor.text(edit.paragraph);
+    if (!edit.find) {
+      spot(edit.field, edit.paragraph, current);
+      editor.replace(edit.paragraph, 0, current.length, tag);
+      return;
+    }
+    const at = current.indexOf(edit.find);
+    if (at >= 0) {
+      spot(edit.field, edit.paragraph, edit.find);
+      editor.replace(edit.paragraph, at, at + edit.find.length, tag);
+    }
+    return;
+  }
+  const old = editor.text(edit.paragraph);
+  const number = edit.mode === 'list' ? ITEM_NUMBER.exec(old) : null;
+  const from = number ? number[0].length : 0;
+  spot(edit.field, edit.paragraph, old.slice(from));
+  editor.replace(edit.paragraph, from, old.length, tagOf(edit.field));
+  for (const index of edit.also) {
+    if (index < count && index !== edit.paragraph) {
+      const text = editor.text(index);
+      const itemNumber = edit.mode === 'list' ? ITEM_NUMBER.exec(text) : null;
+      spot(edit.field, index, text.slice(itemNumber?.[0].length ?? 0));
+      editor.remove(index);
+    }
+  }
+}
+
+const viewOf = (doc: PartDoc): string => {
+  const indexes = doc.editor.texts.map((_, index) => index);
+  if (doc.name === BODY) {
+    return `Body paragraphs of the template:\n${indexes.map((index) => listingLine(index, doc.editor)).join('\n')}`;
+  }
+  const lines = indexes
+    .filter((index) => doc.editor.text(index).trim())
+    .map((index) => listingLine(index, doc.editor));
+  return lines.length ? `Part "${doc.name}" of the template:\n${lines.join('\n')}` : '';
+};
+
+/**
+ * Turns the institution's Word file into its template: every spot the spec names, in the body,
+ * a header or a footer, holds a `{{field}}` tag instead of the previous document's value, the old
+ * body and list keep one tagged paragraph each, and paragraphs and pictures of the previous
+ * document only are gone. A tag sits in the run that held the value, so it keeps that run's font,
+ * size and bold. Content controls and merge fields become plain text. Everything else, letterhead
+ * and styles included, is the uploaded file byte for byte.
+ */
+export async function tagWordFile(buffer: Buffer, spec: WordSpec): Promise<WordTemplate> {
+  const zip = await JSZip.loadAsync(buffer);
+  if (!zip.file('word/document.xml')) {
+    throw new Error('Not a Word document: word/document.xml is missing');
+  }
+  const names = [BODY, ...headerFooterParts(zip).map((part) => part.name)];
+  const docs: PartDoc[] = await Promise.all(
+    names.map(async (name) => {
+      const xml = unwrapFillSpots((await zip.file(partFile(name))?.async('string')) ?? '');
+      return { name, xml, editor: new Editor(indexDocument(xml)) };
+    }),
+  );
+  const byName = new Map(docs.map((doc) => [doc.name, doc]));
+  const spots: TaggedSpot[] = [];
+  for (const edit of spec.edits) {
+    const part = edit.part ?? BODY;
+    const doc = byName.get(part);
+    if (doc) {
+      applyEdit(doc.editor, edit, part, spots);
+    }
+  }
+  const problems = findLeftovers(docs, spots);
+  for (const doc of docs) {
+    zip.file(
+      partFile(doc.name),
+      doc.editor.write(doc.xml, doc.name === BODY ? spec.dropImages : []),
+    );
+  }
   const out = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
-  const view = [
-    header.length ? `Header (letterhead, kept as it is):\n${header.join('\n')}` : '',
-    `Body paragraphs of the template:\n${indexed.paragraphs.map((_, index) => listingLine(index, editor)).join('\n')}`,
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+  const view = [...docs.slice(1), docs[0]].map(viewOf).filter(Boolean).join('\n\n');
   return { buffer: out, view, spots, problems };
 }
 

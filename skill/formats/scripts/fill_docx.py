@@ -7,7 +7,8 @@ The bundle's Word file is its template: each `{{field}}` tag (`{{date|bangla_cal
 date written another way) is replaced in its own run, so the value keeps that run's style. A tag
 alone in its paragraph (after a list number, if any) holds a body or a list: the paragraph is
 copied once per part or item and list numbers are renumbered. Values left empty become yellow
-placeholders. A file without tags is filled from the spec's edits instead (older formats).
+placeholders. Tags are filled in the body, every header and every footer. A file without tags
+is filled from the spec's body edits instead (older formats).
 Prints a JSON report: placeholders, missing required fields, unknown tags and any spot that
 could not be found.
 """
@@ -295,7 +296,7 @@ class Filler:
         return found
 
     def has_tags(self):
-        return any(TAG.search(text_of(paragraph)) for paragraph in self.paragraphs)
+        return any(TAG.search(text_of(paragraph)) for paragraph in self.all_paragraphs())
 
     def fill_block(self, paragraph, match, text):
         """A tag alone in its paragraph, after a list number if any: a body or a list."""
@@ -334,7 +335,10 @@ class Filler:
         else:
             handlers = {"text": self.edit_text, "paragraphs": self.edit_paragraphs, "list": self.edit_list}
             for edit in self.spec["edits"]:
-                if edit["mode"] == "remove":
+                if edit.get("part", "body") != "body":
+                    self.not_found.append({"field": edit.get("field"), "part": edit["part"],
+                                           "paragraph": edit["paragraph"]})
+                elif edit["mode"] == "remove":
                     self.drop([edit["paragraph"]])
                 else:
                     handlers[edit["mode"]](edit)

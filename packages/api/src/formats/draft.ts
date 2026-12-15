@@ -4,6 +4,7 @@ import {
   formatSpecSchema,
   FormatCategorySuggestions,
   FORMAT_USED_FOR_MAX,
+  FORMAT_WORD_FILE_HINT,
 } from 'librechat-data-provider';
 import type { TFormatSpec } from 'librechat-data-provider';
 import type { KbFormatMethods, IKbFormatAsset } from '@librechat/data-schemas';
@@ -12,10 +13,10 @@ import type { DraftMessage, DraftModelOptions } from './model';
 import type { DocxListing } from './docx';
 import type { KbFileStore } from '~/kb/store';
 import { askForJson } from './model';
-import { readDocx, describeDocx } from './docx';
+import { BODY, readDocx, placeOf, describeDocx } from './docx';
 import { readPdfFirstPage } from './pdf';
 import { dumpWorkbook } from './dump';
-import { tagWordFile } from './template';
+import { tagWordFile, coverMarkedSpots } from './template';
 import { readWorkbookCells, sheetTemplate } from './sheet';
 
 export const FORMAT_SOURCE_TYPES: Readonly<Record<string, 'xlsx' | 'docx' | 'pdf' | 'image'>> = {
@@ -125,10 +126,12 @@ Answer with one JSON object: {"name", "category", "usedFor", "spec"}.
 - "usedFor": one plain sentence (at most ${FORMAT_USED_FOR_MAX} characters) saying what this kind of document is for.
 - "spec": {"kind": "docx-fill", "lang": "bn" or "en", "edits", "dropImages", "fields"}.
 
-The body is listed as P<n> [alignment, bold, size, numbered, table cell]: "text". The header is the letterhead: it is kept and cannot be edited.
+Each part of the file is listed paragraph by paragraph as P<n> [alignment, style, bold, size, numbered, table cell]: "text": the headers and footers first (each numbered from P0), then the body. When the words of a paragraph do not all look the same, a "runs:" line shows each piece with its look (bold, italic, underline, size, highlight): a value usually has a look of its own, such as a bold name after a plain label. A tag takes the look of the text it replaces, so keep labels out of "find".
+An edit in a header or footer gives its "part" ("header1", "footer2"); body edits leave "part" out. Letterhead lines (the institution's name, address, contacts, logo) stay fixed; a date, reference or page line in a header or footer that changes from one document to the next is a field like any other.
+"Spots the file itself marks to fill in" lists Word content controls, merge fields and form fields (each must be an edit with "find" copied from it; name the field after the control) and blank lines after a label ("Name: ______"): a blank that the new document writes on is a "text" edit with the blank as "find"; leave a blank meant for a pen, such as a signature line.
 
 "edits", each one of:
-- {"mode": "text", "paragraph": n, "find", "field"} for a value inside a line: a name, designation, reference serial, date, venue, amount. "find" is the previous value copied character for character from P<n>, without its label ("তারিখ :", "Name:"). Leave "find" out to replace the whole paragraph. For a date written in the Bangla calendar ("২২ অগ্রহায়ণ ১৪৩৩") add "dateStyle": "bangla_calendar"; for a date with the month's name ("০৭ ডিসেম্বর ২০২৬", "7 December 2026") add "dateStyle": "gregorian_long"; otherwise give the field a "format" copying the sample ("dd.mm.yyyy").
+- {"mode": "text", "part"?, "paragraph": n, "find", "field"} for a value inside a line: a name, designation, reference serial, date, venue, amount. "find" is the previous value copied character for character from P<n>, without its label ("তারিখ :", "Name:"). Leave "find" out to replace the whole paragraph. For a date written in the Bangla calendar ("২২ অগ্রহায়ণ ১৪৩৩") add "dateStyle": "bangla_calendar"; for a date with the month's name ("০৭ ডিসেম্বর ২০২৬", "7 December 2026") add "dateStyle": "gregorian_long"; otherwise give the field a "format" copying the sample ("dd.mm.yyyy").
 - {"mode": "paragraphs", "paragraph": n, "also": [the other paragraphs of the old body], "field"} for body text that is different every time; n is its first paragraph.
 - {"mode": "list", "paragraph": n, "also": [the other old items], "field"} for a numbered list such as a copy list or attendees; n is the first item. Numbers typed before items ("১।", "1.") are renumbered by the script.
 - {"mode": "remove", "paragraph": n} for a paragraph that belonged only to the previous document.
@@ -243,33 +246,45 @@ async function cropLogo(jpeg: Buffer, width: number, height: number, raw: unknow
     .toBuffer();
 }
 
-/** Edits that point at a paragraph that is not there, or at text the paragraph does not hold. */
+type WordFillSpec = Extract<TFormatSpec, { kind: 'docx-fill' }>;
+
+/** Edits that point at a part or paragraph that is not there, or at text the paragraph does not hold. */
 export function checkWordEdits(spec: TFormatSpec, listing: DocxListing): string[] {
   if (spec.kind !== 'docx-fill') {
     return [];
   }
-  const count = listing.paragraphs.length;
+  const parts = new Map<string, DocxListing['paragraphs']>([
+    [BODY, listing.paragraphs],
+    ...listing.parts.map((part): [string, DocxListing['paragraphs']] => [
+      part.name,
+      part.paragraphs,
+    ]),
+  ]);
   const problems: string[] = [];
   for (const edit of spec.edits) {
+    const part = edit.part ?? BODY;
+    const paragraphs = parts.get(part);
+    if (!paragraphs) {
+      problems.push(
+        `"part": "${part}" does not exist: the file has ${[...parts.keys()].join(', ')}`,
+      );
+      continue;
+    }
+    const count = paragraphs.length;
     const indexes = [edit.paragraph, ...('also' in edit ? edit.also : [])];
     const outside = indexes.filter((index) => index >= count);
     if (outside.length) {
-      problems.push(`P${outside.join(', P')} does not exist: the body has P0 to P${count - 1}`);
+      problems.push(`${placeOf(part, outside[0])} does not exist: ${part} has P0 to P${count - 1}`);
       continue;
     }
-    if (
-      edit.mode === 'text' &&
-      edit.find &&
-      !listing.paragraphs[edit.paragraph].text.includes(edit.find)
-    ) {
+    const where = placeOf(part, edit.paragraph);
+    if (edit.mode === 'text' && edit.find && !paragraphs[edit.paragraph].text.includes(edit.find)) {
       problems.push(
-        `P${edit.paragraph} does not contain ${JSON.stringify(edit.find)}; copy "find" exactly from the listing`,
+        `${where} does not contain ${JSON.stringify(edit.find)}; copy "find" exactly from the listing`,
       );
     }
     if (edit.mode !== 'remove' && !spec.fields[edit.field]) {
-      problems.push(
-        `edit on P${edit.paragraph} uses field "${edit.field}", which is not in "fields"`,
-      );
+      problems.push(`edit on ${where} uses field "${edit.field}", which is not in "fields"`);
     }
   }
   const images = spec.dropImages.filter((index) => index >= listing.images.length);
@@ -469,7 +484,7 @@ export function createFormatDrafter(deps: FormatDrafterDeps): FormatDrafter {
         delete spec.letterhead.logo;
       }
     }
-    return { ...result, spec, assets, checks: [] as string[] };
+    return { ...result, spec, assets, checks: [FORMAT_WORD_FILE_HINT] };
   }
 
   async function draftPdf(input: DraftInput) {
@@ -501,12 +516,7 @@ export function createFormatDrafter(deps: FormatDrafterDeps): FormatDrafter {
         model,
         messages,
         first,
-        (spec) =>
-          tagWordFile(
-            input.buffer,
-            spec as Extract<TFormatSpec, { kind: 'docx-fill' }>,
-            listing.header,
-          ),
+        (spec) => tagWordFile(input.buffer, coverMarkedSpots(spec as WordFillSpec, listing.marks)),
         check,
       );
       const fileRef = await store.save({
@@ -514,7 +524,11 @@ export function createFormatDrafter(deps: FormatDrafterDeps): FormatDrafter {
         extension: '.docx',
         buffer: result.made.buffer,
       });
-      return { ...result, assets: [{ name: TEMPLATE_DOCX, fileRef }] };
+      return {
+        ...result,
+        spec: coverMarkedSpots(result.spec as WordFillSpec, listing.marks),
+        assets: [{ name: TEMPLATE_DOCX, fileRef }],
+      };
     } catch (error) {
       logger.warn(
         `[formats/draft] ${input.formatId}: Word file not fillable in place (${(error as Error).message}); rebuilding its layout`,

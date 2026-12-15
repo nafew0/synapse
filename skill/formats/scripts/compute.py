@@ -109,6 +109,9 @@ def words_bn(value):
     return f"{text} টাকা {BN_0_99[paisa]} পয়সা" if paisa else text
 
 
+ERA = re.compile(r"\s*(খ্রিস্টাব্দ|খ্রিষ্টাব্দ|খ্রিঃ|খ্রি\.?|A\.?D\.?|C\.?E\.?)\s*$", re.IGNORECASE)
+
+
 def parse_date(value):
     """A date from ISO text, dd/mm/yyyy, dd.mm.yyyy or dd-mm-yyyy (Bangla digits allowed)."""
     if isinstance(value, dt.datetime):
@@ -117,7 +120,7 @@ def parse_date(value):
         return value
     if value is None:
         return None
-    text = str(value).strip().translate(EN_DIGITS)
+    text = ERA.sub("", str(value).strip().translate(EN_DIGITS)).strip()
     match = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ].*)?", text)
     if match:
         year, month, day = (int(part) for part in match.groups())
@@ -152,14 +155,18 @@ def bangla_date(value):
 
 
 def bangla_date_text(value):
-    """2026-09-16 -> "০১ আশ্বিন ১৪৩৩"."""
+    """2026-09-16 -> "০১ আশ্বিন ১৪৩৩"; text that is not a date comes back as it is."""
+    if parse_date(value) is None:
+        return str(value)
     day, month, year = bangla_date(value)
     return f"{bn_digits(f'{day:02d}')} {BN_MONTHS[month]} {bn_digits(year)}"
 
 
 def gregorian_text(value, lang="en"):
-    """2026-09-16 -> "১৬ সেপ্টেম্বর ২০২৬" (bn) or "16 September 2026" (en)."""
+    """2026-09-16 -> "১৬ সেপ্টেম্বর ২০২৬" (bn) or "16 September 2026" (en); text that is not a date comes back as it is."""
     date = parse_date(value)
+    if date is None:
+        return str(value)
     if lang == "bn":
         return f"{bn_digits(f'{date.day:02d}')} {GREGORIAN_BN[date.month - 1]} {bn_digits(date.year)}"
     return f"{date.day} {GREGORIAN_EN[date.month - 1]} {date.year}"

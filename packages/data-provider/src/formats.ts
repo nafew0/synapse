@@ -37,6 +37,10 @@ export const FormatCategorySuggestions = [
 
 export const FORMAT_USED_FOR_MAX = 300;
 
+/** Shown with every format drafted from a PDF or a picture, whose layout is rebuilt rather than kept. */
+export const FORMAT_WORD_FILE_HINT =
+  'Upload the Word file if you have one: it keeps the layout exactly. A PDF or picture is rebuilt from its first page, so logos, page footers and later pages can come out differently.';
+
 const cellRef = z.string().regex(/^[A-Z]{1,3}[1-9][0-9]{0,6}$/, 'a cell such as B12');
 const fieldName = z.string().regex(/^[a-z][a-z0-9_]{0,47}$/, 'snake_case field name');
 
@@ -220,14 +224,21 @@ export const docxFormatSpecSchema = z.object({
 });
 export type TDocxFormatSpec = z.infer<typeof docxFormatSpecSchema>;
 
+/** Which part of the Word file an edit is in: the body (the default), a header or a footer. */
+const docxPart = z
+  .string()
+  .regex(/^(body|header\d{0,3}|footer\d{0,3})$/)
+  .optional();
+
 /**
  * One change to the uploaded Word file. Paragraphs are numbered in document order over every
- * `w:p` of the body (table cells and text boxes included), as `dumpDocx` lists them.
+ * `w:p` of their part (table cells and text boxes included), as `readDocx` lists them.
  */
 export const docxEditSchema = z.discriminatedUnion('mode', [
   z.object({
     /** Replaces `find` (the previous document's value) inside the paragraph, or the whole text. */
     mode: z.literal('text'),
+    part: docxPart,
     paragraph: z.number().int().min(0),
     find: z.string().max(2000).optional(),
     field: fieldName,
@@ -237,6 +248,7 @@ export const docxEditSchema = z.discriminatedUnion('mode', [
   z.object({
     /** The body: the value's paragraphs (split on blank lines) take this paragraph's format. */
     mode: z.literal('paragraphs'),
+    part: docxPart,
     paragraph: z.number().int().min(0),
     /** Other paragraphs of the previous body, removed. */
     also: z.array(z.number().int().min(0)).max(60).default([]),
@@ -245,6 +257,7 @@ export const docxEditSchema = z.discriminatedUnion('mode', [
   z.object({
     /** A numbered list (copy list, attendees): one copy of this paragraph per item. */
     mode: z.literal('list'),
+    part: docxPart,
     paragraph: z.number().int().min(0),
     also: z.array(z.number().int().min(0)).max(80).default([]),
     field: fieldName,
@@ -252,6 +265,7 @@ export const docxEditSchema = z.discriminatedUnion('mode', [
   z.object({
     /** A paragraph to delete, such as a handwritten note typed into the sample. */
     mode: z.literal('remove'),
+    part: docxPart,
     paragraph: z.number().int().min(0),
   }),
 ]);

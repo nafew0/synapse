@@ -2,6 +2,7 @@ import http from 'http';
 import sharp from 'sharp';
 import JSZip from 'jszip';
 import ExcelJS from 'exceljs';
+import { FORMAT_WORD_FILE_HINT } from 'librechat-data-provider';
 import type { AddressInfo } from 'net';
 import type { TFormatSpec } from 'librechat-data-provider';
 import type { IKbFormat, KbFormatUpdate } from '@librechat/data-schemas';
@@ -17,10 +18,10 @@ import {
 import { getInstitutionFormatCatalog, forgetInstitutionFormats } from './catalog';
 import { createFormatDrafter, withNameLine } from './draft';
 import { extractJsonObject } from './model';
-import { readDocumentXml } from './docx';
+import { readDocx, readStyles, describeDocx, readDocumentXml } from './docx';
 import { toLines } from './pdf';
 import { dumpWorkbook } from './dump';
-import { tagWordFile } from './template';
+import { tagWordFile, unwrapFillSpots, coverMarkedSpots } from './template';
 import { readWorkbookCells, sheetTemplate } from './sheet';
 
 jest.mock('@librechat/data-schemas', () => ({
@@ -333,6 +334,7 @@ describe('drafting', () => {
       expect(done.category).toBe('office-order');
       expect(done.usedFor).toBe('Postings and transfers of staff');
       expect(done.assets).toEqual([{ name: 'logo.png', fileRef: 'kb/t/1.png' }]);
+      expect(done.checks).toEqual([FORMAT_WORD_FILE_HINT]);
     });
 
     it('fails clearly for unsupported files and when the model never fits the schema', async () => {
@@ -637,6 +639,158 @@ describe('readDocumentXml', () => {
     expect(paragraphs[0]).toMatchObject({ align: 'center', bold: true, sizePt: 16 });
     expect(paragraphs[2].cell).toBe('T0 r0 c1');
     expect(images).toEqual([{ index: 0, paragraph: 3, widthMm: 20, heightMm: 10 }]);
+  });
+});
+
+const STYLES = `<w:styles>
+<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="24"/><w:szCs w:val="26"/></w:rPr></w:rPrDefault></w:docDefaults>
+<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+<w:style w:type="paragraph" w:styleId="Title"><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style>
+<w:style w:type="character" w:styleId="Strong"><w:rPr><w:b/></w:rPr></w:style>
+</w:styles>`;
+
+const MARKED_BODY = `<w:document><w:body>
+<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>Office order</w:t></w:r></w:p>
+<w:p><w:r><w:t xml:space="preserve">Name: </w:t></w:r><w:r><w:rPr><w:rStyle w:val="Strong"/></w:rPr><w:t>Rahim Uddin</w:t></w:r></w:p>
+<w:p><w:r><w:t xml:space="preserve">To: </w:t></w:r><w:sdt><w:sdtPr><w:alias w:val="Addressee"/><w:tag w:val="addressee"/><w:dataBinding w:xpath="/a"/></w:sdtPr><w:sdtContent><w:r><w:rPr><w:rStyle w:val="PlaceholderText"/></w:rPr><w:t>Click to enter</w:t></w:r></w:sdtContent></w:sdt></w:p>
+<w:p><w:r><w:t xml:space="preserve">Dear </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> MERGEFIELD FirstName \\* MERGEFORMAT </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>«FirstName»</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>
+<w:p><w:r><w:t xml:space="preserve">Phone: </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="Phone1"/></w:ffData></w:fldChar></w:r><w:r><w:instrText>FORMTEXT</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>01700</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>
+<w:p><w:fldSimple w:instr=" MERGEFIELD Office "><w:r><w:t>«Office»</w:t></w:r></w:fldSimple></w:p>
+<w:p><w:r><w:t>Signature: ____________  Designation: ______</w:t></w:r></w:p>
+<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Contents</w:t></w:r></w:p></w:sdtContent></w:sdt>
+</w:body></w:document>`;
+
+const DATED_HEADER = `<w:hdr><w:p><w:r><w:t>BDREN</w:t></w:r></w:p><w:p><w:r><w:t xml:space="preserve">Memo: 37.01/</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>1234</w:t></w:r></w:p></w:hdr>`;
+const PAGED_FOOTER = `<w:ftr><w:p><w:r><w:t xml:space="preserve">Page </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>`;
+
+async function markedWordFile(): Promise<Buffer> {
+  const zip = new JSZip();
+  zip.file('word/document.xml', MARKED_BODY);
+  zip.file('word/styles.xml', STYLES);
+  zip.file('word/header1.xml', DATED_HEADER);
+  zip.file('word/footer1.xml', PAGED_FOOTER);
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+
+describe('readDocx', () => {
+  it('resolves each run through its styles and finds headers, footers and marked spots', async () => {
+    const listing = await readDocx(await markedWordFile());
+    const [title, name] = listing.paragraphs;
+    expect(title).toMatchObject({ style: 'Title', align: 'center', bold: true, sizePt: 16 });
+    expect(name.runs).toEqual([
+      { text: 'Name: ', bold: false, italic: false, underline: false, sizePt: 12 },
+      { text: 'Rahim Uddin', bold: true, italic: false, underline: false, sizePt: 12 },
+    ]);
+    expect(listing.parts.map((part) => [part.name, part.role])).toEqual([
+      ['header1', 'header'],
+      ['footer1', 'footer'],
+    ]);
+    expect(listing.parts[0].paragraphs[1].runs[1]).toMatchObject({ text: '1234', bold: true });
+    expect(
+      listing.marks.map(({ part, paragraph, kind, name, text }) => [
+        part,
+        paragraph,
+        kind,
+        name,
+        text,
+      ]),
+    ).toEqual([
+      ['body', 2, 'content-control', 'addressee', 'Click to enter'],
+      ['body', 3, 'merge-field', 'FirstName', '«FirstName»'],
+      ['body', 4, 'form-field', 'Phone1', '01700'],
+      ['body', 5, 'merge-field', 'Office', '«Office»'],
+      ['body', 6, 'blank', 'Signature', '____________'],
+      ['body', 6, 'blank', 'Designation', '______'],
+    ]);
+    const described = describeDocx(listing);
+    expect(described).toContain('Header part "header1" (its edits give "part": "header1"):');
+    expect(described).toContain('runs: "Name: " · bold "Rahim Uddin"');
+    expect(described).toContain('- P3 merge field "FirstName": "«FirstName»"');
+  });
+
+  it('reads a Bangla run at its complex-script size', () => {
+    const { paragraphs } = readDocumentXml(
+      '<w:document><w:body><w:p><w:r><w:t>তারিখ</w:t></w:r></w:p></w:body></w:document>',
+      readStyles(STYLES),
+    );
+    expect(paragraphs[0].runs[0].sizePt).toBe(13);
+  });
+});
+
+describe('unwrapFillSpots', () => {
+  it('turns controls and merge or form fields into plain runs and leaves other fields and galleries', () => {
+    const plain = unwrapFillSpots(MARKED_BODY);
+    expect(plain).not.toMatch(/MERGEFIELD|FORMTEXT|w:dataBinding|PlaceholderText|<w:tag /);
+    expect(plain).toContain('w:docPartGallery');
+    expect(readDocumentXml(plain).paragraphs.map((p) => p.text)).toEqual(
+      readDocumentXml(MARKED_BODY).paragraphs.map((p) => p.text),
+    );
+    expect(readDocumentXml(plain).marks.filter((mark) => mark.kind !== 'blank')).toEqual([]);
+    expect(unwrapFillSpots(PAGED_FOOTER)).toBe(PAGED_FOOTER);
+  });
+});
+
+describe('tagWordFile in every part', () => {
+  it('tags a header value in its own run, covers marked spots the spec missed, and keeps page numbers', async () => {
+    const buffer = await markedWordFile();
+    const listing = await readDocx(buffer);
+    const drafted: Extract<TFormatSpec, { kind: 'docx-fill' }> = {
+      kind: 'docx-fill',
+      lang: 'en',
+      edits: [
+        {
+          mode: 'text',
+          part: 'header1',
+          paragraph: 1,
+          find: '1234',
+          field: 'memo',
+          dateStyle: 'field',
+        },
+        { mode: 'text', paragraph: 1, find: 'Rahim Uddin', field: 'name', dateStyle: 'field' },
+        {
+          mode: 'text',
+          paragraph: 3,
+          find: '«FirstName»',
+          field: 'first_name',
+          dateStyle: 'field',
+        },
+      ],
+      dropImages: [],
+      fields: {
+        memo: { label: 'Memo', type: 'text', source: ['user'], blank: true },
+        name: { label: 'Name', type: 'text', source: ['user'] },
+        first_name: { label: 'First name', type: 'text', source: ['user'] },
+      },
+    };
+    const spec = coverMarkedSpots(drafted, listing.marks);
+    expect(Object.keys(spec.fields)).toEqual([
+      'memo',
+      'name',
+      'first_name',
+      'addressee',
+      'phone1',
+      'office',
+    ]);
+    expect(coverMarkedSpots(spec, listing.marks)).toBe(spec);
+
+    const template = await tagWordFile(buffer, spec);
+    const zip = await JSZip.loadAsync(template.buffer);
+    const header = await zip.file('word/header1.xml')!.async('string');
+    expect(header).toContain('<w:rPr><w:b/></w:rPr><w:t xml:space="preserve">{{memo}}</w:t>');
+    expect(await zip.file('word/footer1.xml')!.async('string')).toBe(PAGED_FOOTER);
+    const body = readDocumentXml(await zip.file('word/document.xml')!.async('string'));
+    expect(body.paragraphs.slice(1, 6).map((p) => p.text)).toEqual([
+      'Name: {{name}}',
+      'To: {{addressee}}',
+      'Dear {{first_name}}',
+      'Phone: {{phone1}}',
+      '{{office}}',
+    ]);
+    expect(body.marks.filter((mark) => mark.kind !== 'blank')).toEqual([]);
+    expect(template.view).toContain(
+      'Part "header1" of the template:\nP0: "BDREN"\nP1: "Memo: 37.01/{{memo}}"',
+    );
+    expect(template.problems).toEqual([]);
   });
 });
 

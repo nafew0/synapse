@@ -328,10 +328,32 @@ def test_fill_docx_replaces_tags_in_a_template(tmp_path):
     assert doc.sections[0].header.paragraphs[0].text == 'একটি প্রতিষ্ঠান ২২ অগ্রহায়ণ ১৪৩৩'
 
 
+def test_fill_docx_fills_tags_that_are_only_in_a_footer(tmp_path):
+    doc = Document()
+    doc.add_paragraph('অফিস আদেশ')
+    footer = doc.sections[0].footer.paragraphs[0]
+    footer.add_run('Memo: ')
+    footer.add_run('{{memo}}').bold = True
+    doc.save(tmp_path / 'template.docx')
+    spec = {'kind': 'docx-fill', 'lang': 'bn', 'dropImages': [],
+            'edits': [{'mode': 'text', 'part': 'footer1', 'paragraph': 0, 'find': '12', 'field': 'memo'}],
+            'fields': {'memo': {'label': 'Memo', 'type': 'text', 'source': ['user']}}}
+    bundle = tmp_path / 'f.format.json'
+    bundle.write_text(json.dumps({'name': 'Order', 'original': 'template.docx', 'spec': spec}))
+    (tmp_path / 'c.json').write_text(json.dumps({'memo': '৪১২'}))
+    out = tmp_path / 'out.docx'
+    report = run('fill_docx.py', bundle, tmp_path / 'c.json', out)
+    assert 'not_found' not in report
+    runs = Document(out).sections[0].footer.paragraphs[0].runs
+    assert [(r.text, bool(r.bold)) for r in runs] == [('Memo: ', False), ('৪১২', True)]
+
+
 def test_dates_with_month_names():
     assert compute.parse_date('১৬ সেপ্টেম্বর ২০২৬') == compute.dt.date(2026, 9, 16)
     assert compute.parse_date('7 December 2026') == compute.dt.date(2026, 12, 7)
     assert compute.parse_date('7 Dec, 2026') == compute.dt.date(2026, 12, 7)
+    assert compute.parse_date('২৯ অক্টোবর ২০২৬ খ্রিস্টাব্দ') == compute.dt.date(2026, 10, 29)
+    assert compute.bangla_date_text('next week') == 'next week'
 
 
 def test_a_person_value_prints_as_the_name():
