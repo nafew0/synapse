@@ -48,6 +48,19 @@ export function FaviconImage({ domain, className = '' }: { domain: string; class
   );
 }
 
+function CiteChipFace({ domain, moreCount }: { domain: string; moreCount: number }) {
+  return (
+    <>
+      <FaviconImage domain={domain} className="size-3.5" />
+      {moreCount > 0 && (
+        <span className="pl-1 pr-0.5 text-text-secondary" aria-hidden="true">
+          +{moreCount}
+        </span>
+      )}
+    </>
+  );
+}
+
 const hovercardClass = cn(
   'z-[999] w-[320px] max-w-[calc(100vw-2rem)] rounded-xl border border-border-medium bg-surface-secondary p-3 text-text-primary shadow-lg',
   'origin-top -translate-y-1 opacity-0 transition-[opacity,transform] duration-150 ease-out',
@@ -167,7 +180,7 @@ export function SourceHovercard({
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label={label}
-                  className="group/cite ml-0.5 inline-flex h-5 items-center rounded-full border border-border-medium bg-surface-secondary p-0.5 align-[-4px] text-xs font-medium !text-text-primary !no-underline transition-colors hover:bg-surface-hover focus-visible:bg-surface-hover focus-visible:outline-none"
+                  className="group/cite relative ml-0.5 inline-flex h-5 items-center rounded-full border border-border-medium bg-surface-secondary p-0.5 align-[-4px] text-xs font-medium !text-text-primary !no-underline transition-colors hover:bg-surface-hover focus-visible:bg-surface-hover focus-visible:outline-none"
                   onMouseEnter={onMouseEnter}
                   onMouseLeave={onMouseLeave}
                   onPointerDown={(e) => {
@@ -175,17 +188,20 @@ export function SourceHovercard({
                   }}
                   onClick={handleLinkClick}
                 >
-                  <FaviconImage domain={domain} className="size-3.5" />
-                  {moreCount > 0 && (
-                    <span className="pl-1 pr-0.5 text-text-secondary" aria-hidden="true">
-                      +{moreCount}
-                    </span>
-                  )}
+                  <CiteChipFace domain={domain} moreCount={moreCount} />
+                  {/*
+                   * The expanded chip is drawn over the text instead of widening the chip: a chip
+                   * that widened at the end of a line wrapped away from the cursor, lost its hover,
+                   * shrank back under the cursor and wrapped again, so it blinked.
+                   */}
                   <span
                     aria-hidden="true"
-                    className="max-w-0 overflow-hidden whitespace-nowrap transition-[max-width,margin] duration-200 ease-out group-hover/cite:mx-1 group-hover/cite:max-w-36 group-focus-visible/cite:mx-1 group-focus-visible/cite:max-w-36 motion-reduce:transition-none"
+                    className="pointer-events-none invisible absolute -left-px -top-px z-10 inline-flex h-5 items-center rounded-full border border-border-medium bg-surface-hover p-0.5 shadow-sm group-hover/cite:visible group-focus-visible/cite:visible"
                   >
-                    {label}
+                    <CiteChipFace domain={domain} moreCount={moreCount} />
+                    <span className="max-w-0 overflow-hidden whitespace-nowrap transition-[max-width,margin] duration-200 ease-out group-hover/cite:mx-1 group-hover/cite:max-w-36 group-focus-visible/cite:mx-1 group-focus-visible/cite:max-w-36 motion-reduce:transition-none">
+                      {label}
+                    </span>
                   </span>
                 </a>
               )
