@@ -1021,6 +1021,13 @@ export const agentsEndpointSchema = baseEndpointSchema
       skills: z
         .object({
           maxCatalogSkills: z.number().int().min(1).max(100).optional(),
+          /** Model that drafts skills from a prompt (Skills → + → Generate with AI). Off when unset. */
+          builder: z
+            .object({
+              endpoint: z.string(),
+              model: z.string(),
+            })
+            .optional(),
         })
         .optional(),
       remoteApi: remoteApiSchema.optional(),

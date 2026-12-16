@@ -1133,6 +1133,10 @@ export function createSkill(payload: sk.TCreateSkill): Promise<sk.TSkill> {
   return request.post(endpoints.skills(), payload);
 }
 
+export function generateSkillDraft(payload: sk.TGenerateSkillDraft): Promise<sk.TSkillDraft> {
+  return request.post(endpoints.generateSkill(), payload);
+}
+
 export function updateSkill(variables: sk.TUpdateSkillVariables): Promise<sk.TUpdateSkillResponse> {
   return request.patch(endpoints.getSkill(variables.id), {
     expectedVersion: variables.expectedVersion,

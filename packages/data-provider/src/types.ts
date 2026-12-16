@@ -556,6 +556,8 @@ export type TConfig = {
   statefulCodeSessions?: {
     allowedEnvironments: StatefulCodeEnvironment[];
   };
+  /** Agents endpoint: true when `skills.builder` is configured, so "Generate with AI" is offered. */
+  skillBuilder?: boolean;
   customParams?: {
     defaultParamsEndpoint?: string;
     reasoningFormat?: ReasoningParameterFormat;
