@@ -76,6 +76,17 @@ const namesSource = (label: string, source: LinkedSource): boolean => {
 };
 
 /**
+ * Whether the same citation code already sits right before or after the link, in either the
+ * Unicode or the literal `` form: some replies write both, `[](https://…)turn200search5`.
+ */
+const hasCodeBeside = (content: string, offset: number, length: number, code: string): boolean => {
+  const anchor = code.slice(MARKER.length);
+  const after = content.slice(offset + length).match(/^\s*(?:\\ue202|)(turn\d+[a-z]+\d+)/);
+  const before = content.slice(0, offset).match(/(?:\\ue202|)(turn\d+[a-z]+\d+)\s*$/);
+  return after?.[1] === anchor || before?.[1] === anchor;
+};
+
+/**
  * Models told to cite with codes sometimes write markdown links to the same pages instead. This
  * turns each link that points to a page the message's tools returned, and whose text only names
  * that page, into the page's citation code, so it shows as a source chip. The parentheses around
@@ -91,15 +102,20 @@ export function citeSourceLinks(content: string, searchResults?: SearchResults):
   }
   return content.replace(
     LINK_PATTERN,
-    (match: string, open: string | undefined, label: string, url: string, close?: string) => {
+    (
+      match: string,
+      open: string | undefined,
+      label: string,
+      url: string,
+      close: string | undefined,
+      offset: number,
+    ) => {
       const source = index.get(normalizeUrl(url));
       if (!source || !namesSource(label, source)) {
         return match;
       }
-      if (open && close) {
-        return source.code;
-      }
-      return `${open ?? ''}${source.code}${close ?? ''}`;
+      const code = hasCodeBeside(content, offset, match.length, source.code) ? '' : source.code;
+      return open && close ? code : `${open ?? ''}${code}${close ?? ''}`;
     },
   );
 }
