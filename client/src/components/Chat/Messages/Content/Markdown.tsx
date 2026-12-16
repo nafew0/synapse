@@ -2,10 +2,11 @@ import React, { memo, useMemo, useRef, useEffect } from 'react';
 import { useRecoilValue } from 'recoil';
 import { getRemarkPlugins, getRehypePlugins, getMarkdownComponents } from './markdownConfig';
 import useSmoothStreaming from '~/hooks/Messages/useSmoothStreaming';
+import { useMessageContext, useSearchContext } from '~/Providers';
 import MarkdownErrorBoundary from './MarkdownErrorBoundary';
 import { FADE_HYDRATION_THRESHOLD } from './animate';
-import { useMessageContext } from '~/Providers';
 import MarkdownBlocks from './MarkdownBlocks';
+import { citeSourceLinks } from '~/components/Web/links';
 import { hideSandboxPaths } from './sandbox';
 import { preprocessLaTeX } from '~/utils';
 import store from '~/store';
@@ -17,6 +18,7 @@ type TContentProps = {
 
 const Markdown = memo(function Markdown({ content = '', isLatestMessage }: TContentProps) {
   const { isSubmitting = false } = useMessageContext();
+  const { searchResults } = useSearchContext();
   const smoothStreaming = useSmoothStreaming();
   const LaTeXParsing = useRecoilValue<boolean>(store.LaTeXParsing);
   const isInitializing = content === '';
@@ -44,9 +46,9 @@ const Markdown = memo(function Markdown({ content = '', isLatestMessage }: TCont
     if (isInitializing) {
       return '';
     }
-    const visible = hideSandboxPaths(content);
+    const visible = citeSourceLinks(hideSandboxPaths(content), searchResults);
     return LaTeXParsing ? preprocessLaTeX(visible) : visible;
-  }, [content, LaTeXParsing, isInitializing]);
+  }, [content, LaTeXParsing, isInitializing, searchResults]);
 
   if (isInitializing) {
     return (
