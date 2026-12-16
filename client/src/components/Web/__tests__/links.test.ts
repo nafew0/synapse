@@ -49,6 +49,23 @@ describe('citeSourceLinks', () => {
     expect(citeSourceLinks(other, {})).toBe(other);
   });
 
+  it('drops a link whose code is already written beside it, so the chip shows once', () => {
+    const literal =
+      'Victory Day.[](https://somoynews.com.bd/english/news/bangladesh/9af9548451a4)\\ue202turn200search1 Next.';
+    const unicode =
+      'Victory Day.turn200search1 ([somoynews.com.bd](https://somoynews.com.bd/english/news/bangladesh/9af9548451a4))';
+    expect(citeSourceLinks(literal, searchResults)).toBe('Victory Day.\\ue202turn200search1 Next.');
+    expect(citeSourceLinks(unicode, searchResults)).toBe('Victory Day.turn200search1 ');
+  });
+
+  it('keeps the link when the code beside it is for another page or a longer index', () => {
+    const other =
+      'A.[](https://www.jagonews24.com/en/sports/news/99617)\\ue202turn200search1 B.[](https://www.jagonews24.com/en/sports/news/99617)\\ue202turn200search01';
+    expect(citeSourceLinks(other, searchResults)).toBe(
+      'A.turn200search0\\ue202turn200search1 B.turn200search0\\ue202turn200search01',
+    );
+  });
+
   it('keeps a lone parenthesis that belongs to the sentence', () => {
     const content =
       '(see [jagonews24.com](https://www.jagonews24.com/en/sports/news/99617) and others)';
