@@ -51,7 +51,7 @@ export function FaviconImage({ domain, className = '' }: { domain: string; class
 function CiteChipFace({ domain, moreCount }: { domain: string; moreCount: number }) {
   return (
     <>
-      <FaviconImage domain={domain} className="size-3.5" />
+      <FaviconImage domain={domain} className="size-4" />
       {moreCount > 0 && (
         <span className="pl-1 pr-0.5 text-text-secondary" aria-hidden="true">
           +{moreCount}
@@ -180,7 +180,7 @@ export function SourceHovercard({
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label={label}
-                  className="group/cite relative ml-0.5 inline-flex h-5 items-center rounded-full border border-border-medium bg-surface-secondary p-0.5 align-[-4px] text-xs font-medium !text-text-primary !no-underline transition-colors hover:bg-surface-hover focus-visible:bg-surface-hover focus-visible:outline-none"
+                  className="group/cite relative ml-0.5 inline-flex h-6 items-center rounded-full border border-border-medium bg-surface-secondary p-1 align-[-6px] text-sm font-medium !text-text-primary !no-underline transition-colors hover:bg-surface-hover focus-visible:bg-surface-hover focus-visible:outline-none"
                   onMouseEnter={onMouseEnter}
                   onMouseLeave={onMouseLeave}
                   onPointerDown={(e) => {
@@ -196,10 +196,10 @@ export function SourceHovercard({
                    */}
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none invisible absolute -left-px -top-px z-10 inline-flex h-5 items-center rounded-full border border-border-medium bg-surface-hover p-0.5 shadow-sm group-hover/cite:visible group-focus-visible/cite:visible"
+                    className="pointer-events-none invisible absolute -left-px -top-px z-10 inline-flex h-6 items-center rounded-full border border-border-medium bg-surface-hover p-1 shadow-sm group-hover/cite:visible group-focus-visible/cite:visible"
                   >
                     <CiteChipFace domain={domain} moreCount={moreCount} />
-                    <span className="max-w-0 overflow-hidden whitespace-nowrap transition-[max-width,margin] duration-200 ease-out group-hover/cite:mx-1 group-hover/cite:max-w-36 group-focus-visible/cite:mx-1 group-focus-visible/cite:max-w-36 motion-reduce:transition-none">
+                    <span className="max-w-0 overflow-hidden whitespace-nowrap transition-[max-width,margin] duration-200 ease-out group-hover/cite:mx-1 group-hover/cite:max-w-48 group-focus-visible/cite:mx-1 group-focus-visible/cite:max-w-48 motion-reduce:transition-none">
                       {label}
                     </span>
                   </span>
