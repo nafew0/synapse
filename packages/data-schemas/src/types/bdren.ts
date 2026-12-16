@@ -75,6 +75,8 @@ export interface IBdrenUploadTicket {
   docType?: string;
   /** Set when the upload adds a version to an existing document instead of creating one. */
   documentId?: string;
+  /** Draft the uploaded file into an institution format (a new document only). */
+  useAsFormat?: boolean;
   expiresAt: Date;
   usedAt?: Date | null;
   createdAt?: Date;

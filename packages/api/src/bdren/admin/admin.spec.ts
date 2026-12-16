@@ -17,7 +17,9 @@ import {
 import type { AllMethods } from '@librechat/data-schemas';
 import type { RequestHandler } from 'express';
 import type { AddressInfo } from 'net';
+import type { FormatDrafter } from '~/formats/draft';
 import { createLocalKbFileStore } from '~/kb/store';
+import { createKbFormatHooks } from '~/admin/formats';
 import { recordKbStorage } from '~/kb/disk';
 import { dhakaDay } from '~/usage/rollup';
 import { createBdrenRouter } from './router';
@@ -35,6 +37,7 @@ let root: string;
 let productKey: string | undefined = KEY;
 let ttl = 300;
 let testStart = new Date();
+const drafted: string[] = [];
 
 const oneFile: RequestHandler = (req, res, next) => {
   const ticket = (req as unknown as { bdrenTicket: { sizeBytes: number } }).bdrenTicket;
@@ -136,6 +139,21 @@ beforeAll(async () => {
   await mongoose.connect(mongoServer.getUri());
   await mongoose.models.AuditLog.init();
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'bdren-admin-'));
+  const store = createLocalKbFileStore(root);
+  /** Drafts at once, as a PDF or picture would: a docx-layout spec and the Word-file hint. */
+  const drafter: FormatDrafter = {
+    async draft(input) {
+      drafted.push(input.mimeType);
+      await tenantStorage.run({ tenantId: input.tenantId }, () =>
+        methods.updateKbFormat(input.formatId, {
+          status: 'draft',
+          kind: 'docx-layout',
+          spec: { kind: 'docx-layout' } as never,
+          checks: ['Upload the Word file'],
+        }),
+      );
+    },
+  };
 
   const app = express();
   app.use(express.json());
@@ -147,7 +165,7 @@ beforeAll(async () => {
       uploadTtlSeconds: () => ttl,
       oneFile,
       methods,
-      store: createLocalKbFileStore(root),
+      store,
       index: null,
       uploadBaseUrl: () => `${base}/upload`,
       recordAuditEntry: (entry) => methods.recordAuditEntry(entry as never),
@@ -179,6 +197,11 @@ beforeAll(async () => {
         _id: id === AccessRoleIds.REMOTE_AGENT_VIEWER ? REMOTE_VIEWER_ROLE : AGENT_VIEWER_ROLE,
       }),
       deleteConfig: async () => null,
+      formats: {
+        methods,
+        drafter,
+        hooks: createKbFormatHooks({ methods, store, drafter }),
+      },
     }),
   );
   await new Promise<void>((resolve) => {
@@ -210,7 +233,9 @@ beforeEach(async () => {
     'KbStorageDaily',
     'UsageDaily',
     'BdrenUploadTicket',
+    'KbFormat',
   ];
+  drafted.length = 0;
   await Promise.all(names.map((n) => runAsSystem(() => mongoose.models[n].deleteMany({}))));
   await runAsSystem(async () => {
     await mongoose.models.Institution.create([
@@ -278,6 +303,7 @@ const READ_ROUTES: [string, string][] = [
   ['GET', '/agents'],
   ['GET', '/members'],
   ['GET', '/usage/daily?start=2026-11-01&end=2026-11-02'],
+  ['GET', '/formats'],
 ];
 
 describe('authentication', () => {
@@ -306,6 +332,7 @@ describe('authentication', () => {
       'knowledge',
       'access-groups',
       'usage',
+      'formats',
     ]);
   });
 
@@ -771,5 +798,115 @@ describe('usage', () => {
     expect(b.body.rows[0].member.subject).toBe('sub-admin-b');
     expect((await call('GET', '/usage/daily?start=2026-11-01')).status).toBe(400);
     expect((await call('GET', '/usage/daily?start=2026-01-01&end=2026-12-31')).status).toBe(400);
+  });
+});
+
+describe('formats', () => {
+  const PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+    'base64',
+  );
+
+  const uploadPicture = async (
+    extra: Record<string, unknown> = { useAsFormat: true },
+    who: { org?: string; sub?: string } = {},
+  ) => {
+    const ticket = await call('POST', '/knowledge/upload-url', {
+      ...who,
+      body: { filename: 'notice.png', sizeBytes: PNG.length, title: 'Notice', ...extra },
+    });
+    if (ticket.status !== 201) return { ticket, upload: null };
+    const form = new FormData();
+    form.append('file', new Blob([PNG]), 'notice.png');
+    const response = await fetch(ticket.body.uploadUrl, { method: 'POST', body: form });
+    const body = await response.json();
+    return { ticket, upload: { status: response.status, body } };
+  };
+
+  const settle = () => new Promise((r) => setTimeout(r, 100));
+
+  it('drafts an upload marked as a format, only in the uploading institution', async () => {
+    const { upload } = await uploadPicture();
+    expect(upload?.status).toBe(201);
+    expect(upload?.body.format).toMatchObject({ name: 'Notice', status: 'drafting' });
+    await settle();
+    expect(drafted).toEqual(['image/png']);
+
+    const a = await call('GET', '/formats');
+    expect(a.body.formats).toEqual([
+      expect.objectContaining({
+        name: 'Notice',
+        status: 'draft',
+        checks: ['Upload the Word file'],
+      }),
+    ]);
+    const id = a.body.formats[0].id;
+    expect((await call('GET', `/formats/${id}`)).body.format.id).toBe(id);
+    const b = await call('GET', '/formats', { org: 'org-b', sub: 'sub-admin-b' });
+    expect(b.body.formats).toEqual([]);
+    expect((await call('GET', `/formats/${id}`, { org: 'org-b', sub: 'sub-admin-b' })).status).toBe(
+      404,
+    );
+  });
+
+  it('refuses a picture that is not a format and a format flag on a new version', async () => {
+    const plain = await uploadPicture({});
+    expect(plain.upload?.status).toBe(400);
+    const { document } = await makeDoc('tenant-a', 'letter');
+    const version = await uploadPicture({ useAsFormat: true, documentId: String(document._id) });
+    expect(version.ticket.status).toBe(400);
+  });
+
+  it('needs "used for" before approval, then approves, redrafts and deletes with an audit trail', async () => {
+    await uploadPicture();
+    await settle();
+    const id = (await call('GET', '/formats')).body.formats[0].id;
+
+    const early = await call('POST', `/formats/${id}/approve`);
+    expect(early.status).toBe(409);
+    expect(early.body.error).toContain('used for');
+
+    const edited = await call('PATCH', `/formats/${id}`, {
+      body: { name: 'Office notice', category: 'Notice', usedFor: 'Notices to all staff' },
+    });
+    expect(edited.body.format).toMatchObject({ name: 'Office notice', category: 'notice' });
+    const approved = await call('POST', `/formats/${id}/approve`);
+    expect(approved.body.format.status).toBe('approved');
+
+    const redrafted = await call('POST', `/formats/${id}/redraft`);
+    expect(redrafted.status).toBe(202);
+    await settle();
+    expect(drafted).toHaveLength(2);
+    expect((await call('GET', `/formats/${id}`)).body.format.status).toBe('draft');
+
+    expect(
+      (await call('DELETE', `/formats/${id}`, { org: 'org-b', sub: 'sub-admin-b' })).status,
+    ).toBe(404);
+    expect((await call('DELETE', `/formats/${id}`)).status).toBe(204);
+    expect((await call('GET', '/formats')).body.formats).toEqual([]);
+
+    const actions = (await auditEntries('tenant-a')).map((entry) => entry.action);
+    expect(actions).toEqual(
+      expect.arrayContaining([
+        'institution.kb_format_updated',
+        'institution.kb_format_approved',
+        'institution.kb_format_redrafted',
+        'institution.kb_format_deleted',
+      ]),
+    );
+  });
+
+  it('makes a format from a document already in the knowledge base', async () => {
+    const { upload } = await uploadPicture();
+    const documentId = upload?.body.document.id;
+    await settle();
+    const first = (await call('GET', '/formats')).body.formats[0].id;
+    expect((await call('DELETE', `/formats/${first}`)).status).toBe(204);
+
+    const made = await call('POST', `/knowledge/${documentId}/format`);
+    expect(made.status).toBe(202);
+    expect(made.body.format).toMatchObject({ documentId, status: 'drafting' });
+    const plain = (await makeDoc('tenant-a', 'plain')).document;
+    expect((await call('POST', `/knowledge/${String(plain._id)}/format`)).status).toBe(400);
   });
 });

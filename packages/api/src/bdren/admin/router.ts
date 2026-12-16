@@ -1,8 +1,10 @@
 import { Router } from 'express';
 import type { RequestHandler } from 'express';
+import type { KbFormatHooks, AdminFormatDeps } from '~/admin/formats';
 import type { KnowledgeDeps } from './knowledge';
 import type { GroupDeps } from './groups';
 import { createProductKeyGuard, createTaskCostHandlers } from '~/usage/costs';
+import { createConsoleFormatHandlers } from './formats';
 import { createKnowledgeHandlers } from './knowledge';
 import { createInstitutionGuard } from './guard';
 import { createTicketService } from './tickets';
@@ -27,6 +29,12 @@ export interface InstitutionAdminRouterDeps {
   grantPermission: GroupDeps['grantPermission'];
   findRoleByIdentifier: GroupDeps['findRoleByIdentifier'];
   deleteConfig: GroupDeps['deleteConfig'];
+  /** Institution formats; without them the console has no Formats section and pictures are refused. */
+  formats?: {
+    methods: AdminFormatDeps['methods'];
+    drafter: AdminFormatDeps['drafter'];
+    hooks: KbFormatHooks;
+  };
 }
 
 /**
@@ -47,7 +55,16 @@ export function createBdrenRouter(deps: InstitutionAdminRouterDeps): Router {
     audit,
     getIssuer: deps.issuer,
     uploadBaseUrl: deps.uploadBaseUrl,
+    formats: deps.formats?.hooks,
   });
+  const formats = deps.formats
+    ? createConsoleFormatHandlers({
+        methods: deps.formats.methods,
+        drafter: deps.formats.drafter,
+        store: deps.store,
+        audit,
+      })
+    : null;
   const groups = createGroupHandlers({
     audit,
     grantPermission: deps.grantPermission,
@@ -64,7 +81,7 @@ export function createBdrenRouter(deps: InstitutionAdminRouterDeps): Router {
 
   router.use(createProductKeyGuard(deps.productKey));
   router.get('/task-costs', costs.getTaskCosts);
-  router.get('/admin-manifest', manifestHandler);
+  router.get('/admin-manifest', manifestHandler(Boolean(formats)));
 
   const institution = Router({ mergeParams: true });
   institution.use(createInstitutionGuard({ getIssuer: deps.issuer }) as RequestHandler);
@@ -83,6 +100,16 @@ export function createBdrenRouter(deps: InstitutionAdminRouterDeps): Router {
   institution.get('/agents', groups.agents as RequestHandler);
   institution.get('/members', groups.members as RequestHandler);
   institution.get('/usage/daily', usage.daily as RequestHandler);
+  if (formats) {
+    institution.get('/formats', formats.list as RequestHandler);
+    institution.get('/formats/:formatId', formats.get as RequestHandler);
+    institution.get('/formats/:formatId/assets/:name', formats.asset as RequestHandler);
+    institution.post('/knowledge/:documentId/format', formats.create as RequestHandler);
+    institution.patch('/formats/:formatId', formats.update as RequestHandler);
+    institution.post('/formats/:formatId/approve', formats.approve as RequestHandler);
+    institution.post('/formats/:formatId/redraft', formats.redraft as RequestHandler);
+    institution.delete('/formats/:formatId', formats.remove as RequestHandler);
+  }
   router.use('/institutions/:orgId', institution);
   return router;
 }
