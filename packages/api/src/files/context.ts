@@ -1,6 +1,5 @@
 import { logger } from '@librechat/data-schemas';
 import { FileSources, mergeFileConfig } from 'librechat-data-provider';
-import type { IMongoFile } from '@librechat/data-schemas';
 import type { TFile } from 'librechat-data-provider';
 import type { TokenCountFn } from '~/utils/text';
 import type { ServerRequest } from '~/types';
@@ -8,7 +7,7 @@ import { processTextWithTokenLimit } from '~/utils/text';
 
 /**
  * Stand-in text for a user turn that carries attachments but no typed message.
- * Anthropic and the Assistants API both reject empty user content, and files
+ * Some providers reject empty user content, and files
  * that reach the model out-of-band (RAG, code environment) leave nothing else
  * in the turn, so the payload needs this minimal note. The stored message keeps
  * its empty text so the UI still renders the attachment on its own.
@@ -30,18 +29,25 @@ export function getAttachmentTitleText(files?: TFile[] | null): string {
   return filenames.length > 0 ? `Attached file(s): ${filenames.join(', ')}` : '';
 }
 
+type ContextAttachment = Pick<TFile, 'text' | 'filename' | 'metadata'> & {
+  source?: string;
+  llmDeliveryPath?: string;
+};
+
 /**
  * Whether a file's stored `text` belongs in the conversation. Text-sourced records always do;
  * automatic preparation also marks records whose bytes went elsewhere — a spreadsheet in the
  * code sandbox that still carries a short preview — so the model sees what it is working with.
  */
-function getContextText(file: IMongoFile): string | undefined {
-  if (!file.text) {
+function getContextText(file: ContextAttachment): string | undefined {
+  if (!file.text || file.llmDeliveryPath === 'none') {
     return undefined;
   }
   const source = file.source ?? FileSources.local;
   const belongsInContext =
-    source === FileSources.text || file.metadata?.preparation?.contextText === true;
+    file.llmDeliveryPath === 'text' ||
+    source === FileSources.text ||
+    file.metadata?.preparation?.contextText === true;
   return belongsInContext ? file.text : undefined;
 }
 
@@ -59,7 +65,7 @@ export async function extractFileContext({
   req,
   tokenCountFn,
 }: {
-  attachments: IMongoFile[];
+  attachments: readonly ContextAttachment[];
   req?: ServerRequest;
   tokenCountFn: TokenCountFn;
 }): Promise<string | undefined> {

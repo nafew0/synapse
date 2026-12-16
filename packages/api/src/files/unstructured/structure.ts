@@ -2,8 +2,7 @@ import sharp from 'sharp';
 import { logger } from '@librechat/data-schemas';
 import { extractEnvVariable } from 'librechat-data-provider';
 import type { TDocumentOcrStructureConfig } from 'librechat-data-provider';
-import type { UnstructuredElement } from './types';
-import type { DocumentFile } from './tool';
+import type { UnstructuredElement, DocumentFile } from './types';
 import { createAxiosInstance } from '~/utils/axios';
 import { createLimiter } from './client';
 

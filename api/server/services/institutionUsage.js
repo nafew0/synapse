@@ -441,7 +441,7 @@ async function listUsageByMember({ tenantId, start, end, limit, offset, query, l
       Transaction.aggregate([
         { $match: getBaseMatch(range) },
         ...requestRollupStages({ user: '$user' }),
-        { $set: { _id: '$_id.user' } },
+        { $addFields: { _id: '$_id.user' } },
         {
           $lookup: {
             from: 'users',

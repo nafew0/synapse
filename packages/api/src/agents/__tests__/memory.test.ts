@@ -1,8 +1,15 @@
 import { Response } from 'express';
 import { Providers } from '@librechat/agents';
 import { Tools } from 'librechat-data-provider';
+import { logger } from '@librechat/data-schemas';
 import type { MemoryArtifact } from 'librechat-data-provider';
-import { createMemoryTool, processMemory } from '../memory';
+import {
+  createMemoryTool,
+  createDeleteMemoryTool,
+  getMemoryToolDefinitions,
+  processMemory,
+} from '../memory';
+import { countTokens } from '~/utils/tokenizer';
 
 // Mock the logger
 // `winston.format` must be a callable factory (real winston returns a Format
@@ -10,6 +17,7 @@ import { createMemoryTool, processMemory } from '../memory';
 // module-load — see api/test/__mocks__/logger.js for the canonical shape.
 jest.mock('winston', () => ({
   createLogger: jest.fn(() => ({
+    write: jest.fn(),
     debug: jest.fn(),
     warn: jest.fn(),
     error: jest.fn(),
@@ -37,12 +45,10 @@ jest.mock('winston', () => ({
   },
 }));
 
-// Mock the Tokenizer
+// Mock the token counter
 jest.mock('~/utils/tokenizer', () => ({
   __esModule: true,
-  default: {
-    getTokenCount: jest.fn((text: string) => text.length), // Simple mock: 1 char = 1 token
-  },
+  countTokens: jest.fn(async (text: string) => text.length), // Simple mock: 1 char = 1 token
 }));
 
 // Mock the Run module
@@ -172,6 +178,136 @@ describe('createMemoryTool', () => {
       expect(mockSetMemory).not.toHaveBeenCalled();
     });
 
+    it('preserves explicitly configured legacy keys in validKeys', async () => {
+      const tool = createMemoryTool({
+        userId: 'test-user',
+        setMemory: mockSetMemory,
+        validKeys: ['work-info', 'preferences'],
+      });
+
+      const result = await tool.func({ key: 'work-info', value: 'Works on backend' });
+
+      expect(result[0]).toBe('Memory set for key "work-info" (16 tokens)');
+      expect(mockSetMemory).toHaveBeenCalledWith({
+        userId: 'test-user',
+        key: 'work-info',
+        value: 'Works on backend',
+        tokenCount: 16,
+      });
+    });
+
+    it('accepts keys with digits and trims surrounding whitespace', async () => {
+      const tool = createMemoryTool({
+        userId: 'test-user',
+        setMemory: mockSetMemory,
+      });
+
+      const result = await tool.func({
+        key: '  pull_request_feature_final_status_v2  ',
+        value: 'PR status v2 is ready.',
+      });
+
+      expect(result[0]).toBe(
+        'Memory set for key "pull_request_feature_final_status_v2" (22 tokens)',
+      );
+      expect(result[1]).toEqual({
+        [Tools.memory]: expect.objectContaining({
+          key: 'pull_request_feature_final_status_v2',
+          value: 'PR status v2 is ready.',
+          type: 'update',
+        }),
+      });
+      expect(mockSetMemory).toHaveBeenCalledWith({
+        userId: 'test-user',
+        key: 'pull_request_feature_final_status_v2',
+        value: 'PR status v2 is ready.',
+        tokenCount: 22,
+      });
+    });
+
+    it.each(['MyKey', 'pull-request-v2', 'my key', 'key!', '   '])(
+      'rejects malformed memory key %j with the shared rule and without logging raw content',
+      async (badKey) => {
+        const warn = jest.spyOn(logger, 'warn');
+        const tool = createMemoryTool({
+          userId: 'test-user',
+          setMemory: mockSetMemory,
+        });
+
+        const result = await tool.func({ key: badKey, value: 'some value' });
+
+        expect(result).toEqual([
+          `Invalid key "${badKey.trim()}". Key must only contain lowercase letters, numbers, and underscores.`,
+          undefined,
+        ]);
+        expect(mockSetMemory).not.toHaveBeenCalled();
+        if (badKey.trim()) {
+          expect(JSON.stringify(warn.mock.calls)).not.toContain(badKey.trim());
+        }
+      },
+    );
+
+    it('documents the shared key format in inline tool definitions and still deletes legacy keys', async () => {
+      const definitions = getMemoryToolDefinitions();
+      const setDef = definitions.find((def) => def.name === 'set_memory');
+      expect(
+        (setDef?.parameters as { properties?: { key?: { description?: string } } })?.properties?.key
+          ?.description,
+      ).toContain('lowercase letters, numbers, and underscores');
+
+      const mockDeleteMemory = jest.fn().mockResolvedValue({ ok: true });
+      const deleteTool = createDeleteMemoryTool({
+        userId: 'test-user',
+        deleteMemory: mockDeleteMemory,
+      });
+      const result = await deleteTool.func({ key: 'legacy-key-with-dashes' });
+      expect(result[0]).toBe('Memory deleted for key "legacy-key-with-dashes"');
+      expect(mockDeleteMemory).toHaveBeenCalledWith({
+        userId: 'test-user',
+        key: 'legacy-key-with-dashes',
+        agentId: undefined,
+      });
+    });
+
+    it('filters invalid keys before logging and never logs submitted content', async () => {
+      const protectedValue = 'ORG-PRIVATE-KEY';
+      const warn = jest.spyOn(logger, 'warn');
+      const tool = createMemoryTool({
+        userId: 'test-user',
+        setMemory: mockSetMemory,
+        validKeys: ['allowed'],
+        filters: {
+          memories: {
+            pii: {
+              fields: ['key'],
+              starterPatterns: [],
+              customPatterns: [
+                {
+                  id: 'organization-token',
+                  label: 'secret token',
+                  regex: 'ORG-[A-Z-]+',
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const result = await tool.func({ key: protectedValue, value: 'some value' });
+
+      expect(result).toEqual([
+        JSON.stringify({
+          error: 'content_filter_block',
+          message: 'Submitted content was blocked by content policy.',
+          source: 'memory',
+          field: 'key',
+        }),
+        undefined,
+      ]);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(protectedValue);
+      expect(mockSetMemory).not.toHaveBeenCalled();
+    });
+
     it('should handle setMemory failure', async () => {
       mockSetMemory.mockResolvedValue({ ok: false });
       const tool = createMemoryTool({
@@ -197,6 +333,100 @@ describe('createMemoryTool', () => {
       expect(result[0]).toBe('Error setting memory for key "test"');
       expect(result[1]).toBeUndefined();
     });
+
+    it('should block configured memory content before tokenization or persistence', async () => {
+      const onWrite = jest.fn();
+      const tokenCount = jest.mocked(countTokens);
+      const tool = createMemoryTool({
+        userId: 'test-user',
+        setMemory: mockSetMemory,
+        onWrite,
+        filters: {
+          memories: {
+            pii: {
+              fields: ['value'],
+              starterPatterns: [],
+              customPatterns: [
+                {
+                  id: 'organization-token',
+                  label: 'secret token',
+                  regex: 'org_[a-z]+',
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      tokenCount.mockClear();
+      const blocked = await tool.func({ key: 'preferences', value: 'Keep org_secret' });
+
+      expect(blocked).toEqual([
+        JSON.stringify({
+          error: 'content_filter_block',
+          message: 'Submitted content was blocked by content policy.',
+          source: 'memory',
+          field: 'value',
+        }),
+        undefined,
+      ]);
+      expect(tokenCount).not.toHaveBeenCalled();
+      expect(mockSetMemory).not.toHaveBeenCalled();
+      expect(onWrite).not.toHaveBeenCalled();
+
+      await tool.func({ key: 'org_key', value: 'Prefers concise answers' });
+
+      expect(mockSetMemory).toHaveBeenCalledTimes(1);
+      expect(mockSetMemory).toHaveBeenCalledWith(
+        expect.objectContaining({
+          key: 'org_key',
+          value: 'Prefers concise answers',
+        }),
+      );
+    });
+
+    it.each([
+      ['bearer_header', 'Authorization: Bearer memory-token', 'Bearer token'],
+      ['api_key_header', 'api-key: memory-token', 'api-key header'],
+    ] as const)(
+      'returns a stable %s block result that can be reused safely',
+      async (starterPattern, protectedValue, detectorLabel) => {
+        const tool = createMemoryTool({
+          userId: 'test-user',
+          setMemory: mockSetMemory,
+          filters: {
+            memories: {
+              pii: {
+                fields: ['value'],
+                starterPatterns: [starterPattern],
+              },
+            },
+          },
+        });
+
+        const blocked = await tool.func({ key: 'preferences', value: protectedValue });
+
+        expect(JSON.parse(blocked[0])).toEqual({
+          error: 'content_filter_block',
+          message: 'Submitted content was blocked by content policy.',
+          source: 'memory',
+          field: 'value',
+        });
+        expect(blocked[0]).not.toContain(protectedValue);
+        expect(blocked[0]).not.toContain(detectorLabel);
+        expect(mockSetMemory).not.toHaveBeenCalled();
+
+        await tool.func({ key: 'policy_result', value: blocked[0] });
+
+        expect(mockSetMemory).toHaveBeenCalledTimes(1);
+        expect(mockSetMemory).toHaveBeenCalledWith(
+          expect.objectContaining({
+            key: 'policy_result',
+            value: blocked[0],
+          }),
+        );
+      },
+    );
   });
 });
 
@@ -218,6 +448,65 @@ describe('processMemory - GPT-5+ handling', () => {
     const { Run } = jest.requireMock('@librechat/agents');
     (Run.create as jest.Mock).mockResolvedValue({
       processStream: jest.fn().mockResolvedValue('Memory processed'),
+    });
+  });
+
+  it('should enforce memory filters in the automatic processor without changing deletes', async () => {
+    const tokenCount = jest.mocked(countTokens);
+    tokenCount.mockClear();
+
+    await processMemory({
+      res: mockRes as Response,
+      userId: 'test-user',
+      setMemory: mockSetMemory,
+      deleteMemory: mockDeleteMemory,
+      messages: [],
+      memory: 'Test memory',
+      messageId: 'msg-123',
+      conversationId: 'conv-123',
+      instructions: 'Test instructions',
+      filters: {
+        memories: {
+          pii: {
+            fields: ['value'],
+            starterPatterns: [],
+            customPatterns: [
+              {
+                id: 'organization-token',
+                label: 'secret token',
+                regex: 'ORG-[A-Z]+',
+              },
+            ],
+          },
+        },
+      },
+    });
+
+    const { Run } = jest.requireMock('@librechat/agents');
+    const runConfig = (Run.create as jest.Mock).mock.calls[0][0];
+    const [setMemoryTool, deleteMemoryTool] = runConfig.graphConfig.tools;
+
+    const blocked = await setMemoryTool.func({
+      key: 'preferences',
+      value: 'Keep ORG-SECRET',
+    });
+    expect(blocked).toEqual([
+      JSON.stringify({
+        error: 'content_filter_block',
+        message: 'Submitted content was blocked by content policy.',
+        source: 'memory',
+        field: 'value',
+      }),
+      undefined,
+    ]);
+    expect(tokenCount).not.toHaveBeenCalled();
+    expect(mockSetMemory).not.toHaveBeenCalled();
+
+    await deleteMemoryTool.func({ key: 'preferences' });
+    expect(mockDeleteMemory).toHaveBeenCalledWith({
+      userId: 'test-user',
+      key: 'preferences',
+      agentId: undefined,
     });
   });
 

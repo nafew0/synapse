@@ -1,117 +1,110 @@
-import React, { useMemo, useState } from 'react';
-import { Label, OGDialog, OGDialogTrigger } from '@librechat/client';
+import React, { forwardRef, memo, useId } from 'react';
+import { ArrowUpRight } from 'lucide-react';
 import type t from 'librechat-data-provider';
-import { useLocalize, TranslationKeys, useAgentCategories } from '~/hooks';
-import AgentDetailContent from './AgentDetailContent';
+import AgentContact, { resolveAgentContact } from './AgentContact';
+import { getPlainDescription } from '~/components/ui/Description';
 import { cn, renderAgentAvatar } from '~/utils';
-import AgentContact from './AgentContact';
+import AgentCategoryBadge from './Category';
+import { useLocalize } from '~/hooks';
 
 interface AgentCardProps {
   agent: t.Agent;
-  onSelect?: (agent: t.Agent) => void;
+  onSelect: (agent: t.Agent) => void;
+  /** True while this card's detail dialog is open. */
+  expanded?: boolean;
   className?: string;
 }
 
-/**
- * Card component to display agent information with integrated detail dialog
- */
-const AgentCard: React.FC<AgentCardProps> = ({ agent, onSelect, className = '' }) => {
-  const localize = useLocalize();
-  const { categories } = useAgentCategories();
-  const [isOpen, setIsOpen] = useState(false);
+/** The list owns preview state so recycling a card cannot dismiss its dialog. */
+const AgentCard = memo(
+  forwardRef<HTMLButtonElement, AgentCardProps>(function AgentCard(
+    { agent, onSelect, expanded = false, className = '' },
+    ref,
+  ) {
+    const localize = useLocalize();
+    const id = useId();
+    const titleId = `${id}-title`;
+    const descriptionId = `${id}-description`;
+    const name = agent.name?.trim() || localize('com_ui_agent');
+    /* Stripped rather than rendered: a card is a plain-text blurb. The detail
+       dialog renders rich markup with its links and images intact. */
+    const description =
+      getPlainDescription(agent.description).trim() || localize('com_agents_description_empty');
+    const contact = resolveAgentContact(agent);
 
-  const categoryLabel = useMemo(() => {
-    if (!agent.category) return '';
+    return (
+      <article
+        className={cn(
+          'group rounded-theme-surface border-border-light bg-surface-card hover:border-border-medium hover:bg-surface-card-hover relative flex h-full min-h-[17.5rem] min-w-0 flex-col border p-5 transition-colors duration-150',
+          className,
+        )}
+      >
+        <button
+          ref={ref}
+          type="button"
+          className="rounded-theme-surface focus-visible:ring-text-primary absolute inset-0 z-10 cursor-pointer border-0 bg-transparent p-0 text-start focus-visible:ring-2 focus-visible:outline-hidden focus-visible:ring-inset"
+          aria-label={expanded ? name : undefined}
+          aria-labelledby={expanded ? undefined : titleId}
+          aria-describedby={expanded ? undefined : descriptionId}
+          aria-haspopup="dialog"
+          aria-expanded={expanded}
+          onClick={() => onSelect(agent)}
+        />
 
-    const category = categories.find((cat) => cat.value === agent.category);
-    if (category) {
-      if (category.label && category.label.startsWith('com_')) {
-        return localize(category.label as TranslationKeys);
-      }
-      return category.label;
-    }
-
-    return agent.category.charAt(0).toUpperCase() + agent.category.slice(1);
-  }, [agent.category, categories, localize]);
-
-  const handleOpenChange = (open: boolean) => {
-    setIsOpen(open);
-    if (open && onSelect) {
-      onSelect(agent);
-    }
-  };
-
-  return (
-    <OGDialog open={isOpen} onOpenChange={handleOpenChange}>
-      <OGDialogTrigger asChild>
-        <div
-          className={cn(
-            'group relative flex h-32 gap-5 overflow-hidden rounded-xl',
-            'cursor-pointer select-none px-6 py-4',
-            'bg-surface-tertiary transition-colors duration-150 hover:bg-surface-hover',
-            'md:h-36 lg:h-40',
-            '[&_*]:cursor-pointer',
-            className,
-          )}
-          aria-label={localize('com_agents_agent_card_label', {
-            name: agent.name,
-            description: agent.description ?? '',
-          })}
-          aria-describedby={agent.description ? `agent-${agent.id}-description` : undefined}
-          tabIndex={0}
-          role="button"
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              setIsOpen(true);
-            }
-          }}
-        >
-          {/* Category badge - top right */}
-          {categoryLabel && (
-            <span className="absolute right-4 top-3 rounded-md bg-surface-hover px-2 py-0.5 text-xs text-text-secondary">
-              {categoryLabel}
-            </span>
-          )}
-
-          {/* Avatar */}
-          <div className="flex-shrink-0 self-center">
-            <div className="overflow-hidden rounded-full shadow-[0_0_15px_rgba(0,0,0,0.3)] dark:shadow-[0_0_15px_rgba(0,0,0,0.5)]">
-              {renderAgentAvatar(agent, { size: 'sm', showBorder: false })}
+        <div className="pointer-events-none relative z-20 flex min-h-0 flex-1 flex-col">
+          <div className="flex items-start justify-between gap-3">
+            <div className="shrink-0">
+              {renderAgentAvatar(agent, {
+                size: 'sm',
+                showBorder: false,
+                className:
+                  'rounded-full bg-surface-tertiary ring-1 ring-border-chrome transition-colors duration-150 group-hover:ring-border-chrome-medium',
+              })}
             </div>
-          </div>
-
-          {/* Content */}
-          <div className="flex min-w-0 flex-1 flex-col justify-center overflow-hidden">
-            {/* Agent name */}
-            <Label className="line-clamp-2 text-base font-semibold text-text-primary md:text-lg">
-              {agent.name}
-            </Label>
-
-            {/* Agent description */}
-            {agent.description && (
-              <p
-                id={`agent-${agent.id}-description`}
-                className="mt-0.5 line-clamp-2 text-sm leading-snug text-text-secondary md:line-clamp-5"
-                aria-label={localize('com_agents_description_card', {
-                  description: agent.description,
-                })}
-              >
-                {agent.description}
-              </p>
+            {agent.category != null && agent.category !== '' && (
+              <div className="max-w-[60%] min-w-0 shrink-0 text-end">
+                <AgentCategoryBadge
+                  category={agent.category}
+                  className="group-hover:border-border-medium transition-colors duration-150 [&>span]:line-clamp-2"
+                />
+              </div>
             )}
-
-            <AgentContact
-              agent={agent}
-              className="mt-1 text-xs text-text-secondary [&_a]:font-normal [&_a]:text-text-secondary"
-            />
           </div>
-        </div>
-      </OGDialogTrigger>
 
-      <AgentDetailContent agent={agent} />
-    </OGDialog>
-  );
-};
+          <h2
+            id={titleId}
+            className="text-text-primary mt-4 line-clamp-2 text-lg leading-6 font-semibold break-words"
+          >
+            {name}
+          </h2>
+
+          <p
+            id={descriptionId}
+            className="text-text-secondary mt-2 mb-5 line-clamp-3 text-sm leading-6 break-words"
+          >
+            {description}
+          </p>
+
+          <footer className="relative mt-auto flex min-w-0 items-end justify-between gap-3 pt-4">
+            <span aria-hidden="true" className="bg-border-inset absolute inset-x-0 top-0 h-px" />
+            {contact != null && (
+              <div className="min-w-0 [&_a]:pointer-events-auto">
+                <AgentContact
+                  agent={agent}
+                  compact
+                  className="text-text-secondary [&_a]:text-text-primary max-w-full text-xs"
+                />
+              </div>
+            )}
+            <span className="text-text-primary ms-auto flex shrink-0 items-center gap-1 text-sm font-medium">
+              {localize('com_agents_view_details')}
+              <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+            </span>
+          </footer>
+        </div>
+      </article>
+    );
+  }),
+);
 
 export default AgentCard;

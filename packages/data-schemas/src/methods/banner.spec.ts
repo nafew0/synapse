@@ -1,9 +1,9 @@
 import mongoose from 'mongoose';
+import { logger, createModels } from '..';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import type { IUser, BannerFields, BannerViewFields } from '~/types';
 import { tenantStorage } from '~/config/tenantContext';
 import { createBannerMethods } from './banner';
-import { logger, createModels } from '..';
 
 logger.silent = true;
 
@@ -20,7 +20,6 @@ const createBanner = (overrides: Record<string, string | boolean | Date | null> 
     bannerId: 'b-1',
     message: 'Gemini 3.8 Flash is here',
     displayFrom: new Date(Date.now() - HOUR),
-    displayTo: null,
     ...overrides,
   });
 

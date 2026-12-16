@@ -1,11 +1,16 @@
 import { Agent } from 'undici';
-import { logger } from '@librechat/data-schemas';
 import { AnthropicClientOptions } from '@librechat/agents';
 import {
+  THINKING_BINDING_BETA,
+  THINKING_DISPLAY_UPDATES_BETA,
+  VERTEX_PATH_SEGMENT_PATTERN,
+  requestsThinkingDisplayUpdates,
   clampOutputConfigEffort,
   omitsSamplingParameters,
-  isThinkingDisabled,
+  bindsThinkingBlocks,
+  isThinkingOffConfig,
   anthropicSettings,
+  tConversationSchema,
   removeNullishValues,
   ThinkingDisplay,
   AuthKeys,
@@ -14,6 +19,7 @@ import type { Dispatcher } from 'undici';
 import type {
   AnthropicLLMConfigResult,
   AnthropicConfigOptions,
+  AnthropicVertexCredentials,
   AnthropicCredentials,
 } from '~/types/anthropic';
 import {
@@ -24,11 +30,7 @@ import {
   configureReasoning,
   getClaudeHeaders,
 } from './helpers';
-import {
-  createAnthropicVertexClient,
-  isAnthropicVertexCredentials,
-  getVertexDeploymentName,
-} from './vertex';
+import { createAnthropicVertexClient, getVertexDeploymentName } from './vertex';
 import { createSSRFSafeUndiciConnect } from '~/auth';
 import { getProxyDispatcher } from '~/utils/proxy';
 import { mergeHeaders } from '~/utils/headers';
@@ -65,28 +67,6 @@ function mergeFetchOptions(
     ...currentOptions,
     ...options,
   } as NonNullable<AnthropicClientOptions['clientOptions']>['fetchOptions'];
-}
-
-/**
- * Parses credentials from string or object format
- * - If a valid JSON string is passed, it parses and returns the object
- * - If a plain API key string is passed, it wraps it in an AnthropicCredentials object
- * - If an object is passed, it returns it directly
- * - If undefined, returns an empty object
- */
-function parseCredentials(
-  credentials: string | AnthropicCredentials | undefined,
-): AnthropicCredentials {
-  if (typeof credentials === 'string') {
-    try {
-      return JSON.parse(credentials);
-    } catch {
-      // If not valid JSON, treat as a plain API key
-      logger.debug('[Anthropic] Credentials not JSON, treating as API key');
-      return { [AuthKeys.ANTHROPIC_API_KEY]: credentials };
-    }
-  }
-  return credentials && typeof credentials === 'object' ? credentials : {};
 }
 
 /** Known Anthropic parameters that map directly to the client config */
@@ -128,7 +108,7 @@ function applyDefaultParams(target: Record<string, unknown>, defaults: Record<st
  * @returns Configuration options for creating an Anthropic LLM instance, with null and undefined values removed.
  */
 function getLLMConfig(
-  credentials: string | AnthropicCredentials | undefined,
+  credentials: string | AnthropicCredentials | AnthropicVertexCredentials | undefined,
   options: AnthropicConfigOptions = {},
 ): AnthropicLLMConfigResult {
   /**
@@ -150,12 +130,13 @@ function getLLMConfig(
   /**
    * `thinking` may round-trip as the full Anthropic object rather than a
    * boolean. Normalize to a flag so a persisted `{ type: 'disabled' }` (e.g. a
-   * Sonnet 5 "thinking off" config stored back into `model_parameters`) is
-   * treated as off — a truthy object would otherwise flip thinking back on.
+   * Sonnet 5 "thinking off" config stored back into `model_parameters`) or
+   * `{ type: 'between_tools' }` (Sonnet 5.5) is treated as off — a truthy
+   * object would otherwise flip thinking back on.
    */
   const thinkingFlag =
     typeof persistedThinking === 'object' && persistedThinking != null
-      ? (persistedThinking as { type?: string }).type !== 'disabled'
+      ? !isThinkingOffConfig(persistedThinking)
       : (persistedThinking ?? anthropicSettings.thinking.default);
 
   const systemOptions = {
@@ -201,26 +182,40 @@ function getLLMConfig(
       mergedOptions.maxOutputTokens || anthropicSettings.maxOutputTokens.reset(mergedOptions.model),
     clientOptions: {},
     invocationKwargs: {
+      ...options.inferenceParameters,
       metadata: {
         user_id: mergedOptions.user,
       },
     },
   };
 
-  const creds = parseCredentials(credentials);
-  const apiKey = creds[AuthKeys.ANTHROPIC_API_KEY] ?? null;
+  const vertex =
+    credentials != null &&
+    typeof credentials === 'object' &&
+    AuthKeys.GOOGLE_SERVICE_KEY in credentials
+      ? credentials
+      : undefined;
+  let apiKey: string | null = null;
+  if (typeof credentials === 'string') {
+    apiKey = credentials;
+  } else if (!vertex && credentials && AuthKeys.ANTHROPIC_API_KEY in credentials) {
+    apiKey = credentials[AuthKeys.ANTHROPIC_API_KEY] ?? null;
+  }
 
-  if (isAnthropicVertexCredentials(creds)) {
+  if (vertex) {
     // Vertex AI configuration - use custom client with optional YAML config
     // Map the visible model name to the actual deployment name for Vertex AI
     const deploymentName = getVertexDeploymentName(
       requestOptions.model ?? '',
       options.vertexConfig,
     );
+    if (deploymentName !== '' && !VERTEX_PATH_SEGMENT_PATTERN.test(deploymentName)) {
+      throw new Error('The Vertex AI deployment name for this model is not a valid model ID.');
+    }
     requestOptions.model = deploymentName;
 
     requestOptions.createClient = () =>
-      createAnthropicVertexClient(creds, requestOptions.clientOptions, options.vertexOptions);
+      createAnthropicVertexClient(vertex, requestOptions.clientOptions, options.vertexOptions);
   } else if (apiKey) {
     // Direct API configuration
     requestOptions.apiKey = apiKey;
@@ -259,12 +254,12 @@ function getLLMConfig(
   }
 
   /**
-   * Opus 5 rejects `xhigh`/`max` effort while thinking is disabled (400).
-   * `configureReasoning` returns before setting effort on the disabled path, so
-   * the value applied just above is the one that would ship — clamp it to the
-   * highest level the model accepts in that combination.
+   * Opus 5 rejects `xhigh`/`max` effort while thinking is disabled, and Sonnet
+   * 5.5 does the same under `between_tools` (400). `configureReasoning` returns
+   * before setting effort on that path, so the value applied just above is the
+   * one that would ship — clamp it to the highest level the model accepts.
    */
-  if (isThinkingDisabled(requestOptions.thinking)) {
+  if (isThinkingOffConfig(requestOptions.thinking)) {
     clampOutputConfigEffort(resolvedModel, requestOptions.invocationKwargs?.output_config);
   }
 
@@ -318,11 +313,20 @@ function getLLMConfig(
         continue;
       }
 
+      if (requestOptions.invocationKwargs?.[key] !== undefined) {
+        continue;
+      }
       if (knownAnthropicParams.has(key)) {
         /** Route known Anthropic params to requestOptions only if undefined */
         applyDefaultParams(requestOptions as Record<string, unknown>, { [key]: value });
+      } else if (
+        options.inferenceParameters != null &&
+        !Object.prototype.hasOwnProperty.call(tConversationSchema.shape, key)
+      ) {
+        const kwargs = requestOptions.invocationKwargs ?? {};
+        applyDefaultParams(kwargs, { [key]: value });
+        requestOptions.invocationKwargs = kwargs;
       }
-      /** Leave other params for transform to handle - they might be OpenAI params */
     }
   }
 
@@ -339,9 +343,16 @@ function getLLMConfig(
 
       if (knownAnthropicParams.has(key)) {
         /** Route known Anthropic params to requestOptions */
+        if (requestOptions.invocationKwargs) {
+          delete requestOptions.invocationKwargs[key];
+        }
         (requestOptions as Record<string, unknown>)[key] = value;
+      } else if (
+        options.inferenceParameters != null &&
+        !Object.prototype.hasOwnProperty.call(tConversationSchema.shape, key)
+      ) {
+        requestOptions.invocationKwargs = { ...requestOptions.invocationKwargs, [key]: value };
       }
-      /** Leave other params for transform to handle - they might be OpenAI params */
     }
   }
 
@@ -370,6 +381,29 @@ function getLLMConfig(
     }
   }
 
+  /** The SDK reads outputConfig, not invocationKwargs.output_config. Keep the
+   * legacy field for persisted configs and OpenAI-compatible transforms. */
+  if (
+    requestOptions.invocationKwargs?.output_config &&
+    !options.dropParams?.includes('outputConfig')
+  ) {
+    requestOptions.outputConfig = requestOptions.invocationKwargs.output_config;
+  }
+
+  /** block_binding and display `updates` are invalid without their beta headers.
+   * Honor an administrator dropping clientOptions without leaving a beta-only
+   * field in the body. */
+  if (
+    shouldDropClientOptions &&
+    requestOptions.thinking &&
+    'block_binding' in requestOptions.thinking
+  ) {
+    delete requestOptions.thinking.block_binding;
+  }
+  if (shouldDropClientOptions && requestsThinkingDisplayUpdates(requestOptions.thinking)) {
+    (requestOptions.thinking as { display?: string }).display = ThinkingDisplay.summarized;
+  }
+
   if (shouldOmitSamplingParameters) {
     delete requestOptions.temperature;
     delete requestOptions.topP;
@@ -384,7 +418,7 @@ function getLLMConfig(
       name: 'web_search',
     });
 
-    if (isAnthropicVertexCredentials(creds) && !shouldDropClientOptions) {
+    if (vertex && !shouldDropClientOptions) {
       if (!requestOptions.clientOptions) {
         requestOptions.clientOptions = {};
       }
@@ -402,8 +436,14 @@ function getLLMConfig(
     }
     requestOptions.clientOptions.defaultHeaders = appendAnthropicBetaHeader(
       requestOptions.clientOptions.defaultHeaders as Record<string, string> | undefined,
-      FINE_GRAINED_TOOL_STREAMING_BETA,
+      bindsThinkingBlocks(resolvedModel) ? THINKING_BINDING_BETA : FINE_GRAINED_TOOL_STREAMING_BETA,
     );
+    if (requestsThinkingDisplayUpdates(requestOptions.thinking)) {
+      requestOptions.clientOptions.defaultHeaders = appendAnthropicBetaHeader(
+        requestOptions.clientOptions.defaultHeaders as Record<string, string> | undefined,
+        THINKING_DISPLAY_UPDATES_BETA,
+      );
+    }
   }
 
   /**

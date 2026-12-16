@@ -7,7 +7,7 @@ import {
   ReasoningParameterFormat,
 } from 'librechat-data-provider';
 import type { RequestInit } from 'undici';
-import type { OpenAIParameters, AzureOptions } from '~/types';
+import type { OpenAIParameters } from '~/types';
 import { getOpenAIConfig } from './config';
 import { knownOpenAIParams } from './llm';
 
@@ -24,6 +24,34 @@ describe('getOpenAIConfig', () => {
     });
     expect(result.configOptions).toEqual({});
     expect(result.tools).toEqual([]);
+  });
+
+  it('applies an explicit model transport timeout policy', () => {
+    const result = getOpenAIConfig(mockApiKey, {
+      transportTimeouts: { bodyTimeout: 900_000, headersTimeout: 300_000 },
+    });
+
+    expect(result.configOptions?.fetchOptions?.dispatcher).toBeDefined();
+  });
+
+  it('selects a guarded tunnel for a user-selected Azure origin with a configured proxy', () => {
+    const previousEnv = process.env;
+    process.env = { ...previousEnv, PROXY: 'http://127.0.0.1:3128', no_proxy: '', NO_PROXY: '' };
+    try {
+      const result = getOpenAIConfig(
+        mockApiKey,
+        {
+          reverseProxyUrl: 'https://user-instance.openai.azure.com',
+          baseURLIsUserProvided: true,
+        },
+        EModelEndpoint.azureOpenAI,
+      );
+      const fetchOptions = result.configOptions?.fetchOptions as RequestInit;
+      expect(fetchOptions.redirect).toBe('error');
+      expect(result.configOptions?.fetch).toEqual(expect.any(Function));
+    } finally {
+      process.env = previousEnv;
+    }
   });
 
   it('should apply model options', () => {
@@ -97,6 +125,7 @@ describe('getOpenAIConfig', () => {
         effort: ReasoningEffort.high,
         summary: ReasoningSummary.detailed,
       },
+      text: { format: { type: 'text' } },
     });
     expect((result.llmConfig as Record<string, unknown>).reasoning_effort).toBeUndefined();
     expect((result.llmConfig as Record<string, unknown>).reasoning_summary).toBeUndefined();
@@ -119,29 +148,29 @@ describe('getOpenAIConfig', () => {
 
   it('should use reasoning_effort for openAI endpoint without useResponsesApi', () => {
     const modelOptions = {
+      model: 'o3',
       reasoning_effort: ReasoningEffort.high,
       reasoning_summary: ReasoningSummary.detailed,
     };
 
     const result = getOpenAIConfig(mockApiKey, { modelOptions }, EModelEndpoint.openAI);
 
-    expect((result.llmConfig as Record<string, unknown>).reasoning_effort).toBe(
-      ReasoningEffort.high,
-    );
+    expect(result.llmConfig.modelKwargs).toEqual({ reasoning_effort: ReasoningEffort.high });
+    expect((result.llmConfig as Record<string, unknown>).reasoning_effort).toBeUndefined();
     expect(result.llmConfig.reasoning).toBeUndefined();
   });
 
   it('should use reasoning_effort for azureOpenAI endpoint without useResponsesApi', () => {
     const modelOptions = {
+      model: 'o3',
       reasoning_effort: ReasoningEffort.high,
       reasoning_summary: ReasoningSummary.detailed,
     };
 
     const result = getOpenAIConfig(mockApiKey, { modelOptions }, EModelEndpoint.azureOpenAI);
 
-    expect((result.llmConfig as Record<string, unknown>).reasoning_effort).toBe(
-      ReasoningEffort.high,
-    );
+    expect(result.llmConfig.modelKwargs).toEqual({ reasoning_effort: ReasoningEffort.high });
+    expect((result.llmConfig as Record<string, unknown>).reasoning_effort).toBeUndefined();
     expect(result.llmConfig.reasoning).toBeUndefined();
   });
 
@@ -369,7 +398,7 @@ describe('getOpenAIConfig', () => {
       'HTTP-Referer': 'https://librechat.ai',
       'X-Title': 'LibreChat',
       'X-OpenRouter-Title': 'LibreChat',
-      'X-OpenRouter-Categories': 'general-chat,personal-agent',
+      'X-OpenRouter-Categories': 'general-chat,personal-agent,programming-app',
     });
     expect(result.llmConfig.include_reasoning).toBe(true);
     expect(result.llmConfig.promptCache).toBe(true);
@@ -421,7 +450,10 @@ describe('getOpenAIConfig', () => {
     expect(result.tools).toEqual([{ type: 'web_search' }]);
     // web_search should not be in modelKwargs or llmConfig
     expect((result.llmConfig as Record<string, unknown>).web_search).toBeUndefined();
-    expect(result.llmConfig.modelKwargs).toEqual({ customParam: 'value' });
+    expect(result.llmConfig.modelKwargs).toEqual({
+      customParam: 'value',
+      text: { format: { type: 'text' } },
+    });
   });
 
   it('should disable web_search when included in dropParams', () => {
@@ -472,8 +504,8 @@ describe('getOpenAIConfig', () => {
     expect(result.llmConfig.useResponsesApi).toBe(true);
     expect(result.tools).toEqual([{ type: 'web_search' }]);
     expect(result.llmConfig.temperature).toBe(0.7);
-    // web_search should not be added to modelKwargs
-    expect(result.llmConfig.modelKwargs).toBeUndefined();
+    // web_search should not be added to modelKwargs; only the stamped text format is present
+    expect(result.llmConfig.modelKwargs).toEqual({ text: { format: { type: 'text' } } });
   });
 
   it('should handle web_search with both addParams and dropParams', () => {
@@ -509,7 +541,10 @@ describe('getOpenAIConfig', () => {
     expect(result.tools).toEqual([{ type: 'web_search' }]);
     expect((result.llmConfig as Record<string, unknown>).web_search).toBeUndefined();
     expect(result.llmConfig.temperature).toBe(0.5);
-    expect(result.llmConfig.modelKwargs).toEqual({ customParam1: 'value1' });
+    expect(result.llmConfig.modelKwargs).toEqual({
+      customParam1: 'value1',
+      text: { format: { type: 'text' } },
+    });
   });
 
   it('should drop params for search models', () => {
@@ -674,6 +709,7 @@ describe('getOpenAIConfig', () => {
     });
     expect(result.llmConfig.modelKwargs).toEqual({
       text: {
+        format: { type: 'text' },
         verbosity: Verbosity.low,
       },
     });
@@ -695,6 +731,7 @@ describe('getOpenAIConfig', () => {
 
     expect(result.llmConfig.modelKwargs).toEqual({
       text: {
+        format: { type: 'text' },
         verbosity: Verbosity.high, // Should be overridden by addParams
       },
       customParam: 'value',
@@ -769,6 +806,7 @@ describe('getOpenAIConfig', () => {
     expect(result.llmConfig.maxTokens).toBeUndefined();
     expect(result.llmConfig.modelKwargs).toEqual({
       text: {
+        format: { type: 'text' },
         verbosity: Verbosity.medium,
       },
       max_output_tokens: 1500,
@@ -909,9 +947,9 @@ describe('getOpenAIConfig', () => {
         reverseProxyUrl: 'https://${INSTANCE_NAME}.openai.azure.com/openai/v1',
       });
 
-      // The constructAzureURL should replace placeholders with actual values
+      // AzureChatOpenAI appends the deployment to its base path, including for a v1 resource URL.
       expect((result.llmConfig as Record<string, unknown>).azureOpenAIBasePath).toBe(
-        'https://test-instance.openai.azure.com/openai/v1',
+        'https://test-instance.openai.azure.com/openai/deployments',
       );
     });
 
@@ -1185,9 +1223,22 @@ describe('getOpenAIConfig', () => {
         'HTTP-Referer': 'https://librechat.ai',
         'X-Title': 'LibreChat',
         'X-OpenRouter-Title': 'LibreChat',
-        'X-OpenRouter-Categories': 'general-chat,personal-agent',
+        'X-OpenRouter-Categories': 'general-chat,personal-agent,programming-app',
         'X-Custom-Header': 'custom-value',
         Authorization: 'Bearer custom-token',
+      });
+    });
+
+    it('should allow custom OpenRouter categories to override attribution defaults', () => {
+      const result = getOpenAIConfig(mockApiKey, {
+        reverseProxyUrl: 'https://openrouter.ai/api/v1',
+        headers: {
+          'X-OpenRouter-Categories': 'general-chat',
+        },
+      });
+
+      expect(result.configOptions?.defaultHeaders).toMatchObject({
+        'X-OpenRouter-Categories': 'general-chat',
       });
     });
   });
@@ -1463,7 +1514,7 @@ describe('getOpenAIConfig', () => {
       expect(result.llmConfig.reasoning).toBeUndefined();
       expect(result.llmConfig.maxTokens).toBe(2000);
       expect(result.llmConfig.modelKwargs).toEqual({
-        text: { verbosity: Verbosity.medium },
+        text: { format: { type: 'text' }, verbosity: Verbosity.medium },
         reasoning: { effort: ReasoningEffort.high },
         customParam: 'custom-value',
       });
@@ -1942,29 +1993,6 @@ describe('getOpenAIConfig', () => {
     });
 
     describe('Error Handling and Edge Cases from Real Usage', () => {
-      it('should handle missing API key scenario', () => {
-        expect(() => {
-          getOpenAIConfig('', {
-            modelOptions: { model: 'gpt-4' },
-          });
-        }).not.toThrow(); // The function itself doesn't validate empty keys
-      });
-
-      it('should handle malformed Azure configuration gracefully', () => {
-        const clientOptions = {
-          azure: {
-            azureOpenAIApiKey: 'valid-key',
-            // Missing required fields
-          } as Partial<AzureOptions>,
-          modelOptions: {
-            model: 'gpt-4',
-          },
-        };
-
-        const result = getOpenAIConfig(mockApiKey, clientOptions);
-        expect(result.llmConfig).toBeDefined();
-      });
-
       it('should handle large parameter sets without performance issues', () => {
         const largeAddParams: Record<string, unknown> = {};
         const largeModelKwargs: Record<string, unknown> = {};
@@ -2105,6 +2133,15 @@ describe('getOpenAIConfig', () => {
         expect(result.tools).toEqual([]);
       });
 
+      it('keeps a structured-looking Anthropic default key literal', () => {
+        const key = JSON.stringify({ GOOGLE_SERVICE_KEY: { project_id: 'project' } });
+        const result = getOpenAIConfig(key, {
+          modelOptions: { model: 'claude-sonnet-4-5' },
+          customParams: { defaultParamsEndpoint: EModelEndpoint.anthropic },
+        });
+        expect(result.llmConfig.apiKey).toBe(key);
+      });
+
       it('should apply defaultParams for Anthropic via customParams', () => {
         const result = getOpenAIConfig('test-key', {
           modelOptions: {
@@ -2222,5 +2259,32 @@ describe('getOpenAIConfig - pinned OpenRouter provider routing', () => {
 
     expect(result.llmConfig.modelKwargs).toMatchObject(addParams);
     expect(result.provider).toBe('openrouter');
+  });
+});
+
+describe('Grok 4.7 xAI configuration', () => {
+  it.each([
+    ReasoningEffort.low,
+    ReasoningEffort.medium,
+    ReasoningEffort.high,
+    ReasoningEffort.xhigh,
+  ])('forwards %s effort through the existing Chat Completions path', (effort) => {
+    const result = getOpenAIConfig(
+      'test-xai-key',
+      {
+        reverseProxyUrl: 'https://api.x.ai/v1',
+        modelOptions: { model: 'grok-4.7', reasoning_effort: effort },
+      },
+      'xai',
+    );
+    expect(result.configOptions?.baseURL).toBe('https://api.x.ai/v1');
+    expect(result.llmConfig.model).toBe('grok-4.7');
+    expect(result.llmConfig.modelKwargs).toMatchObject({ reasoning_effort: effort });
+    expect(result.llmConfig.useResponsesApi).not.toBe(true);
+  });
+
+  it('leaves reasoning effort unset so xAI applies its default', () => {
+    const result = getOpenAIConfig('test-xai-key', { modelOptions: { model: 'grok-4.7' } }, 'xai');
+    expect(result.llmConfig.modelKwargs?.reasoning_effort).toBeUndefined();
   });
 });

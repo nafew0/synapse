@@ -11,7 +11,7 @@ import type { TLoggedError, TUpstreamCall } from '@librechat/data-schemas';
 import type { TPublicError } from 'librechat-data-provider';
 import type { Keyv } from 'keyv';
 import type { TTypedError } from './classify';
-import { classifyError, extractTypedError, isAbortError } from './classify';
+import { classifyError, extractTypedError, isRequestAborted } from './classify';
 import { standardCache } from '~/cache';
 
 const SUMMARY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -226,7 +226,7 @@ export function toPublicError(error: unknown, ctx: TErrorContext = {}): TPublicE
   const code = typed?.type ?? classifyError(error);
   const { requestId } = resolved;
 
-  if (isAbortError(error)) {
+  if (isRequestAborted(error)) {
     logger.debug(`[publicError] aborted (request_id=${requestId})`);
     return { code, requestId };
   }

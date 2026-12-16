@@ -60,7 +60,7 @@ const institutionLabelKeys = {
 function ResetLine({ resetsAt }: { resetsAt: string }) {
   const localize = useLocalize();
   return (
-    <span className="text-xs font-light text-text-secondary">
+    <span className="text-text-secondary text-xs font-light">
       {localize('com_ui_usage_resets', { 0: formatReset(resetsAt) })}
     </span>
   );
@@ -74,14 +74,14 @@ function CreditRow({ state, unlimited }: { state: TQuotaMeterState; unlimited: b
   const label = localize(windowLabelKeys[state.window]);
   const value = showUnlimited
     ? localize('com_ui_usage_unlimited')
-    : localize('com_ui_usage_remaining', {
+    : localize('com_ui_usage_remaining_of', {
         0: formatTaka(state.remainingBdt ?? 0),
         1: formatTaka(state.limitBdt ?? 0),
       });
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-start justify-between gap-4">
-        <span className="pt-px text-sm text-text-secondary">{label}</span>
+        <span className="text-text-secondary pt-px text-sm">{label}</span>
         <span className="flex flex-col items-end text-right">
           <span
             className={cn(
@@ -113,7 +113,7 @@ function InstitutionRow({ state }: { state: TQuotaMeterState }) {
   const localize = useLocalize();
   return (
     <div className="flex items-start justify-between gap-4" role="alert">
-      <span className="text-sm text-status-warning">
+      <span className="text-status-warning text-sm">
         {localize(institutionLabelKeys[state.window])}
       </span>
       <ResetLine resetsAt={state.resetsAt} />
@@ -178,14 +178,14 @@ function MeterRow({ state }: { state: TQuotaMeterState }) {
 
   const value = state.unlimited
     ? localize('com_ui_usage_unlimited')
-    : localize('com_ui_usage_remaining', {
+    : localize('com_ui_usage_remaining_of', {
         0: formatAmount(state.remaining ?? 0),
         1: formatAmount(state.limit ?? 0),
       });
 
   return (
     <div className="flex items-start justify-between gap-4">
-      <span className="pt-px text-sm text-text-secondary">{label}</span>
+      <span className="text-text-secondary pt-px text-sm">{label}</span>
       {/* Value and reset stack rather than sitting inline: on a narrow settings
           row the two ran together into "5K leftResets Mon, Sep 14". */}
       <span className="flex flex-col items-end text-right">
@@ -198,7 +198,7 @@ function MeterRow({ state }: { state: TQuotaMeterState }) {
         >
           {value}
         </span>
-        <span className="text-xs font-light text-text-secondary">
+        <span className="text-text-secondary text-xs font-light">
           {localize('com_ui_usage_resets', { 0: formatReset(state.resetsAt) })}
         </span>
       </span>

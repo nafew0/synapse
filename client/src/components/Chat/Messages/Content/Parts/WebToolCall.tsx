@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Globe, ChevronDown } from 'lucide-react';
+import { WEB_SEARCH_TOOL_NAMES } from '@librechat/chat';
+import { useToolCallIntent, useLazyCollapseBody } from '@librechat/chat/react';
+import { useToolCallState, useExpandCollapse } from '@librechat/chat/components';
 import type { PartMetadata, TAttachment } from 'librechat-data-provider';
-import { FaviconImage, getCleanDomain } from '~/components/Web/SourceHovercard';
-import { useLocalize, useExpandCollapse, useLazyCollapseBody } from '~/hooks';
-import { SourceList, SourceFaviconStack } from '~/components/Web/SourceList';
+import type { CSSProperties } from 'react';
 import type { SourceLink } from '~/components/Web/SourceList';
 import {
   parsePageSource,
@@ -12,23 +13,18 @@ import {
   parseRequestedImages,
   parseSearchSources,
 } from './sources';
-import { WEB_SEARCH_TOOL_NAMES } from '~/utils/toolLabels';
+import { FaviconImage, getCleanDomain } from '~/components/Web/SourceHovercard';
+import { SourceList, SourceFaviconStack } from '~/components/Web/SourceList';
 import { AttachmentGroup } from './Attachment';
-import useToolCallState from './useToolCallState';
-import { useToolCallIntent } from './intent';
-import { useDenseSteps } from './StepRow';
+import { useLocalize } from '~/hooks';
 import cn from '~/utils/cn';
 
-const rowBase = 'tool-status-text flex min-w-0 items-center gap-2.5 text-text-secondary';
-
-function useRowClass(): string {
-  return cn(rowBase, useDenseSteps() ? 'my-0.5' : 'my-1');
-}
+const rowClass = 'tool-status-text my-1 flex min-w-0 items-center gap-2.5 text-text-secondary';
 
 function GlobeIcon({ animate = false }: { animate?: boolean }) {
   return (
     <Globe
-      className={cn('size-4 shrink-0 text-text-secondary', animate && 'animate-pulse')}
+      className={cn('text-text-secondary size-4 shrink-0', animate && 'animate-pulse')}
       aria-hidden="true"
     />
   );
@@ -44,8 +40,6 @@ function SourceResults({
   onExpand?: () => void;
 }) {
   const localize = useLocalize();
-  const rowClass = useRowClass();
-  const dense = useDenseSteps();
   const [open, setOpen] = useState(false);
   const { style, ref } = useExpandCollapse(open);
   const { shouldRenderBody, mountBody, handleTransitionEnd } = useLazyCollapseBody(open);
@@ -70,12 +64,12 @@ function SourceResults({
   };
 
   return (
-    <div className={dense ? 'my-0.5' : 'mb-2'}>
+    <div className="mb-2">
       <button
         type="button"
         className={cn(
-          'tool-status-text group flex items-center gap-2 rounded-full py-1 text-text-secondary transition-colors',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-heavy',
+          'tool-status-text group text-text-secondary flex items-center gap-2 rounded-full py-1 transition-colors',
+          'focus-visible:ring-border-heavy focus-visible:ring-2 focus-visible:outline-hidden',
         )}
         onClick={toggle}
         aria-expanded={open}
@@ -88,13 +82,23 @@ function SourceResults({
         <span className="min-w-0 truncate font-medium">{label}</span>
         <ChevronDown
           className={cn(
-            'size-3.5 shrink-0 text-text-secondary transition-transform duration-200',
+            'text-text-secondary size-3.5 shrink-0 transition-transform duration-200',
             open && 'rotate-180',
           )}
           aria-hidden="true"
         />
       </button>
-      <div style={style} onTransitionEnd={handleTransitionEnd}>
+      <div
+        className="tool-call-expand"
+        style={
+          {
+            '--tool-expand-rows': style.gridTemplateRows,
+            '--tool-expand-opacity': style.opacity,
+            '--tool-expand-transition': style.transition,
+          } as CSSProperties
+        }
+        onTransitionEnd={handleTransitionEnd}
+      >
         <div className="overflow-hidden" ref={ref}>
           {shouldRenderBody && <SourceList sources={sources} />}
         </div>
@@ -146,7 +150,6 @@ function PagesRead({
 
 function PageRead({ output, args }: { output: string; args?: string | Record<string, unknown> }) {
   const localize = useLocalize();
-  const rowClass = useRowClass();
   const page = useMemo(() => parsePageSource(output, args), [output, args]);
 
   if (!page) {
@@ -164,13 +167,13 @@ function PageRead({ output, args }: { output: string; args?: string | Record<str
       href={page.link}
       target="_blank"
       rel="noopener noreferrer"
-      className={cn(rowClass, 'w-fit max-w-full hover:text-text-primary')}
+      className={cn(rowClass, 'hover:text-text-primary w-fit max-w-full')}
     >
       <FaviconImage domain={domain} className="size-4 shrink-0 rounded-sm" />
       <span className="min-w-0 truncate font-medium">
         {localize('com_ui_web_page_read_named', { 0: page.title || domain })}
       </span>
-      {page.title && <span className="shrink-0 text-[11px]">{domain}</span>}
+      {page.title && <span className="text-2xs shrink-0">{domain}</span>}
     </a>
   );
 }
@@ -202,7 +205,6 @@ export default function WebToolCall({
   hideAttachments?: boolean;
 }) {
   const localize = useLocalize();
-  const rowClass = useRowClass();
   const intent = useToolCallIntent(args, name);
   const isSearch = WEB_SEARCH_TOOL_NAMES.has(name);
   const { phase } = useToolCallState({

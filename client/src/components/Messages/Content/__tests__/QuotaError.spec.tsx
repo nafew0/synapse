@@ -1,9 +1,9 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
 import { RecoilRoot } from 'recoil';
+import { render, screen } from '@testing-library/react';
 import type { TAuthContext } from '~/common';
+import { getErrorSeverity, renderAppErrorNotice } from '../Error/friendly';
 import { AuthContext } from '~/hooks/AuthContext';
-import Error, { getErrorSeverity } from '../Error';
 
 jest.mock('~/hooks', () => ({
   useLocalize: () => (key: string, values?: Record<string, string>) =>
@@ -16,6 +16,9 @@ jest.mock('recoil', () => ({
   ...jest.requireActual('recoil'),
   useSetRecoilState: () => mockSetRequestedSettingsTab,
 }));
+
+/** The notice the error slot draws for a usage-limit refusal. */
+const Error = ({ text }: { text: string }) => <>{renderAppErrorNotice({ text })}</>;
 
 const renderError = (payload: unknown) =>
   render(

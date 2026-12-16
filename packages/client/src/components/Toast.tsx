@@ -1,14 +1,36 @@
-import { X, RotateCcw, AlertTriangle } from 'lucide-react';
+import * as React from 'react';
 import { JSX } from 'react/jsx-runtime';
 import * as RadixToast from '@radix-ui/react-toast';
+import { X, RotateCcw, AlertTriangle } from 'lucide-react';
 import { useToast, useLocalize } from '~/hooks';
 import { NotificationSeverity } from '~/common';
 import { cn } from '~/utils';
 
+/**
+ * Shared by the app shell and undocked artifacts window so toast viewport
+ * positioning stays in sync between both hosts.
+ */
+const ToastViewport: React.ForwardRefExoticComponent<
+  RadixToast.ToastViewportProps & React.RefAttributes<HTMLOListElement>
+> = React.forwardRef<
+  React.ElementRef<typeof RadixToast.Viewport>,
+  React.ComponentPropsWithoutRef<typeof RadixToast.Viewport>
+>(({ className, ...props }, ref) => (
+  <RadixToast.Viewport
+    ref={ref}
+    className={cn(
+      'pointer-events-none fixed inset-x-0 top-0 z-[1000] mx-auto my-2 flex max-w-[560px] flex-col items-stretch justify-start',
+      className,
+    )}
+    {...props}
+  />
+));
+ToastViewport.displayName = RadixToast.Viewport.displayName;
+
 export function Toast(): JSX.Element {
   const localize = useLocalize();
   const { toast, onOpenChange } = useToast();
-  const persistent = toast.duration !== undefined && !Number.isFinite(toast.duration);
+  const persistent = toast.duration === Infinity;
   const soft = toast.tone === 'soft';
   const softClassName = {
     [NotificationSeverity.INFO]: 'border-status-info-border bg-status-info-subtle',
@@ -31,22 +53,20 @@ export function Toast(): JSX.Element {
 
   return (
     <RadixToast.Root
+      key={toast.id}
       open={toast.open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(open) => onOpenChange(open, toast.id)}
       duration={toast.duration}
-      className="toast-root"
-      style={{
-        height: '74px',
-        marginBottom: '0px',
-      }}
+      className="toast-root mb-0"
+      style={{ minHeight: '74px' }}
     >
       <div className="w-full p-1 text-center md:w-auto md:text-justify">
         <div
           className={cn(
             'alert-root pointer-events-auto inline-flex flex-row gap-2 border',
             soft
-              ? `items-center rounded-xl py-2 pe-2 ps-3 text-sm text-text-primary shadow-lg ${softClassName[toast.severity]}`
-              : `rounded-md px-3 py-2 font-bold text-text-on-status ${severityClassName[toast.severity]}`,
+              ? `text-text-primary items-center rounded-xl py-2 ps-3 pe-2 text-sm shadow-lg ${softClassName[toast.severity]}`
+              : `border-border-light text-text-on-status rounded-md px-3 py-2 font-bold ${severityClassName[toast.severity]}`,
           )}
         >
           {toast.showIcon && soft && (
@@ -56,7 +76,7 @@ export function Toast(): JSX.Element {
             />
           )}
           {toast.showIcon && !soft && (
-            <div className="mt-1 flex-shrink-0 flex-grow-0">
+            <div className="mt-1 shrink-0 grow-0">
               <svg
                 stroke="currentColor"
                 fill="none"
@@ -76,7 +96,7 @@ export function Toast(): JSX.Element {
             </div>
           )}
           <RadixToast.Description className="flex-1 justify-center gap-2">
-            <div className="whitespace-pre-wrap text-left">{toast.message}</div>
+            <div className="text-start whitespace-pre-wrap">{toast.message}</div>
           </RadixToast.Description>
           {toast.action && (
             <RadixToast.Action asChild altText={toast.action.label}>
@@ -84,9 +104,9 @@ export function Toast(): JSX.Element {
                 type="button"
                 onClick={toast.action.onClick}
                 className={cn(
-                  'shrink-0 self-center focus:outline-none focus-visible:ring-2',
+                  'shrink-0 self-center focus-visible:ring-2 focus-visible:outline-hidden',
                   soft
-                    ? 'inline-flex items-center gap-1.5 rounded-full border border-border-medium bg-surface-primary px-3 py-1 text-xs font-semibold text-text-primary hover:bg-surface-hover focus-visible:ring-ring-primary'
+                    ? 'border-border-medium bg-surface-primary text-text-primary hover:bg-surface-hover focus-visible:ring-ring-primary inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold'
                     : 'ml-1 rounded border border-current px-2 py-0.5 text-xs font-semibold underline-offset-2 hover:underline focus-visible:ring-current',
                 )}
               >
@@ -98,9 +118,9 @@ export function Toast(): JSX.Element {
           {(persistent || soft) && (
             <RadixToast.Close
               aria-label={localize('com_ui_close')}
-              className="shrink-0 self-center rounded p-0.5 opacity-80 hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-current"
+              className="ms-2 inline-flex shrink-0 grow-0 items-center justify-center self-center rounded-sm opacity-80 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-current focus-visible:outline-hidden motion-reduce:transition-none"
             >
-              <X className="icon-sm" aria-hidden="true" />
+              <X className="h-4 w-4" strokeWidth={3} aria-hidden="true" />
             </RadixToast.Close>
           )}
         </div>
@@ -108,3 +128,4 @@ export function Toast(): JSX.Element {
     </RadixToast.Root>
   );
 }
+export { ToastViewport };

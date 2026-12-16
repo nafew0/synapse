@@ -1,4 +1,6 @@
+import { Chip, TooltipAnchor } from '@librechat/client';
 import type { TUserMemory } from 'librechat-data-provider';
+import OverflowTooltip from '~/components/ui/OverflowTooltip';
 import MemoryCardActions from './MemoryCardActions';
 import { useLocalize } from '~/hooks';
 import { cn } from '~/utils';
@@ -8,7 +10,7 @@ interface MemoryCardProps {
   hasUpdateAccess: boolean;
 }
 
-const formatDate = (dateString: string): string => {
+export const formatDate = (dateString: string): string => {
   return new Date(dateString).toLocaleDateString(undefined, {
     month: 'short',
     day: 'numeric',
@@ -18,45 +20,76 @@ const formatDate = (dateString: string): string => {
 
 export default function MemoryCard({ memory, hasUpdateAccess }: MemoryCardProps) {
   const localize = useLocalize();
+  const displayKey = memory.key?.trim() || localize('com_ui_memory');
+  const agentLabel = memory.agentName?.trim() || memory.agentId;
 
   return (
     <div
       className={cn(
-        'rounded-lg px-3 py-2.5',
-        'border border-border-light bg-transparent',
-        'hover:bg-surface-secondary',
+        'group rounded-lg px-3 py-2.5',
+        /** No border: a column of boxed rows reads as a stack of cards rather than
+         *  as one list. The hover fill is what says "row" instead. */
+        'hover:bg-surface-active-alt bg-transparent',
       )}
     >
-      {/* Row 1: Key + Agent badge + Token count + Actions */}
-      <div className="flex items-center gap-2">
-        <span className="truncate text-sm font-semibold text-text-primary">{memory.key}</span>
-        {memory.agentId != null && (
-          <span
-            className="shrink-0 truncate rounded-full border border-border-light px-2 py-0.5 text-xs text-text-secondary"
-            title={localize('com_ui_memory_agent_badge')}
-          >
-            {memory.agentName ?? memory.agentId}
-          </span>
-        )}
-        {memory.tokenCount !== undefined && (
-          <span className="shrink-0 text-xs text-text-secondary">
-            {memory.tokenCount}{' '}
-            {localize(memory.tokenCount === 1 ? 'com_ui_token' : 'com_ui_tokens')}
-          </span>
-        )}
+      {/* Row 1: Key + Agent badge + Actions */}
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <OverflowTooltip
+            description={displayKey}
+            side="top"
+            focusOutline="hidden"
+            focusableWhenOverflowing={true}
+            render={
+              <span
+                dir="auto"
+                className="text-text-primary focus-visible:ring-text-primary min-w-0 cursor-default truncate rounded-xs text-sm font-medium focus-visible:ring-2 ltr:text-left rtl:text-right"
+              >
+                {displayKey}
+              </span>
+            }
+          />
+          {memory.agentId != null && agentLabel != null && (
+            <TooltipAnchor
+              description={`${localize('com_ui_memory_agent_badge')}: ${agentLabel}`}
+              side="top"
+              focusable={false}
+              render={
+                <Chip
+                  dir="auto"
+                  tone="neutral"
+                  className="max-w-[45%] min-w-0 shrink-0 cursor-default"
+                >
+                  {agentLabel}
+                </Chip>
+              }
+            />
+          )}
+        </div>
         {hasUpdateAccess && (
-          <div className="ml-auto shrink-0">
+          <div className="shrink-0">
             <MemoryCardActions memory={memory} />
           </div>
         )}
       </div>
 
       {/* Row 2: Value + Date */}
-      <div className="mt-1 flex items-baseline gap-2">
-        <p className="min-w-0 flex-1 truncate text-sm text-text-primary" title={memory.value}>
-          {memory.value}
-        </p>
-        <span className="shrink-0 text-xs text-text-secondary">
+      <div className="mt-1 flex min-w-0 items-baseline gap-2">
+        <OverflowTooltip
+          description={memory.value}
+          side="top"
+          focusOutline="hidden"
+          focusableWhenOverflowing={true}
+          render={
+            <p
+              dir="auto"
+              className="text-text-primary focus-visible:ring-text-primary min-w-0 flex-1 cursor-default truncate rounded-xs text-sm focus-visible:ring-2 ltr:text-left rtl:text-right"
+            >
+              {memory.value}
+            </p>
+          }
+        />
+        <span className="text-text-secondary shrink-0 text-xs">
           {formatDate(memory.updated_at)}
         </span>
       </div>

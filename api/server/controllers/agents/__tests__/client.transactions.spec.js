@@ -1,9 +1,13 @@
 const mockSpendTokens = jest.fn().mockResolvedValue(undefined);
 
 jest.mock('~/models', () => ({
+  initializeMessageBudget: jest.fn(),
+  initializeChannelStorageConfig: jest.fn(),
   spendTokens: mockSpendTokens,
 }));
 
+/* The quota services build the model registry at import; these tests record no credits. */
+jest.mock('~/db/models', () => ({}));
 jest.mock('@librechat/data-schemas', () => ({
   logger: { debug: jest.fn(), error: jest.fn(), warn: jest.fn(), info: jest.fn() },
 }));

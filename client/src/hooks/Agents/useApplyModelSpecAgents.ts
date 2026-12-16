@@ -1,5 +1,11 @@
 import { useCallback } from 'react';
-import { Constants } from 'librechat-data-provider';
+import {
+  Constants,
+  resolveSpecArtifacts,
+  resolveSpecMcpServers,
+  resolveSpecUserToggles,
+  resolveSpecSkillsEnabled,
+} from 'librechat-data-provider';
 import type { TStartupConfig, TSubmission } from 'librechat-data-provider';
 import { useUpdateEphemeralAgent, useApplyNewAgentTemplate } from '~/store/agents';
 import { getModelSpec, applyModelSpecEphemeralAgent } from '~/utils';
@@ -8,7 +14,9 @@ import { getModelSpec, applyModelSpecEphemeralAgent } from '~/utils';
  * Hook that applies a model spec from a preset to an ephemeral agent.
  * This is used when initializing a new conversation with a preset that has a spec.
  *
- * When a spec is provided, its tool settings are applied to the ephemeral agent.
+ * When a spec is provided, its tool settings seed the ephemeral agent as
+ * defaults — an explicit user toggle, including a cleared MCP selection, always
+ * survives the merge.
  * When no spec is provided but specs are configured, the ephemeral agent is reset
  * to null on context transitions (leaving a spec, or moving to a different
  * conversation key) so BadgeRowContext refills values from localStorage — both
@@ -96,20 +104,23 @@ export function useApplyAgentTemplate() {
         return;
       }
 
-      /** A spec without a badge row offers no toggles, so carried-over values are dropped. */
-      const carried = modelSpec.hideBadgeRow === true ? undefined : ephemeralAgent;
+      /** Drop toggles the spec holds authority over before propagating them to
+       *  the saved conversation, so the pinned state is re-derived here rather
+       *  than inherited from whatever was submitted. */
+      const submitted = resolveSpecUserToggles(ephemeralAgent, modelSpec);
+      /** Synapse: a spec without a badge row offers no toggles, so every tool switch comes
+       *  from the spec, including ones it leaves unset (kb: ephemeral-execute-code-bypass). */
+      const carried = modelSpec.hideBadgeRow === true ? undefined : submitted;
       const mergedAgent = {
-        ...ephemeralAgent,
-        mcp: [...(carried?.mcp ?? []), ...(modelSpec.mcpServers ?? [])],
+        ...submitted,
+        mcp: [...new Set(resolveSpecMcpServers(carried?.mcp, modelSpec.mcpServers))],
         web_search: carried?.web_search ?? modelSpec.webSearch ?? false,
         file_search: carried?.file_search ?? modelSpec.fileSearch ?? false,
         execute_code: carried?.execute_code ?? modelSpec.executeCode ?? false,
-        artifacts:
-          ephemeralAgent?.artifacts ??
-          (modelSpec.artifacts === true ? 'default' : modelSpec.artifacts || ''),
+        memory: carried?.memory ?? modelSpec.memory ?? false,
+        skills: resolveSpecSkillsEnabled(carried?.skills, modelSpec.skills),
+        artifacts: resolveSpecArtifacts(submitted?.artifacts, modelSpec.artifacts) ?? '',
       };
-
-      mergedAgent.mcp = [...new Set(mergedAgent.mcp)];
 
       applyAgentTemplate(targetId, sourceId, mergedAgent);
     },

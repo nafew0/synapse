@@ -1,14 +1,15 @@
 import { useMemo } from 'react';
-import { getSettingsKeys } from 'librechat-data-provider';
+import { presetSettings, getSettingsKeys, applyModelAwareDefaults } from 'librechat-data-provider';
 import type { SettingDefinition } from 'librechat-data-provider';
 import type { TModelSelectProps } from '~/common';
 import { componentMapping } from '~/components/SidePanel/Parameters/components';
-import { presetSettings } from 'librechat-data-provider';
+import { getModelLabel } from '~/utils';
 
 export default function BedrockSettings({
   conversation,
   setOption,
   models,
+  modelLabels,
   readonly,
 }: TModelSelectProps) {
   const parameters = useMemo(() => {
@@ -16,7 +17,14 @@ export default function BedrockSettings({
       conversation?.endpointType ?? conversation?.endpoint ?? '',
       conversation?.model ?? '',
     );
-    return presetSettings[combinedKey] ?? presetSettings[endpointKey];
+    const settings = presetSettings[combinedKey] ?? presetSettings[endpointKey];
+    if (!settings) {
+      return undefined;
+    }
+    return {
+      col1: applyModelAwareDefaults(settings.col1, endpointKey, conversation?.model ?? undefined),
+      col2: applyModelAwareDefaults(settings.col2, endpointKey, conversation?.model ?? undefined),
+    };
   }, [conversation]);
 
   if (!parameters) {
@@ -34,7 +42,6 @@ export default function BedrockSettings({
     const { key, default: defaultValue, ...rest } = setting;
 
     const props = {
-      key,
       settingKey: key,
       defaultValue,
       ...rest,
@@ -44,10 +51,20 @@ export default function BedrockSettings({
     };
 
     if (key === 'model') {
-      return <Component {...props} options={models} />;
+      return (
+        <Component
+          key={key}
+          {...props}
+          options={models}
+          items={models.map((model) => ({
+            label: getModelLabel(modelLabels, model) ?? model,
+            value: model,
+          }))}
+        />
+      );
     }
 
-    return <Component {...props} />;
+    return <Component key={key} {...props} />;
   };
 
   return (

@@ -1,4 +1,4 @@
-import type { FilterQuery, Model } from 'mongoose';
+import type { QueryFilter, Model } from 'mongoose';
 import type { IInstitution } from '~/types';
 import { InstitutionStatuses } from '~/common';
 
@@ -23,11 +23,11 @@ const PROTECTED_INSTITUTION_FIELDS = [
 
 export interface InstitutionMethods {
   listInstitutions: (options?: {
-    filter?: FilterQuery<IInstitution>;
+    filter?: QueryFilter<IInstitution>;
     limit?: number;
     offset?: number;
   }) => Promise<IInstitution[]>;
-  countInstitutions: (filter?: FilterQuery<IInstitution>) => Promise<number>;
+  countInstitutions: (filter?: QueryFilter<IInstitution>) => Promise<number>;
   getInstitutionByTenantId: (
     tenantId: string,
     fieldsToSelect?: string | string[] | null,
@@ -54,7 +54,7 @@ export function createInstitutionMethods(mongoose: typeof import('mongoose')): I
   const getModel = () => mongoose.models.Institution as Model<IInstitution>;
 
   async function listInstitutions(options?: {
-    filter?: FilterQuery<IInstitution>;
+    filter?: QueryFilter<IInstitution>;
     limit?: number;
     offset?: number;
   }): Promise<IInstitution[]> {
@@ -69,7 +69,7 @@ export function createInstitutionMethods(mongoose: typeof import('mongoose')): I
     return await query.lean<IInstitution[]>().exec();
   }
 
-  async function countInstitutions(filter: FilterQuery<IInstitution> = {}): Promise<number> {
+  async function countInstitutions(filter: QueryFilter<IInstitution> = {}): Promise<number> {
     return await getModel().countDocuments(filter);
   }
 

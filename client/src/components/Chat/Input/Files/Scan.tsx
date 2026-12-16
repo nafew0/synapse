@@ -52,8 +52,10 @@ function Scan({
     uploadProgress != null &&
     uploadProgress < 1;
   const percent = sending ? Math.round(uploadProgress * 100) : undefined;
-  const filter = `blur(${((1 - clarity) * MAX_BLUR_PX).toFixed(1)}px) saturate(${(0.4 + clarity * 0.6).toFixed(2)})`;
-  const style: CSSProperties = { backdropFilter: filter, WebkitBackdropFilter: filter };
+  const style = {
+    '--scan-blur': `${((1 - clarity) * MAX_BLUR_PX).toFixed(1)}px`,
+    '--scan-saturate': (0.4 + clarity * 0.6).toFixed(2),
+  } as CSSProperties;
 
   return (
     <div
@@ -70,14 +72,14 @@ function Scan({
     >
       <div
         data-testid="scan-blur"
-        className="absolute inset-0 transition-[backdrop-filter] duration-300 motion-reduce:transition-none"
+        className="absolute inset-0 backdrop-blur-(--scan-blur) backdrop-saturate-(--scan-saturate) transition duration-300 motion-reduce:transition-none"
         style={style}
       />
       {active && (
         <div
           data-testid="scan-beam"
           className={cn(
-            'absolute inset-x-0 top-0 h-1/3 animate-upload-scan bg-gradient-to-b from-transparent via-white/50 to-transparent mix-blend-screen motion-reduce:animate-none',
+            'animate-upload-scan absolute inset-x-0 top-0 h-1/3 bg-gradient-to-b from-transparent via-white/50 to-transparent mix-blend-screen motion-reduce:animate-none',
             sending && '[animation-duration:0.9s]',
           )}
         >
@@ -85,7 +87,7 @@ function Scan({
         </div>
       )}
       {percent != null && (
-        <span className="absolute inset-x-0 bottom-1 mx-auto w-max rounded-full bg-black/60 px-1.5 text-[10px] font-semibold tabular-nums leading-[14px] text-white">
+        <span className="text-3xs absolute inset-x-0 bottom-1 mx-auto w-max rounded-full bg-black/60 px-1.5 leading-3.5 font-semibold text-white tabular-nums">
           {percent}%
         </span>
       )}

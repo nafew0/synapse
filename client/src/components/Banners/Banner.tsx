@@ -1,20 +1,33 @@
 import { useContext, useEffect, useMemo, useRef } from 'react';
-import { useRecoilState } from 'recoil';
+import { useAtom } from 'jotai';
 import type { TBanner } from 'librechat-data-provider';
 import {
   CONFIG_HTML_TEXT_TAGS,
   CONFIG_HTML_CLASS_ATTR,
   createConfigHtmlSanitizer,
+  createConfigHtmlTextSanitizer,
 } from '~/utils/configHtml';
 import {
   useGetBannerQuery,
   useDismissBannerMutation,
   useMarkBannerSeenMutation,
 } from '~/data-provider';
+import { dismissedBannersAtom } from './dismissed';
 import { AuthContext } from '~/hooks';
-import store from '~/store';
 import Card from './Card';
 import Bar from './Bar';
+
+/** Stored values from older builds may not be arrays, so guard before adding. */
+const addId = (ids: string[], id: string): string[] => {
+  const list = Array.isArray(ids) ? ids : [];
+  return list.includes(id) ? list : [...list, id];
+};
+
+/** A `persistable` banner (upstream's "cannot be closed" flag) behaves like `display: 'always'`. */
+const normalizeBanner = (banner: TBanner | null | undefined): TBanner | null | undefined =>
+  banner?.persistable === true && banner.display !== 'always'
+    ? { ...banner, display: 'always' }
+    : banner;
 
 /**
  * Signed-in users: the server filters out banners they have seen (`once`) or
@@ -24,7 +37,8 @@ import Bar from './Bar';
  * user closing it would hide it from everyone who signs in on that browser.
  */
 function useBannerVisibility(banner: TBanner | null | undefined, userId?: string) {
-  const [hiddenIds, setHiddenIds] = useRecoilState<string[]>(store.hideBannerHint);
+  const [storedIds, setHiddenIds] = useAtom(dismissedBannersAtom);
+  const hiddenIds = Array.isArray(storedIds) ? storedIds : [];
   const shownThisVisit = useRef(new Set<string>());
   const { mutate: markSeen } = useMarkBannerSeenMutation();
   const { mutate: recordDismiss } = useDismissBannerMutation(userId);
@@ -48,7 +62,7 @@ function useBannerVisibility(banner: TBanner | null | undefined, userId?: string
       markSeen(bannerId);
       return;
     }
-    setHiddenIds((ids) => (ids.includes(bannerId) ? ids : [...ids, bannerId]));
+    setHiddenIds((ids) => addId(ids, bannerId));
   }, [isVisible, bannerId, display, userId, markSeen, setHiddenIds]);
 
   const dismiss = () => {
@@ -60,7 +74,7 @@ function useBannerVisibility(banner: TBanner | null | undefined, userId?: string
       recordDismiss(bannerId);
       return;
     }
-    setHiddenIds((ids) => (ids.includes(bannerId) ? ids : [...ids, bannerId]));
+    setHiddenIds((ids) => addId(ids, bannerId));
   };
 
   return { isVisible, dismiss };
@@ -73,7 +87,8 @@ export const Banner = ({ onHeightChange }: { onHeightChange?: (height: number) =
    *  session, which is the anonymous-visitor case handled below. */
   const auth = useContext(AuthContext);
   const userId = auth?.isAuthenticated === true ? auth.user?.id : undefined;
-  const { data: banner } = useGetBannerQuery(userId);
+  const { data } = useGetBannerQuery(userId);
+  const banner = useMemo(() => normalizeBanner(data), [data]);
   const { isVisible, dismiss } = useBannerVisibility(banner, userId);
   const barRef = useRef<HTMLDivElement>(null);
   const isBar = isVisible && banner?.type !== 'popup';
@@ -86,10 +101,19 @@ export const Banner = ({ onHeightChange }: { onHeightChange?: (height: number) =
     [],
   );
 
-  const sanitizedMessage = useMemo(
-    () => (banner?.message ? sanitize(banner.message) : ''),
-    [banner?.message, sanitize],
-  );
+  const extractVisibleText = useMemo(() => createConfigHtmlTextSanitizer(), []);
+
+  const { sanitizedMessage, hasVisibleContent } = useMemo(() => {
+    const hasTitle = (banner?.title?.trim() ?? '') !== '';
+    if (typeof banner?.message !== 'string' || !banner.message.trim()) {
+      return { sanitizedMessage: '', hasVisibleContent: hasTitle };
+    }
+    const clean = sanitize(banner.message);
+    return {
+      sanitizedMessage: clean,
+      hasVisibleContent: hasTitle || extractVisibleText(clean).length > 0,
+    };
+  }, [banner?.message, banner?.title, extractVisibleText, sanitize]);
 
   useEffect(() => {
     const element = barRef.current;
@@ -105,7 +129,7 @@ export const Banner = ({ onHeightChange }: { onHeightChange?: (height: number) =
     return () => observer.disconnect();
   }, [isBar, onHeightChange]);
 
-  if (!banner || !isVisible) {
+  if (!banner || !isVisible || !hasVisibleContent) {
     return null;
   }
 

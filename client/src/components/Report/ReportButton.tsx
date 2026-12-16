@@ -22,12 +22,12 @@ export default function ReportButton({ className, ...context }: ReportButtonProp
 
   return (
     <Button
-      variant="ghost"
-      size="sm"
+      variant="quiet"
+      size="compact"
       disabled={done}
       aria-label={label}
       onClick={() => openReport(context)}
-      className={cn('h-8 gap-1.5 px-2 text-xs text-text-secondary', className)}
+      className={cn('h-8 px-2', className)}
     >
       {done ? (
         <Check className="size-3.5" aria-hidden="true" />

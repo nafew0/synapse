@@ -34,6 +34,10 @@ const configSchema: Schema<IConfig> = new Schema<IConfig>(
       type: [String],
       default: [],
     },
+    platformSections: {
+      type: Map,
+      of: String,
+    },
     isActive: {
       type: Boolean,
       default: true,
@@ -42,6 +46,10 @@ const configSchema: Schema<IConfig> = new Schema<IConfig>(
     configVersion: {
       type: Number,
       default: 0,
+    },
+    /** Set once `overrides` keys are stored encoded; documents without it are read verbatim. */
+    keyEncoding: {
+      type: Number,
     },
     tenantId: {
       type: String,

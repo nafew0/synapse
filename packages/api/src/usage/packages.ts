@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { logger, USAGE_PACKAGE_SCOPES } from '@librechat/data-schemas';
+import { logger } from '@librechat/data-schemas';
+import { USAGE_PACKAGE_SCOPES } from 'librechat-data-provider';
 import type {
   AuditAction,
   AuditMetadata,
@@ -31,23 +32,33 @@ const DUPLICATE_KEY_CODE = 11000;
 
 const percent = z.number().min(1).max(100);
 
-const packageBody = z.object({
+const packageFields = z.object({
   name: z.string().trim().min(1).max(80),
-  description: z.string().trim().max(500).default(''),
+  description: z.string().trim().max(500),
   scopes: z.array(z.enum(USAGE_PACKAGE_SCOPES)).min(1),
   price: z.number().min(0),
   monthlyCredit: z.number().positive(),
-  weeklyPercent: percent.nullable().default(null),
-  unlimited: z.boolean().default(false),
-  active: z.boolean().default(true),
-  sortOrder: z.number().int().default(0),
+  weeklyPercent: percent.nullable(),
+  unlimited: z.boolean(),
+  active: z.boolean(),
+  sortOrder: z.number().int(),
+});
+
+/** Defaults belong to creation only: Zod 4 applies them inside `.partial()` too, which would reset
+ * every field an update leaves out. */
+const packageBody = packageFields.extend({
+  description: packageFields.shape.description.default(''),
+  weeklyPercent: packageFields.shape.weeklyPercent.default(null),
+  unlimited: packageFields.shape.unlimited.default(false),
+  active: packageFields.shape.active.default(true),
+  sortOrder: packageFields.shape.sortOrder.default(0),
 });
 
 const usagePackageCreateSchema = packageBody.extend({
   key: z.string().trim().toLowerCase().regex(KEY_PATTERN),
 });
 
-const usagePackageUpdateSchema = packageBody
+const usagePackageUpdateSchema = packageFields
   .partial()
   .strict()
   .refine((value) => Object.keys(value).length > 0, 'No fields to update');

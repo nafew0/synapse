@@ -1,16 +1,15 @@
 import { useForm, useWatch } from 'react-hook-form';
 import {
+  Button,
+  ESide,
+  InfoHoverCard,
   Input,
   Label,
-  Button,
-  Spinner,
-  HoverCard,
   SecretInput,
-  HoverCardTrigger,
+  Spinner,
 } from '@librechat/client';
 import type { TPlugin, TPluginAuthConfig, TPluginAction } from 'librechat-data-provider';
 import type { RegisterOptions } from 'react-hook-form';
-import PluginTooltip from './PluginTooltip';
 import { useLocalize } from '~/hooks';
 
 /**
@@ -115,7 +114,7 @@ function PluginAuthForm({
 
   return (
     <form className="flex w-full flex-col" method="POST" onSubmit={submit}>
-      <div className="flex max-h-[40vh] flex-col gap-4 overflow-y-auto pr-1">
+      <div className="flex max-h-[40vh] flex-col gap-4 overflow-y-auto pe-1">
         {authConfig.map((config: TPluginAuthConfig, i: number) => {
           const authField = config.authField.split('||')[0];
           const isOptional = config.optional === true;
@@ -156,25 +155,27 @@ function PluginAuthForm({
           };
           return (
             <div key={`${authField}-${i}`} className="flex w-full flex-col gap-1.5">
-              <Label htmlFor={authField} className="text-sm font-medium text-text-secondary">
-                {config.label}
-              </Label>
-              <HoverCard openDelay={300}>
-                <HoverCardTrigger className="block w-full">
-                  {config.sensitive === false ? (
-                    <Input type="text" autoComplete="off" {...sharedProps} />
-                  ) : (
-                    <SecretInput
-                      autoComplete="new-password"
-                      data-lpignore="true"
-                      data-1p-ignore="true"
-                      controlsOnHover
-                      {...sharedProps}
-                    />
-                  )}
-                </HoverCardTrigger>
-                <PluginTooltip content={config.description} position="right" />
-              </HoverCard>
+              <div className="flex items-center gap-1.5">
+                <Label
+                  htmlFor={authField}
+                  variant="secondary"
+                  className="w-auto text-sm font-medium"
+                >
+                  {config.label}
+                </Label>
+                {config.description && <InfoHoverCard side={ESide.Top} text={config.description} />}
+              </div>
+              {config.sensitive === false ? (
+                <Input type="text" autoComplete="off" {...sharedProps} />
+              ) : (
+                <SecretInput
+                  autoComplete="new-password"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  controlsOnHover
+                  {...sharedProps}
+                />
+              )}
               {reserveMessage && (
                 <div className="min-h-4 text-xs leading-4">
                   {hasError && (
@@ -183,11 +184,7 @@ function PluginAuthForm({
                     </span>
                   )}
                   {showHint && (
-                    <span
-                      id={`${authField}-hint`}
-                      aria-live="polite"
-                      className="text-amber-600 dark:text-amber-500"
-                    >
+                    <span id={`${authField}-hint`} aria-live="polite" className="text-text-warning">
                       {localize('com_ui_auth_format_hint', { 0: expectedPrefix })}
                     </span>
                   )}

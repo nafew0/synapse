@@ -1,5 +1,6 @@
 import React from 'react';
 import { RecoilRoot } from 'recoil';
+import { Provider, createStore } from 'jotai';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
@@ -58,13 +59,15 @@ function renderBanner(
   const ui = (
     <QueryClientProvider client={queryClient}>
       <RecoilRoot>
-        <MemoryRouter>
-          {auth === null ? (
-            banner
-          ) : (
-            <AuthContext.Provider value={auth as TAuthContext}>{banner}</AuthContext.Provider>
-          )}
-        </MemoryRouter>
+        <Provider store={createStore()}>
+          <MemoryRouter>
+            {auth === null ? (
+              banner
+            ) : (
+              <AuthContext.Provider value={auth as TAuthContext}>{banner}</AuthContext.Provider>
+            )}
+          </MemoryRouter>
+        </Provider>
       </RecoilRoot>
     </QueryClientProvider>
   );
@@ -216,6 +219,34 @@ describe('Banner (bar)', () => {
     renderBanner(signedIn);
 
     expect(await screen.findByRole('region', { name: 'Announcement' })).toBeInTheDocument();
+  });
+
+  it('treats a persistable banner as one that cannot be closed', async () => {
+    mockGetBanner.mockResolvedValue({
+      ...baseBanner,
+      display: 'until_dismissed',
+      persistable: true,
+    });
+    renderBanner(signedIn);
+
+    expect(await screen.findByRole('region', { name: 'Announcement' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Dismiss announcement' })).not.toBeInTheDocument();
+  });
+
+  it('renders nothing when the banner has no title and no visible message text', async () => {
+    mockGetBanner.mockResolvedValue({ ...baseBanner, title: undefined, message: '<p>   </p>' });
+    const { container } = renderBanner(signedIn);
+    await waitFor(() => expect(mockGetBanner).toHaveBeenCalled());
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('recovers when the stored hidden-banner list is not an array', async () => {
+    localStorage.setItem('hideBannerHint', JSON.stringify({ bad: true }));
+    mockGetBanner.mockResolvedValue({ ...baseBanner, display: 'until_dismissed' });
+    renderBanner(anonymous);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss announcement' }));
+    await waitFor(() => expect(localStorage.getItem('hideBannerHint')).toContain('gemini-38'));
   });
 });
 

@@ -1,5 +1,5 @@
 import { createElement } from 'react';
-import { MessageSquare } from 'lucide-react';
+import { MessageSquare, Brain, Plug } from 'lucide-react';
 import { SettingsTabValues } from 'librechat-data-provider';
 import { GearIcon, DataIcon, UserIcon, SpeechIcon } from '@librechat/client';
 import type { ComponentType, ReactNode } from 'react';
@@ -9,13 +9,16 @@ export type SettingsTab =
   | SettingsTabValues.GENERAL
   | SettingsTabValues.CHAT
   | SettingsTabValues.SPEECH
+  | SettingsTabValues.INTEGRATIONS
   | SettingsTabValues.LANGFUSE
   | SettingsTabValues.DATA
+  | SettingsTabValues.MEMORIES
   | SettingsTabValues.ACCOUNT;
 
 export type SectionId =
   | 'appearance'
   | 'layout'
+  | 'notifications'
   | 'accessibility'
   | 'admin'
   | 'sending'
@@ -25,7 +28,9 @@ export type SectionId =
   | 'prompts'
   | 'stt'
   | 'tts'
+  | 'integrations'
   | 'memory'
+  | 'saved'
   | 'codeExecution'
   | 'data'
   | 'apiKeys'
@@ -34,9 +39,11 @@ export type SectionId =
   | 'profile'
   | 'security'
   | 'plan'
+  | 'connections'
   | 'billing';
 
 export interface SettingsContextValue {
+  discordManagement?: boolean;
   balanceEnabled: boolean;
   /** True when a usage policy applies to this member — independent of
    *  `balanceEnabled`, since quota and the credit ledger are different units
@@ -46,16 +53,33 @@ export interface SettingsContextValue {
   quotaInCredits: boolean;
   hasAnyPersonalizationFeature: boolean;
   hasMemoryOptOut: boolean;
+  /** Memories can be used and read, the permissions the sidebar entry was gated on. */
+  hasMemoryAccess: boolean;
   hasStatefulCodeSessions: boolean;
   hasRemoteAgents: boolean;
   hasUserProvidedEndpoints: boolean;
   hasMultiConvo: boolean;
   hasPrompts: boolean;
   isLocalProvider: boolean;
+  emailEnabled: boolean;
+  allowNameChange: boolean;
+  allowEmailChange: boolean;
+  passkeyLoginEnabled: boolean;
+  hasEventConnections: boolean;
+  hasPullRequestConnect: boolean;
+  isTwoFactorPolicyProvider: boolean;
   twoFactorEnabled: boolean;
   allowAccountDeletion: boolean;
+  mascotAllowed: boolean;
+  /** The deployment has the session rail and lets it show itself. */
+  sessionRailAutoOpenAllowed: boolean;
   langfuseConnectionAccess: boolean;
+  langfusePromptSyncAccess?: boolean;
   adminPanelURL: string;
+  replyTabBadgeAllowed: boolean;
+  replyNotificationsAllowed: boolean;
+  replyNotificationSoundAllowed: boolean;
+  analyticsConfigured: boolean;
 }
 
 export interface SettingEntry {
@@ -73,6 +97,8 @@ export interface SectionMeta {
   labelKey: TranslationKeys;
   icon?: ReactNode;
   danger?: boolean;
+  /** The section's rows carry their own headings, so it draws none. */
+  bare?: boolean;
 }
 
 export interface TabMeta {
@@ -102,6 +128,7 @@ export const TABS: TabMeta[] = [
     sections: [
       { id: 'appearance', labelKey: 'com_ui_settings_section_appearance' },
       { id: 'layout', labelKey: 'com_ui_settings_section_layout' },
+      { id: 'notifications', labelKey: 'com_ui_settings_section_notifications' },
       { id: 'accessibility', labelKey: 'com_ui_settings_section_accessibility' },
       { id: 'admin', labelKey: 'com_ui_settings_section_admin' },
     ],
@@ -128,6 +155,12 @@ export const TABS: TabMeta[] = [
     ],
   },
   {
+    id: SettingsTabValues.INTEGRATIONS,
+    labelKey: 'com_ui_integrations',
+    icon: createElement(Plug, { className: 'icon-sm', 'aria-hidden': true }),
+    sections: [{ id: 'integrations', labelKey: 'com_ui_integrations', bare: true }],
+  },
+  {
     id: SettingsTabValues.LANGFUSE,
     labelKey: 'com_ui_settings_tab_langfuse',
     icon: createLangfuseIcon('h-4 w-4'),
@@ -138,19 +171,28 @@ export const TABS: TabMeta[] = [
         icon: createLangfuseIcon('h-3.5 w-3.5'),
       },
     ],
-    show: (ctx) => ctx.langfuseConnectionAccess,
+    show: (ctx) => ctx.langfuseConnectionAccess || ctx.langfusePromptSyncAccess === true,
   },
   {
     id: SettingsTabValues.DATA,
     labelKey: 'com_ui_settings_tab_data',
     icon: createElement(DataIcon),
     sections: [
-      { id: 'memory', labelKey: 'com_ui_settings_section_memory' },
       { id: 'codeExecution', labelKey: 'com_ui_settings_section_code_execution' },
       { id: 'data', labelKey: 'com_ui_settings_section_data' },
       { id: 'apiKeys', labelKey: 'com_ui_settings_section_api_keys' },
       { id: 'danger', labelKey: 'com_ui_settings_section_danger_zone', danger: true },
     ],
+  },
+  {
+    id: SettingsTabValues.MEMORIES,
+    labelKey: 'com_ui_memories',
+    icon: createElement(Brain, { className: 'icon-sm', 'aria-hidden': true }),
+    sections: [
+      { id: 'memory', labelKey: 'com_ui_settings_section_memory' },
+      { id: 'saved', labelKey: 'com_ui_memories_all' },
+    ],
+    show: (ctx) => ctx.hasMemoryAccess || ctx.hasMemoryOptOut,
   },
   {
     id: SettingsTabValues.ACCOUNT,
@@ -160,6 +202,7 @@ export const TABS: TabMeta[] = [
       { id: 'profile', labelKey: 'com_ui_settings_section_profile' },
       { id: 'plan', labelKey: 'com_ui_plan_usage' },
       { id: 'security', labelKey: 'com_ui_settings_section_security' },
+      { id: 'connections', labelKey: 'com_ui_settings_section_connections' },
       { id: 'billing', labelKey: 'com_ui_settings_section_billing' },
       { id: 'danger', labelKey: 'com_ui_settings_section_danger_zone', danger: true },
     ],

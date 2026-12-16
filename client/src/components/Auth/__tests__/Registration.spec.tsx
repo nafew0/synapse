@@ -1,14 +1,17 @@
 import * as reactRouter from 'react-router-dom';
+import { I18nextProvider } from 'react-i18next';
 import userEvent from '@testing-library/user-event';
 import * as mockDataProvider from 'librechat-data-provider/react-query';
 import type { TStartupConfig } from 'librechat-data-provider';
 import Registration, { getRegistrationError } from '~/components/Auth/Registration';
+import { act, render, fireEvent, waitFor, screen } from 'test/layout-test-utils';
 import * as endpointQueries from '~/data-provider/Endpoints/queries';
 import * as miscDataProvider from '~/data-provider/Misc/queries';
 import * as authMutations from '~/data-provider/Auth/mutations';
-import { act, render, screen } from 'test/layout-test-utils';
 import * as authQueries from '~/data-provider/Auth/queries';
 import AuthLayout from '~/components/Auth/AuthLayout';
+import { AUTH_EMAIL_MAX_LENGTH } from '~/utils';
+import i18n from '~/locales/i18n';
 
 jest.mock('librechat-data-provider/react-query');
 
@@ -87,17 +90,23 @@ const setup = ({
     .spyOn(miscDataProvider, 'useGetBannerQuery')
     //@ts-ignore - we don't need all parameters of the QueryObserverSuccessResult
     .mockReturnValue(useGetBannerQueryReturnValue);
+  /* `test/setupTests.js` stubs `initReactI18next`, so nothing binds the app's
+     i18next instance to react-i18next the way `locales/i18n` does at runtime.
+     `Trans` reads it from this provider instead, and renders the sentence it
+     renders in the app. */
   const renderResult = render(
-    <AuthLayout
-      startupConfig={useGetStartupConfigReturnValue.data as TStartupConfig}
-      isFetching={useGetStartupConfigReturnValue.isFetching}
-      error={null}
-      startupConfigError={null}
-      header={'Create your account'}
-      pathname="register"
-    >
-      <Registration />
-    </AuthLayout>,
+    <I18nextProvider i18n={i18n}>
+      <AuthLayout
+        startupConfig={useGetStartupConfigReturnValue.data as TStartupConfig}
+        isFetching={useGetStartupConfigReturnValue.isFetching}
+        error={null}
+        startupConfigError={null}
+        header={'Create your account'}
+        pathname="register"
+      >
+        <Registration />
+      </AuthLayout>
+    </I18nextProvider>,
   );
 
   return {
@@ -121,7 +130,7 @@ jest.mock('react-router-dom', () => ({
 test('renders registration form', () => {
   const { getByText, getByTestId, getByRole } = setup();
   expect(getByText(/Create your account/i)).toBeInTheDocument();
-  expect(getByRole('textbox', { name: /Full name/i })).toHaveClass('h-auto');
+  expect(getByRole('textbox', { name: /Full name/i })).toHaveClass('h-theme-auth-field');
   expect(getByRole('form', { name: /Registration form/i })).toBeVisible();
   expect(getByRole('textbox', { name: /Username/i })).toBeInTheDocument();
   expect(getByRole('textbox', { name: /Email/i })).toBeInTheDocument();
@@ -156,32 +165,6 @@ test('renders registration form', () => {
     'mock-server/oauth/saml',
   );
 });
-
-// test('calls registerUser.mutate on registration', async () => {
-//   const mutate = jest.fn();
-//   const { getByTestId, getByRole, history } = setup({
-//     // @ts-ignore - we don't need all parameters of the QueryObserverResult
-//     useLoginUserReturnValue: {
-//       isLoading: false,
-//       mutate: mutate,
-//       isError: false,
-//       isSuccess: true,
-//     },
-//   });
-
-//   await userEvent.type(getByRole('textbox', { name: /Full name/i }), 'John Doe');
-//   await userEvent.type(getByRole('textbox', { name: /Username/i }), 'johndoe');
-//   await userEvent.type(getByRole('textbox', { name: /Email/i }), 'test@test.com');
-//   await userEvent.type(getByTestId('password'), 'password');
-//   await userEvent.type(getByTestId('confirm_password'), 'password');
-//   await userEvent.click(getByRole('button', { name: /Submit registration/i }));
-
-//   console.log(history);
-//   waitFor(() => {
-//     // expect(mutate).toHaveBeenCalled();
-//     expect(history.location.pathname).toBe('/c/new');
-//   });
-// });
 
 test('shows validation error messages', async () => {
   const { getByTestId, getAllByRole, getByRole } = setup();
@@ -285,4 +268,281 @@ describe('getRegistrationError', () => {
       'localized:com_auth_error_create',
     );
   });
+});
+
+test('shows error message when registration fails', async () => {
+  const mutate = jest.fn();
+  const spy = jest.spyOn(mockDataProvider, 'useRegisterUserMutation').mockImplementation(
+    (options) =>
+      ({
+        isLoading: false,
+        isError: true,
+        mutate: jest.fn((...args: unknown[]) => {
+          mutate(...args);
+          options?.onError?.(
+            { response: { data: { message: 'Registration failed' } } } as never,
+            {} as never,
+            undefined,
+          );
+        }),
+        error: new Error('Registration failed'),
+        data: {},
+        isSuccess: false,
+      }) as never,
+  );
+
+  const mockUseGetUserQuery = jest
+    .spyOn(authQueries, 'useGetUserQuery')
+    .mockReturnValue({ isLoading: false, isError: false, data: {} } as never);
+  const mockUseGetStartupConfig = jest
+    .spyOn(endpointQueries, 'useGetStartupConfig')
+    .mockReturnValue(mockStartupConfig as never);
+  const mockUseRefreshTokenMutation = jest
+    .spyOn(authMutations, 'useRefreshTokenMutation')
+    .mockReturnValue({
+      isLoading: false,
+      isError: false,
+      mutate: jest.fn(),
+      data: { token: 'mock-token', user: {} },
+    } as never);
+  jest
+    .spyOn(reactRouter, 'useOutletContext')
+    .mockReturnValue({ startupConfig: mockStartupConfig.data });
+  jest
+    .spyOn(miscDataProvider, 'useGetBannerQuery')
+    .mockReturnValue({ isLoading: false, isError: false, data: {} } as never);
+
+  const { getByTestId, getByRole } = render(
+    <I18nextProvider i18n={i18n}>
+      <AuthLayout
+        startupConfig={mockStartupConfig.data as unknown as TStartupConfig}
+        isFetching={false}
+        error={null}
+        startupConfigError={null}
+        header={'Create your account'}
+        pathname="register"
+      >
+        <Registration />
+      </AuthLayout>
+    </I18nextProvider>,
+  );
+
+  const form = getByRole('form', { name: /Registration form/i });
+
+  await userEvent.type(getByRole('textbox', { name: /Full name/i }), 'John Doe');
+  await userEvent.type(getByRole('textbox', { name: /Username/i }), 'johndoe');
+  await userEvent.type(getByRole('textbox', { name: /Email/i }), 'test@test.com');
+  await userEvent.type(getByTestId('password'), 'password');
+  await userEvent.type(getByTestId('confirm_password'), 'password');
+  await userEvent.click(getByRole('button', { name: /Submit registration/i }));
+
+  await waitFor(() => {
+    const errorAlert = screen.getByTestId('registration-error');
+    expect(errorAlert).toBeInTheDocument();
+    expect(errorAlert).toHaveTextContent(
+      /There was an error attempting to register your account\. Please try again\./i,
+    );
+    expect(errorAlert).not.toHaveTextContent(/Registration failed/i);
+    expect(
+      form.compareDocumentPosition(errorAlert) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  spy.mockRestore();
+  mockUseGetUserQuery.mockRestore();
+  mockUseGetStartupConfig.mockRestore();
+  mockUseRefreshTokenMutation.mockRestore();
+});
+
+test('keeps registration form and consent mounted during a background config refetch', () => {
+  const { getByRole, getByText } = setup({
+    useGetStartupConfigReturnValue: {
+      ...mockStartupConfig,
+      isFetching: true,
+      data: {
+        ...mockStartupConfig.data,
+        interface: {
+          privacyPolicy: { externalUrl: 'https://example.com/privacy' },
+          termsOfService: { externalUrl: 'https://example.com/terms' },
+        },
+      },
+    } as typeof mockStartupConfig,
+  });
+
+  expect(getByRole('form', { name: /Registration form/i })).toBeVisible();
+  expect(getByText(/By continuing, you agree to the/i)).toBeInTheDocument();
+});
+
+const withInterface = (interfaceConfig: Partial<NonNullable<TStartupConfig['interface']>>) => ({
+  ...mockStartupConfig,
+  data: { ...mockStartupConfig.data, interface: interfaceConfig },
+});
+
+test('states the consent, with a link to each policy the deployment configured', () => {
+  const { getByRole, getByText } = setup({
+    useGetStartupConfigReturnValue: withInterface({
+      privacyPolicy: { externalUrl: 'https://example.com/privacy' },
+      termsOfService: { externalUrl: 'https://example.com/terms' },
+    }),
+  });
+
+  expect(getByText(/By continuing, you agree to the/i)).toBeInTheDocument();
+
+  const terms = getByRole('link', { name: 'Terms of Service' });
+  expect(terms).toHaveAttribute('href', 'https://example.com/terms');
+  expect(terms).not.toHaveAttribute('target');
+
+  const privacy = getByRole('link', { name: 'Privacy Policy' });
+  expect(privacy).toHaveAttribute('href', 'https://example.com/privacy');
+  expect(privacy).not.toHaveAttribute('target');
+});
+
+test('claims agreement only to the policy the deployment published', () => {
+  const { getByRole, getByText, queryByRole } = setup({
+    useGetStartupConfigReturnValue: withInterface({
+      privacyPolicy: { externalUrl: 'https://example.com/privacy' },
+    }),
+  });
+
+  expect(getByText(/By continuing, you acknowledge the/i)).toBeInTheDocument();
+  expect(getByRole('link', { name: 'Privacy Policy' })).toBeInTheDocument();
+  expect(queryByRole('link', { name: 'Terms of Service' })).not.toBeInTheDocument();
+});
+
+test('claims agreement to terms a deployment published without a privacy policy', () => {
+  const { getByRole, getByText, queryByRole } = setup({
+    useGetStartupConfigReturnValue: withInterface({
+      termsOfService: { externalUrl: 'https://example.com/terms' },
+    }),
+  });
+
+  expect(getByText(/By continuing, you agree to the/i)).toBeInTheDocument();
+  expect(getByRole('link', { name: 'Terms of Service' })).toBeInTheDocument();
+  expect(queryByRole('link', { name: 'Privacy Policy' })).not.toBeInTheDocument();
+});
+
+/** `externalUrl` is an optional string, so an operator can set it to nothing.
+ *  A blank one would link back to this page and name a policy that does not
+ *  exist, which is worse than saying nothing. */
+test('treats a blank policy url as a policy the deployment never published', () => {
+  const { getByText, queryByRole } = setup({
+    useGetStartupConfigReturnValue: withInterface({
+      privacyPolicy: { externalUrl: '  ' },
+      termsOfService: { externalUrl: 'https://example.com/terms' },
+    }),
+  });
+
+  expect(getByText(/By continuing, you agree to the/i)).toBeInTheDocument();
+  expect(queryByRole('link', { name: 'Privacy Policy' })).not.toBeInTheDocument();
+  expect(document.querySelector('a[href=""]')).toBeNull();
+});
+
+test('says nothing about policies a deployment never configured', () => {
+  const { queryByText } = setup();
+
+  expect(queryByText(/By continuing/i)).not.toBeInTheDocument();
+});
+
+/** A deployment that collects an explicit acceptance after sign-in is not one
+ *  where continuing is the agreement, so the form states nothing. */
+test('says nothing on a deployment that accepts its terms in a modal', () => {
+  const { queryByText } = setup({
+    useGetStartupConfigReturnValue: withInterface({
+      privacyPolicy: { externalUrl: 'https://example.com/privacy' },
+      termsOfService: { externalUrl: 'https://example.com/terms', modalAcceptance: true },
+    }),
+  });
+
+  expect(queryByText(/By continuing/i)).not.toBeInTheDocument();
+});
+
+test('says nothing when every configured policy url is blank', () => {
+  const { queryByText } = setup({
+    useGetStartupConfigReturnValue: withInterface({
+      privacyPolicy: { externalUrl: '' },
+      termsOfService: { externalUrl: '' },
+    }),
+  });
+
+  expect(queryByText(/By continuing/i)).not.toBeInTheDocument();
+});
+
+function buildRegistrationEmail(totalLength: number): string {
+  const local = 'a'.repeat(Math.min(60, totalLength - 12));
+  let remaining = totalLength - local.length - 1 - 4;
+  const labels: string[] = [];
+  while (remaining > 60) {
+    labels.push('b'.repeat(59));
+    remaining -= 60;
+  }
+  labels.push('c'.repeat(remaining));
+  return `${local}@${labels.join('.')}.com`;
+}
+
+test.each([120, 121, AUTH_EMAIL_MAX_LENGTH])(
+  'accepts and submits registration for valid %i-character emails',
+  async (length) => {
+    const email = buildRegistrationEmail(length);
+    const mutate = jest.fn();
+    const { getByRole, getByTestId } = setup({
+      useRegisterUserMutationReturnValue: {
+        isLoading: false,
+        isError: false,
+        mutate,
+        data: {},
+        isSuccess: false,
+        error: null,
+      },
+    });
+
+    fireEvent.change(getByRole('textbox', { name: /Full name/i }), {
+      target: { value: 'John Doe' },
+    });
+    fireEvent.change(getByRole('textbox', { name: /Username/i }), {
+      target: { value: 'johndoe' },
+    });
+    fireEvent.change(getByRole('textbox', { name: /Email/i }), { target: { value: email } });
+    fireEvent.change(getByTestId('password'), { target: { value: 'Password123!' } });
+    fireEvent.change(getByTestId('confirm_password'), { target: { value: 'Password123!' } });
+    await userEvent.click(getByRole('button', { name: /Submit registration/i }));
+
+    await waitFor(() => {
+      expect(mutate).toHaveBeenCalledWith(expect.objectContaining({ email }));
+    });
+  },
+);
+
+test('rejects registration emails above the supported upper bound and invalid addresses', async () => {
+  const overLimitEmail = buildRegistrationEmail(AUTH_EMAIL_MAX_LENGTH + 1);
+  const mutate = jest.fn();
+  const { getByRole, getByTestId, findByText } = setup({
+    useRegisterUserMutationReturnValue: {
+      isLoading: false,
+      isError: false,
+      mutate,
+      data: {},
+      isSuccess: false,
+      error: null,
+    },
+  });
+
+  fireEvent.change(getByRole('textbox', { name: /Full name/i }), { target: { value: 'John Doe' } });
+  fireEvent.change(getByRole('textbox', { name: /Username/i }), { target: { value: 'johndoe' } });
+  fireEvent.change(getByTestId('password'), { target: { value: 'Password123!' } });
+  fireEvent.change(getByTestId('confirm_password'), { target: { value: 'Password123!' } });
+
+  const emailInput = getByRole('textbox', { name: /Email/i });
+  const submitButton = getByRole('button', { name: /Submit registration/i });
+
+  fireEvent.change(emailInput, { target: { value: overLimitEmail } });
+  expect(
+    await findByText(`Email should not be longer than ${AUTH_EMAIL_MAX_LENGTH} characters`),
+  ).toBeInTheDocument();
+  expect(submitButton).toBeDisabled();
+  expect(mutate).not.toHaveBeenCalled();
+
+  fireEvent.change(emailInput, { target: { value: 'invalid@domain' } });
+  expect(await findByText('You must enter a valid email address')).toBeInTheDocument();
+  expect(submitButton).toBeDisabled();
+  expect(mutate).not.toHaveBeenCalled();
 });

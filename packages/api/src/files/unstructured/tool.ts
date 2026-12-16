@@ -4,7 +4,7 @@ import { tool } from '@librechat/agents/langchain/tools';
 import { defaultAutoPreparation, extractEnvVariable } from 'librechat-data-provider';
 import type { DynamicStructuredTool } from '@librechat/agents/langchain/tools';
 import type { TDocumentOcrConfig } from 'librechat-data-provider';
-import type { UnstructuredClientOptions, UnstructuredElement } from './types';
+import type { UnstructuredClientOptions, UnstructuredElement, DocumentFile } from './types';
 import type { LayoutPlanner, LayoutResult } from './layout';
 import type { UnstructuredClient } from './client';
 import { READ_DOCUMENT_TOOL_NAME, documentReadToolDefinition } from './definitions';
@@ -16,15 +16,6 @@ import { subsetPdf } from './pages';
 export const MAX_RETURN_CHARS: number = 60_000;
 
 const IMAGE_TYPES = /^image\/(jpeg|png|tiff|bmp|heic)$/;
-
-export interface DocumentFile {
-  file_id: string;
-  filename: string;
-  type: string;
-  updatedAt?: Date | string;
-  /** Set when the upload already put the file in the sandbox. */
-  metadata?: { codeEnvRef?: object | null } | null;
-}
 
 /**
  * Whether the rebuild needs the source copied in. An image never has a copy until a call needs it,

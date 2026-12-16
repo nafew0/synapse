@@ -346,9 +346,12 @@ describe('SSO-only sign-in through bdren.ai', () => {
     });
 
     it('refuses to finish a 2FA login for anyone but a superadmin or SSO user while on', async () => {
-      const tempToken = jwt.sign({ userId: users.member._id.toString() }, process.env.JWT_SECRET, {
-        expiresIn: '5m',
-      });
+      /* The sign-in challenge as the password step issues it. */
+      const { generateTwoFactorLoginChallengeToken } = require('@librechat/api');
+      const tempToken = generateTwoFactorLoginChallengeToken(
+        users.member._id.toString(),
+        process.env.JWT_SECRET,
+      );
       setSsoOnly(true);
       const refused = await send('post', '/api/auth/2fa/verify-temp', {
         body: { tempToken, token: '123456' },

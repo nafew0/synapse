@@ -1,42 +1,26 @@
 const mockDataProvider = {
-  Capabilities: {
-    actions: 'actions',
-    code_interpreter: 'code_interpreter',
-    image_vision: 'image_vision',
-    retrieval: 'retrieval',
-    tools: 'tools',
-  },
   EModelEndpoint: {
     agents: 'agents',
     anthropic: 'anthropic',
-    assistants: 'assistants',
-    azureAssistants: 'azureAssistants',
     azureOpenAI: 'azureOpenAI',
     bedrock: 'bedrock',
     google: 'google',
     openAI: 'openAI',
   },
   defaultAgentCapabilities: [],
-  defaultRetrievalModels: [],
-  defaultAssistantsVersion: {
-    assistants: 1,
-    azureAssistants: 2,
-  },
   isAgentsEndpoint: (endpoint) => endpoint === 'agents',
-  isAssistantsEndpoint: (endpoint) => endpoint === 'assistants' || endpoint === 'azureAssistants',
 };
 
-jest.mock(
-  '@librechat/api',
-  () => ({
-    sendEvent: jest.fn(),
-    isEnabled: (value) => value === true || value === 'true' || value === '1',
-    isUserProvided: (value) => value === 'user_provided',
-  }),
-  { virtual: true },
-);
+jest.mock('@librechat/api', () => ({
+  sendEvent: jest.fn(),
+  isEnabled: (value) => value === true || value === 'true' || value === '1',
+  isUserProvided: (value) => value === 'user_provided',
+}));
 
-jest.mock('librechat-data-provider', () => mockDataProvider, { virtual: true });
+jest.mock('librechat-data-provider', () => ({
+  ...jest.requireActual('librechat-data-provider'),
+  ...mockDataProvider,
+}));
 
 jest.mock('~/server/utils/handleText', () => ({
   generateConfig: (key) => (key ? { userProvide: key === 'user_provided' } : false),

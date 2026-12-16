@@ -89,32 +89,32 @@ function Card({ card, current, badge }: CardItem) {
       className={cn(
         'flex flex-col gap-2.5 rounded-xl p-4',
         badge != null
-          ? 'border-2 border-surface-submit bg-surface-submit/10'
-          : 'border border-border-light bg-surface-primary',
+          ? 'border-surface-submit bg-surface-submit/10 border-2'
+          : 'border-border-light bg-surface-primary border',
       )}
     >
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[15px] font-semibold text-text-primary">
+        <span className="text-1sm text-text-primary font-semibold">
           {current ? localize('com_ui_upgrade_yours', { 0: card.name }) : card.name}
         </span>
-        <span className="text-[15px] font-bold text-text-primary">
+        <span className="text-1sm text-text-primary font-bold">
           {card.price}
-          <span className="text-xs font-medium text-text-secondary">
+          <span className="text-text-secondary text-xs font-medium">
             {' '}
             {localize('com_ui_upgrade_per_month')}
           </span>
         </span>
       </div>
-      <ul className="flex flex-col gap-1.5 text-[13px] leading-snug text-text-secondary">
+      <ul className="text-1xs text-text-secondary flex flex-col gap-1.5 leading-snug">
         {card.lines.map((line) => (
           <li key={line} className="flex items-start gap-2">
-            <Check className="mt-0.5 size-3.5 flex-none text-surface-submit" aria-hidden={true} />
+            <Check className="text-surface-submit mt-0.5 size-3.5 flex-none" aria-hidden={true} />
             <span>{localize(line)}</span>
           </li>
         ))}
       </ul>
       {badge != null && (
-        <span className="self-start rounded-full bg-surface-submit/20 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-text-primary">
+        <span className="bg-surface-submit/20 text-2xs text-text-primary self-start rounded-full px-2 py-0.5 font-semibold tracking-wide uppercase">
           {localize(badge)}
         </span>
       )}
@@ -180,13 +180,13 @@ export default function UpgradeDialog() {
 
   return (
     <OGDialog open onOpenChange={(open) => !open && close()}>
-      <OGDialogContent className="w-11/12 max-w-[560px] gap-[18px] border border-border-light">
+      <OGDialogContent className="w-11/12 max-w-[560px] gap-4.5 border">
         <div className="flex items-start gap-3.5 pr-8">
-          <span className="flex size-10 flex-none items-center justify-center rounded-xl bg-status-warning-subtle">
-            <GaugeCircle className="size-5 text-status-warning" aria-hidden={true} />
+          <span className="bg-status-warning-subtle flex size-10 flex-none items-center justify-center rounded-xl">
+            <GaugeCircle className="text-status-warning size-5" aria-hidden={true} />
           </span>
           <div className="flex min-w-0 flex-col gap-1.5">
-            <OGDialogTitle className="text-lg font-semibold leading-snug">
+            <OGDialogTitle className="text-lg leading-snug font-semibold">
               {localize(titleKey(quota, variant), { 0: plan.name })}
             </OGDialogTitle>
             <OGDialogDescription className="leading-relaxed">
@@ -195,14 +195,14 @@ export default function UpgradeDialog() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-[13px] text-text-secondary">
+        <div className="text-1xs text-text-secondary flex flex-wrap items-center gap-2">
           {resetsAt != null && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-tertiary px-3 py-1.5">
+            <span className="bg-surface-tertiary inline-flex items-center gap-1.5 rounded-full px-3 py-1.5">
               <Clock className="size-3.5" aria-hidden={true} />
               {localize('com_ui_usage_resets', { 0: resetsAt })}
             </span>
           )}
-          <span className="inline-flex items-center gap-1 rounded-full bg-surface-tertiary px-3 py-1.5">
+          <span className="bg-surface-tertiary inline-flex items-center gap-1 rounded-full px-3 py-1.5">
             {variant === 'member'
               ? localize('com_ui_upgrade_covered_by', { 0: institution })
               : localize('com_ui_upgrade_your_package', { 0: plan.name })}
@@ -231,7 +231,7 @@ export default function UpgradeDialog() {
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={close}
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-surface-submit px-4 text-sm font-medium text-text-on-status hover:bg-surface-submit-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-ring-primary"
+                className="bg-surface-submit text-text-on-status hover:bg-surface-submit-hover focus-visible:ring-ring-primary inline-flex h-10 items-center justify-center gap-2 rounded-lg px-4 text-sm font-medium focus:outline-none focus-visible:ring-2"
               >
                 {localize(
                   variant === 'pro' ? 'com_ui_upgrade_to_plus' : 'com_ui_upgrade_see_packages',
@@ -244,7 +244,7 @@ export default function UpgradeDialog() {
           )}
         </div>
         {upgradeUrl != null && (
-          <p className="-mt-1.5 text-xs leading-relaxed text-text-secondary">
+          <p className="text-text-secondary -mt-1.5 text-xs leading-relaxed">
             {localize('com_ui_upgrade_note')}
           </p>
         )}

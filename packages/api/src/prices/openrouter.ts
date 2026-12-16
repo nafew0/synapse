@@ -121,7 +121,7 @@ export function parseCatalog(body: { data?: RawModel[] }, kind: PriceKind): Cata
   });
 }
 
-export type FetchLike = (
+export type PriceFetch = (
   url: string,
   init?: { signal?: AbortSignal },
 ) => Promise<{
@@ -132,7 +132,7 @@ export type FetchLike = (
 
 export interface CatalogOptions {
   baseUrl?: string;
-  fetchImpl?: FetchLike;
+  fetchImpl?: PriceFetch;
   timeoutMs?: number;
 }
 
@@ -143,7 +143,7 @@ export async function fetchCatalog(
 ): Promise<CatalogModel[]> {
   const {
     baseUrl = OPENROUTER_API,
-    fetchImpl = fetch as FetchLike,
+    fetchImpl = fetch as PriceFetch,
     timeoutMs = FETCH_TIMEOUT_MS,
   } = options;
   const response = await fetchImpl(`${baseUrl}/${path}`, {

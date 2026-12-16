@@ -1,5 +1,7 @@
 import { Schema } from 'mongoose';
 import type { IGroup } from '~/types';
+import { applySearchTokens } from '~/models/plugins/searchTokens';
+import { GROUP_SEARCH_TOKEN_FIELDS } from '~/utils/search';
 import { MANAGED_GROUP_KINDS } from '~/types';
 
 const groupSchema: Schema<IGroup> = new Schema<IGroup>(
@@ -70,5 +72,6 @@ groupSchema.index(
     partialFilterExpression: { managedKind: 'tenant_all_active_members' },
   },
 );
+applySearchTokens(groupSchema, GROUP_SEARCH_TOKEN_FIELDS);
 
 export default groupSchema;

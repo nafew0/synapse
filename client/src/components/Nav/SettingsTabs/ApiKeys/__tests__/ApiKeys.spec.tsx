@@ -61,6 +61,16 @@ describe('ApiKeys', () => {
     expect(getByText('Connect your agents to external apps')).toBeInTheDocument();
   });
 
+  it('does not open the info hover card when the dialog opens', () => {
+    const { queryByText } = openManageDialog();
+    expect(queryByText(/API keys let external apps and tools/)).not.toBeInTheDocument();
+  });
+
+  it('moves initial focus to the dialog content instead of the info trigger', () => {
+    const { getByRole } = openManageDialog();
+    expect(document.activeElement).toBe(getByRole('dialog'));
+  });
+
   it('opens the create dialog from within the management dialog', () => {
     const { getAllByRole, getByRole } = openManageDialog();
     fireEvent.click(getAllByRole('button', { name: 'Create API Key' })[0]);
@@ -95,5 +105,14 @@ describe('ApiKeys', () => {
     fireEvent.click(getAllByRole('button', { name: 'Create API Key' })[0]);
     fireEvent.click(getByRole('button', { name: 'Cancel' }));
     expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('constrains dialog grid track and lets footer actions wrap on narrow viewports', () => {
+    const { getByRole, getAllByRole } = openManageDialog();
+    const dialog = getByRole('dialog');
+    expect(dialog).toHaveClass('grid-cols-1');
+    const footerCreateButton = getAllByRole('button', { name: 'Create API Key' }).slice(-1)[0];
+    expect(footerCreateButton).toHaveClass('max-w-full', 'whitespace-normal', 'h-auto');
+    expect(footerCreateButton.parentElement).toHaveClass('flex-wrap', 'min-w-0');
   });
 });

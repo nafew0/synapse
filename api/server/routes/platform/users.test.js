@@ -26,6 +26,11 @@ jest.mock('~/db/models', () => ({
   },
 }));
 
+/* The model registry is mocked above; the method layer builds scheduling holds at import. */
+jest.mock('~/models', () => ({
+  getUserById: jest.fn(),
+  getPlatformAdminForUser: jest.fn(async () => null),
+}));
 jest.mock('~/server/services/AuthService', () => ({
   resendUserVerificationEmail: (...args) => mockResendUserVerificationEmail(...args),
 }));

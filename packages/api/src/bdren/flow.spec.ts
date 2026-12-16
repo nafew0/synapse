@@ -324,7 +324,11 @@ describe('webhook', () => {
       now,
     });
     const server = express();
-    server.post('/hook', express.raw({ type: () => true, limit: '256kb' }), handler);
+    server.post(
+      '/hook',
+      express.raw({ type: () => true, limit: '256kb' }),
+      (req, res) => void handler(req, res),
+    );
     app = await new Promise<http.Server>((resolve) => {
       const listener = server.listen(0, '127.0.0.1', () => resolve(listener));
     });
@@ -383,7 +387,7 @@ describe('webhook', () => {
       findSubject: async () => null,
     });
     const server = express();
-    server.post('/hook', express.raw({ type: () => true }), handler);
+    server.post('/hook', express.raw({ type: () => true }), (req, res) => void handler(req, res));
     const listener = await new Promise<http.Server>((resolve) => {
       const l = server.listen(0, '127.0.0.1', () => resolve(l));
     });

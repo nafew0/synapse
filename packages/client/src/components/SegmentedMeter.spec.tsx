@@ -1,11 +1,12 @@
 import '@testing-library/jest-dom';
+import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { render, screen } from '@testing-library/react';
-import type { ThemeDefinition } from '../theme/types';
+import { resolveTheme, validateThemeDefinition, THEME_VERSION } from 'librechat-data-provider';
+import type { ThemeDefinition } from 'librechat-data-provider';
 import type { MeterSegment } from './SegmentedMeter';
-import { resolveTheme, validateThemeDefinition, THEME_VERSION } from '../theme/registry';
 import { applyResolvedTheme, clearAppliedTheme } from '../theme/utils/applyTheme';
 import { SegmentedMeter, MeterSwatch, SERIES_SLOT_COUNT } from './SegmentedMeter';
-import { createTailwindColors } from '../theme/utils/createTailwindColors';
 
 const segments: MeterSegment[] = [
   { id: 'a', value: 500, slot: 1, outlined: true },
@@ -23,7 +24,7 @@ const children = () => Array.from(screen.getByTestId('meter').children) as HTMLE
 const sizing = (el: HTMLElement): { fraction: number; gapShare: number } => {
   const width = el.style.width;
   const fraction = Number(/([\d.]+)%/.exec(width)?.[1]) / 100;
-  const gapShare = Number(/-\s*([\d.]+)px/.exec(width)?.[1] ?? 0);
+  const gapShare = Number(/-\s*([\d.]+)rem/.exec(width)?.[1] ?? 0);
   return { fraction, gapShare };
 };
 
@@ -38,17 +39,17 @@ describe('SegmentedMeter', () => {
   it('takes the gaps out of the fill, not out of the free track', () => {
     renderMeter();
 
-    /** Three segments touch across two 2px gaps. Each gives up its share of that
-     *  4px, so fills + gaps span exactly the 76% that is actually used — a bar
-     *  reading three-quarters full means three-quarters of the window is gone. */
+    /** Three segments touch across two 0.125rem gaps. Each gives up its share of
+     *  that 0.25rem, so fills + gaps span exactly the 76% that is actually used:
+     *  a bar reading three-quarters full means three-quarters of the window is gone. */
     const parts = children().map(sizing);
     const filled = parts.reduce((sum, part) => sum + part.fraction, 0);
     const surrendered = parts.reduce((sum, part) => sum + part.gapShare, 0);
 
     /** Shares are rounded to 3dp on the way into the declaration. */
     expect(filled).toBeCloseTo(0.76, 5);
-    expect(surrendered).toBeCloseTo(4, 2);
-    parts.forEach((part) => expect(part.gapShare).toBeCloseTo((4 * part.fraction) / filled, 2));
+    expect(surrendered).toBeCloseTo(0.25, 2);
+    parts.forEach((part) => expect(part.gapShare).toBeCloseTo((0.25 * part.fraction) / filled, 2));
   });
 
   it('reserves no gap share for a lone segment', () => {
@@ -60,7 +61,7 @@ describe('SegmentedMeter', () => {
   it('floors every rendered segment so a present category cannot vanish', () => {
     renderMeter({ segments: [{ id: 'tiny', value: 1, slot: 3 }], max: 1_000_000 });
 
-    expect(children()[0].style.minWidth).toBe('2px');
+    expect(children()[0].style.minWidth).toBe('0.125rem');
   });
 
   it('drops segments that contribute nothing', () => {
@@ -91,17 +92,19 @@ describe('SegmentedMeter', () => {
     expect(children()[1].className).not.toContain('ring-series');
   });
 
-  it('hatches without changing the slot, and reads the stripe from the theme', () => {
-    renderMeter();
+  it('recedes every segment but the highlighted one', () => {
+    renderMeter({ highlightId: 'a' });
 
-    const [, solid, hatched] = children();
+    expect(children()[0].className).not.toContain('opacity-40');
+    children()
+      .slice(1)
+      .forEach((child) => expect(child).toHaveClass('opacity-40'));
+  });
 
-    expect(hatched).toHaveClass('bg-series-2');
-    expect(solid.style.backgroundImage).toBe('');
-    expect(hatched.style.backgroundImage).toContain('repeating-linear-gradient');
-    expect(hatched.style.backgroundImage).toContain('var(--surface-tertiary)');
-    /** A literal colour here would not follow a theme swap. */
-    expect(hatched.style.backgroundImage).not.toMatch(/#[0-9a-f]{3,8}/i);
+  it('recedes all segments when none matches the highlight', () => {
+    renderMeter({ highlightId: 'nonexistent' });
+
+    children().forEach((child) => expect(child).toHaveClass('opacity-40'));
   });
 
   it('wraps slots past the end of the scale instead of rendering untinted', () => {
@@ -124,29 +127,22 @@ describe('SegmentedMeter', () => {
     expect(meter).toHaveAttribute('aria-valuenow', '75');
     children().forEach((child) => expect(child).toHaveAttribute('aria-hidden', 'true'));
   });
-});
 
-describe('MeterSwatch', () => {
-  it('paints the same treatment as the segment it keys', () => {
-    render(
-      <>
-        <MeterSwatch segment={{ slot: 1, outlined: true }} data-testid="outlined" />
-        <MeterSwatch segment={{ slot: 2, hatched: true }} data-testid="hatched" />
-        <MeterSwatch segment={{ slot: 3 }} data-testid="plain" />
-      </>,
-    );
+  it('transitions only compositor-friendly opacity and honors reduced motion', () => {
+    renderMeter();
 
-    expect(screen.getByTestId('outlined')).toHaveClass('bg-series-1/25', 'ring-series-1');
-    expect(screen.getByTestId('hatched')).toHaveClass('bg-series-2');
-    expect(screen.getByTestId('hatched').style.backgroundImage).toContain(
-      'var(--surface-tertiary)',
-    );
-    expect(screen.getByTestId('plain')).toHaveClass('bg-series-3');
-    expect(screen.getByTestId('plain').style.backgroundImage).toBe('');
+    children().forEach((child) => {
+      expect(child).toHaveClass(
+        'transition-opacity',
+        'duration-150',
+        'motion-reduce:transition-none',
+      );
+      expect(child).not.toHaveClass('transition-[width,opacity]');
+    });
   });
 });
 
-/** CLAUDE.md requires a deliberately different reference theme, to prove the
+/** AGENTS.md requires a deliberately different reference theme, to prove the
  *  component follows theme data rather than the bundled LibreChat values. */
 const referenceTheme: ThemeDefinition = {
   version: THEME_VERSION,
@@ -201,7 +197,7 @@ describe('reference theme', () => {
     expect(markup).not.toMatch(/#[0-9a-f]{3,8}\b/i);
     expect(markup).not.toMatch(/\brgba?\((?!var\()/);
 
-    const colours = createTailwindColors();
+    const tokens = readFileSync(join(__dirname, '../theme/tokens.css'), 'utf8');
     const meter = screen.getByTestId('meter');
     const slotOf = (el: Element) => /\bbg-series-(\d)\b/.exec(el.className)?.[1];
 
@@ -209,7 +205,7 @@ describe('reference theme', () => {
       const slot = slotOf(el) ?? /\bbg-series-(\d)\/25\b/.exec(el.className)?.[1];
       expect(slot).toBeDefined();
       /** The utility the mark wears resolves to the variable the theme just set. */
-      expect(colours[`series-${slot}`]).toBe(`rgb(var(--series-${slot}) / <alpha-value>)`);
+      expect(tokens).toContain(`--color-series-${slot}: rgb(var(--series-${slot}));`);
     });
   });
 });

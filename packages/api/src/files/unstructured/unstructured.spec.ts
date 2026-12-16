@@ -1,8 +1,8 @@
 import http from 'http';
 import { PDFDocument } from 'pdf-lib';
 import type { AddressInfo } from 'net';
-import type { DocumentFile, DocumentReadDeps, DocumentReading } from './tool';
-import type { UnstructuredElement } from './types';
+import type { UnstructuredElement, DocumentFile } from './types';
+import type { DocumentReadDeps, DocumentReading } from './tool';
 import type { LayoutResult } from './layout';
 import { buildDocumentReadContext, createDocumentReadTool, isDocumentOcrAllowed } from './tool';
 import { createLimiter, createUnstructuredClient } from './client';

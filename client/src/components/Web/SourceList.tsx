@@ -33,7 +33,7 @@ export function SourceFaviconStack({ sources }: { sources: SourceLink[] }) {
         <div
           key={source.link}
           className={cn(
-            'relative flex items-center justify-center rounded-full border border-border-medium bg-surface-secondary',
+            'border-border-medium bg-surface-secondary relative flex items-center justify-center rounded-full border',
             'h-[22px] w-[22px]',
             i > 0 && '-ml-2.5',
           )}
@@ -49,7 +49,7 @@ export function SourceFaviconStack({ sources }: { sources: SourceLink[] }) {
 /** Bordered list of linked sources: favicon, title and domain per row. */
 export function SourceList({ sources }: { sources: SourceLink[] }) {
   return (
-    <div className="my-2 max-h-[280px] overflow-y-auto rounded-lg border border-border-light">
+    <div className="border-border-light my-2 max-h-[280px] overflow-y-auto rounded-lg border">
       {sources.map((source, i) => {
         const domain = getCleanDomain(source.link);
         return (
@@ -59,15 +59,15 @@ export function SourceList({ sources }: { sources: SourceLink[] }) {
             target="_blank"
             rel="noopener noreferrer"
             className={cn(
-              'flex items-center gap-2.5 px-3 py-2 transition-colors hover:bg-surface-hover',
-              i > 0 && 'border-t border-border-light',
+              'hover:bg-surface-hover flex items-center gap-2.5 px-3 py-2 transition-colors',
+              i > 0 && 'border-border-light border-t',
             )}
           >
             <FaviconImage domain={domain} className="size-4 shrink-0 rounded-sm" />
-            <span className="min-w-0 flex-1 truncate text-xs font-medium text-text-primary">
+            <span className="text-text-primary min-w-0 flex-1 truncate text-xs font-medium">
               {source.title || domain}
             </span>
-            <span className="shrink-0 text-[11px] text-text-secondary">{domain}</span>
+            <span className="text-2xs text-text-secondary shrink-0">{domain}</span>
           </a>
         );
       })}

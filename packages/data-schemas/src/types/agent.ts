@@ -2,14 +2,24 @@ import { Document, Types } from 'mongoose';
 import type {
   GraphEdge,
   MemoryScope,
+  SkillsScope,
   AgentToolOptions,
   AgentToolResources,
   AgentSubagentsConfig,
+  AgentGitIdentity,
+  AgentInstructionsPrompt,
+  SdkRuntimeBinding,
 } from 'librechat-data-provider';
 
 export interface ISupportContact {
   name?: string;
   email?: string;
+}
+
+export interface AgentMCPGrant {
+  name: string;
+  source: 'user' | 'config';
+  dbId?: string;
 }
 
 export interface IAgent extends Omit<Document, 'model'> {
@@ -22,6 +32,7 @@ export interface IAgent extends Omit<Document, 'model'> {
     source: string;
   };
   provider: string;
+  sdk_runtime?: SdkRuntimeBinding | null;
   model: string;
   /** Capabilities explicitly enabled for this agent by the global catalog. */
   capabilities?: string[];
@@ -37,14 +48,25 @@ export interface IAgent extends Omit<Document, 'model'> {
   tools?: string[];
   skills?: string[];
   skills_enabled?: boolean;
+  skill_authoring_enabled?: boolean;
+  skills_scope?: SkillsScope;
   tool_kwargs?: Array<unknown>;
   actions?: string[];
   author: Types.ObjectId;
   authorName?: string;
   hide_sequential_outputs?: boolean;
   end_after_tools?: boolean;
+  text_only?: boolean;
   stateful_code_sessions?: boolean;
   stateful_code_environment?: 'user' | 'agent-user' | 'conversation';
+  code_environment_id?: string;
+  code_environment_ids?: string[];
+  code_workspace_id?: string;
+  code_additional_workspace_ids?: string[];
+  repositoryInstructions?: 'prefer' | 'defer' | 'off';
+  git_identity?: AgentGitIdentity | null;
+  /** Replaces inline instructions with a linked prompt group revision. */
+  instructionsPrompt?: AgentInstructionsPrompt | null;
   /** @deprecated Use edges instead */
   agent_ids?: string[];
   edges?: GraphEdge[];
@@ -56,6 +78,7 @@ export interface IAgent extends Omit<Document, 'model'> {
   is_promoted?: boolean;
   /** MCP server names extracted from tools for efficient querying */
   mcpServerNames?: string[];
+  mcpServerGrants?: AgentMCPGrant[];
   /** Per-tool configuration (defer_loading, allowed_callers, run_in_background, describe_intent) */
   tool_options?: AgentToolOptions;
   /** Subagent spawning configuration — isolated-context child agents. */
@@ -64,5 +87,9 @@ export interface IAgent extends Omit<Document, 'model'> {
   memory_scope?: MemoryScope;
   /** The person who owned this before they left the institution and it stayed. */
   transferredFrom?: Types.ObjectId | null;
+  /** Internal popularity counter; unselected unless a query asks for it, and never returned. */
+  favoriteCount?: number;
+  /** When the counter last rose; unselected, and never returned. */
+  favoriteRaisedAt?: Date;
   tenantId?: string;
 }

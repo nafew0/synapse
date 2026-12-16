@@ -5,9 +5,9 @@ const { ErrorTypes, FileSources } = require('librechat-data-provider');
 const { INSTITUTION_ADMIN_ROLE } = require('@librechat/data-schemas');
 const {
   findUser,
-  createUser,
-  updateUser,
+  updateProviderUser: updateUser,
   findRolesByNames,
+  createUserIfAbsent,
   getRoleByName,
   createRoleByName,
   grantCapability,
@@ -15,6 +15,7 @@ const {
 const {
   getOpenIdProxyDispatcher,
   resolveAppConfigForUser,
+  isEmailDomainAllowed,
   getOpenIdIssuer,
   isEnabled,
 } = require('@librechat/api');
@@ -118,22 +119,27 @@ jest.mock('~/server/services/bdrenAllowance', () => ({
 /** Activation answers with the user as last saved (created or updated), now active, as the real service does. */
 jest.mock('~/server/services/institutionMembers', () => ({
   activateProvisionedMember: jest.fn(async ({ tenantId }) => {
-    const { createUser, updateUser } = require('~/models');
-    const saves = [createUser, updateUser].flatMap((fn) =>
-      fn.mock.results.map((result, i) => ({ order: fn.mock.invocationCallOrder[i], result })),
+    const { createUserIfAbsent, updateProviderUser } = require('~/models');
+    const saves = [
+      [createUserIfAbsent, (saved) => saved.value],
+      [updateProviderUser, (saved) => saved],
+    ].flatMap(([fn, read]) =>
+      fn.mock.results.map((result, i) => ({ order: fn.mock.invocationCallOrder[i], result, read })),
     );
     const last = saves.sort((x, y) => y.order - x.order)[0];
-    return { ...(await last.result.value), tenantId, membershipStatus: 'active' };
+    return { ...last.read(await last.result.value), tenantId, membershipStatus: 'active' };
   }),
 }));
 jest.mock('~/models', () => ({
   findUser: jest.fn(),
-  createUser: jest.fn(),
-  updateUser: jest.fn(),
+  createUserIfAbsent: jest.fn(),
+  updateProviderUser: jest.fn(),
   findRolesByNames: jest.fn(),
   getRoleByName: jest.fn(),
   createRoleByName: jest.fn(),
   grantCapability: jest.fn(),
+  findBalanceByUser: jest.fn(),
+  recordAuditEntry: jest.fn(),
 }));
 jest.mock('@librechat/data-schemas', () => ({
   ...jest.requireActual('@librechat/data-schemas'),
@@ -251,6 +257,9 @@ describe('setupOpenId', () => {
     // Clear previous mock calls and reset implementations
     jest.clearAllMocks();
     isEnabled.mockImplementation(jest.requireActual('@librechat/api').isEnabled);
+    isEmailDomainAllowed.mockReset().mockReturnValue(true);
+    resolveAppConfigForUser.mockReset().mockResolvedValue({});
+    getAppConfig.mockReset().mockResolvedValue({});
     require('~/cache/getLogStores').mockImplementation(() => ({
       get: jest.fn(),
       set: jest.fn(),
@@ -279,6 +288,7 @@ describe('setupOpenId', () => {
     delete process.env.OPENID_NAME_CLAIM;
     delete process.env.OPENID_EMAIL_CLAIM;
     delete process.env.OPENID_AUDIENCE;
+    delete process.env.OPENID_ROLE_TOKEN_AUDIENCE;
     delete process.env.OPENID_AVATAR_AUTHORIZED_ORIGINS;
     delete process.env.PROXY;
     delete process.env.OPENID_USE_PKCE;
@@ -294,15 +304,16 @@ describe('setupOpenId', () => {
 
     // Default jwtDecode mock returns a token that includes the required role.
     jwtDecode.mockReturnValue({
+      aud: 'fake_client_id',
       roles: ['requiredRole'],
       permissions: ['admin'],
     });
 
-    // By default, assume that no user is found, so createUser will be called
+    // By default, assume that no user is found, so createUserIfAbsent will be called
     findUser.mockResolvedValue(null);
-    createUser.mockImplementation(async (userData) => {
+    createUserIfAbsent.mockImplementation(async (userData) => {
       // simulate created user with an _id property
-      return { _id: 'newUserId', ...userData };
+      return { ok: true, value: { _id: 'newUserId', ...userData } };
     });
     updateUser.mockImplementation(async (id, userData) => {
       return { _id: id, ...userData };
@@ -457,7 +468,7 @@ describe('setupOpenId', () => {
     expect(getOpenIdIssuer.mock.calls[0][1]).toEqual(
       expect.objectContaining({ issuer: 'https://fake-issuer.com' }),
     );
-    expect(createUser).toHaveBeenCalledWith(
+    expect(createUserIfAbsent).toHaveBeenCalledWith(
       expect.objectContaining({
         provider: 'openid',
         openidId: userinfo.sub,
@@ -467,8 +478,6 @@ describe('setupOpenId', () => {
         name: `${userinfo.given_name} ${userinfo.family_name}`,
       }),
       { enabled: false },
-      true,
-      true,
     );
   });
 
@@ -484,11 +493,9 @@ describe('setupOpenId', () => {
 
     // Assert
     expect(user.username).toBe(expectUsername);
-    expect(createUser).toHaveBeenCalledWith(
+    expect(createUserIfAbsent).toHaveBeenCalledWith(
       expect.objectContaining({ username: expectUsername }),
       { enabled: false },
-      true,
-      true,
     );
   });
 
@@ -504,11 +511,9 @@ describe('setupOpenId', () => {
 
     // Assert
     expect(user.username).toBe(expectUsername);
-    expect(createUser).toHaveBeenCalledWith(
+    expect(createUserIfAbsent).toHaveBeenCalledWith(
       expect.objectContaining({ username: expectUsername }),
       { enabled: false },
-      true,
-      true,
     );
   });
 
@@ -522,11 +527,9 @@ describe('setupOpenId', () => {
 
     // Assert – username should equal the sub (converted as-is)
     expect(user.username).toBe(userinfo.sub);
-    expect(createUser).toHaveBeenCalledWith(
+    expect(createUserIfAbsent).toHaveBeenCalledWith(
       expect.objectContaining({ username: userinfo.sub }),
       { enabled: false },
-      true,
-      true,
     );
   });
 
@@ -586,6 +589,7 @@ describe('setupOpenId', () => {
         username: userinfo.preferred_username,
         name: `${userinfo.given_name} ${userinfo.family_name}`,
       }),
+      { role: null },
     );
   });
 
@@ -612,7 +616,7 @@ describe('setupOpenId', () => {
     // Assert – verify that the strategy rejects login
     expect(result.user).toBe(false);
     expect(result.details.message).toBe(ErrorTypes.AUTH_FAILED);
-    expect(createUser).not.toHaveBeenCalled();
+    expect(createUserIfAbsent).not.toHaveBeenCalled();
     expect(updateUser).not.toHaveBeenCalled();
   });
 
@@ -639,8 +643,109 @@ describe('setupOpenId', () => {
 
     expect(result.user).toBe(false);
     expect(result.details.message).toBe(ErrorTypes.AUTH_FAILED);
-    expect(createUser).not.toHaveBeenCalled();
+    expect(createUserIfAbsent).not.toHaveBeenCalled();
     expect(updateUser).not.toHaveBeenCalled();
+  });
+
+  describe('concurrent first login', () => {
+    const raceCreateWith = (existingUser) => {
+      let created = false;
+      const matches = (query) =>
+        Object.entries(query).every(([field, value]) => existingUser[field] === value);
+      findUser.mockImplementation(async (query) =>
+        created && matches(query) ? existingUser : null,
+      );
+      createUserIfAbsent.mockImplementation(async () => {
+        created = true;
+        return { ok: false, error: { code: 'user_exists' } };
+      });
+    };
+
+    it('continues as the user the other request created', async () => {
+      raceCreateWith({
+        _id: 'winnerUserId',
+        provider: 'openid',
+        openidId: tokenset.claims().sub,
+        openidIssuer: 'https://fake-issuer.com',
+        email: tokenset.claims().email,
+        username: 'testusername',
+        name: 'First Last',
+      });
+
+      const { user } = await validate(tokenset);
+
+      expect(createUserIfAbsent).toHaveBeenCalledTimes(1);
+      expect(updateUser).toHaveBeenCalledWith(
+        'winnerUserId',
+        expect.objectContaining({ openidId: tokenset.claims().sub }),
+        { role: null },
+      );
+      expect(user).toEqual(
+        expect.objectContaining({ _id: 'winnerUserId', email: tokenset.claims().email }),
+      );
+    });
+
+    it("writes this callback's claims over the ones the other request stored", async () => {
+      raceCreateWith({
+        _id: 'winnerUserId',
+        provider: 'openid',
+        openidId: tokenset.claims().sub,
+        openidIssuer: 'https://fake-issuer.com',
+        email: 'old@example.com',
+        emailVerified: false,
+        username: 'old-username',
+        name: 'Old Name',
+      });
+
+      await validate(tokenset);
+
+      expect(updateUser).toHaveBeenCalledWith(
+        'winnerUserId',
+        expect.objectContaining({
+          email: tokenset.claims().email,
+          emailVerified: true,
+          username: tokenset.claims().preferred_username,
+          name: `${tokenset.claims().given_name} ${tokenset.claims().family_name}`,
+        }),
+        { role: null },
+      );
+    });
+
+    it('fails the login while the account it found has no start balance yet', async () => {
+      const { findBalanceByUser } = require('~/models');
+      const { getBalanceConfig } = require('@librechat/api');
+      getBalanceConfig.mockReturnValue({ enabled: true, startBalance: 500 });
+      findBalanceByUser.mockResolvedValue(null);
+      raceCreateWith({
+        _id: 'winnerUserId',
+        provider: 'openid',
+        openidId: tokenset.claims().sub,
+        openidIssuer: 'https://fake-issuer.com',
+        email: tokenset.claims().email,
+      });
+
+      const result = await validate(tokenset);
+
+      expect(findBalanceByUser).toHaveBeenCalledWith('winnerUserId');
+      expect(result.user).toBe(false);
+      expect(result.details.message).toBe(ErrorTypes.AUTH_FAILED);
+      expect(updateUser).not.toHaveBeenCalled();
+      getBalanceConfig.mockReturnValue({ enabled: false });
+    });
+
+    it('fails the login when another provider took the email in the meantime', async () => {
+      raceCreateWith({
+        _id: 'localUserId',
+        provider: 'local',
+        email: tokenset.claims().email,
+      });
+
+      const result = await validate(tokenset);
+
+      expect(result.user).toBe(false);
+      expect(result.details.message).toBe(ErrorTypes.AUTH_FAILED);
+      expect(updateUser).not.toHaveBeenCalled();
+    });
   });
 
   it('should enforce the required role and reject login if missing', async () => {
@@ -687,7 +792,7 @@ describe('setupOpenId', () => {
 
     // Assert – login succeeds when required role is present after splitting
     expect(user).toBeTruthy();
-    expect(createUser).toHaveBeenCalled();
+    expect(createUserIfAbsent).toHaveBeenCalled();
   });
 
   it('should allow login when roles claim is a comma-separated string containing the required role', async () => {
@@ -701,7 +806,7 @@ describe('setupOpenId', () => {
 
     // Assert – login succeeds when required role is present after splitting
     expect(user).toBeTruthy();
-    expect(createUser).toHaveBeenCalled();
+    expect(createUserIfAbsent).toHaveBeenCalled();
   });
 
   it('should allow login when roles claim is a mixed comma-and-space-separated string containing the required role', async () => {
@@ -715,7 +820,7 @@ describe('setupOpenId', () => {
 
     // Assert – login succeeds when required role is present after splitting
     expect(user).toBeTruthy();
-    expect(createUser).toHaveBeenCalled();
+    expect(createUserIfAbsent).toHaveBeenCalled();
   });
 
   it('should reject login when roles claim is a space-separated string that does not contain the required role', async () => {
@@ -747,7 +852,7 @@ describe('setupOpenId', () => {
     expect(user).toBeTruthy();
     expect(user.email).toBe(tokenset.claims().email);
     expect(user.username).toBe(tokenset.claims().preferred_username);
-    expect(createUser).toHaveBeenCalled();
+    expect(createUserIfAbsent).toHaveBeenCalled();
   });
 
   it('should allow login when required role is found in userinfo claims', async () => {
@@ -856,7 +961,10 @@ describe('setupOpenId', () => {
     );
 
     it.each([
-      ['token kind is not id', { kind: 'access', path: 'groups', decoded: { hasgroups: true } }],
+      [
+        'token kind is not id',
+        { kind: 'access', path: 'groups', decoded: { aud: 'fake_client_id', hasgroups: true } },
+      ],
       ['parameter path is not groups', { kind: 'id', path: 'roles', decoded: { hasgroups: true } }],
       ['decoded token is falsy', { kind: 'id', path: 'groups', decoded: null }],
       [
@@ -1175,10 +1283,12 @@ describe('setupOpenId', () => {
 
       // First call: cache miss → OBO exchange → cache set
       await validate(tokenset);
+      /** The entry expires 30s (OPENID_EXPIRY_BUFFER_SECONDS) before the credential it holds, so a
+       *  token served from cache cannot expire in transit and 401 downstream. */
       expect(mockSet).toHaveBeenCalledWith(
         '1234:overage',
         { access_token: 'exchanged_graph_token' },
-        3600000,
+        3570000,
       );
       expect(openidClient.genericGrantRequest).toHaveBeenCalledTimes(1);
 
@@ -1238,7 +1348,7 @@ describe('setupOpenId', () => {
       const { user } = await validate(tokenset);
 
       expect(user).toBeTruthy();
-      expect(user.role).toBeUndefined();
+      expect(user.role).toBe('USER');
     });
 
     it('reuses already-resolved overage groups for admin role check (no duplicate Graph call)', async () => {
@@ -1329,7 +1439,7 @@ describe('setupOpenId', () => {
 
       // No Graph call since admin uses access token (not id)
       expect(undici.fetch).not.toHaveBeenCalled();
-      expect(user.role).toBeUndefined();
+      expect(user.role).toBe('USER');
     });
 
     it('resolves admin via Graph independently when OPENID_REQUIRED_ROLE is not configured', async () => {
@@ -1373,7 +1483,7 @@ describe('setupOpenId', () => {
 
       const { user } = await validate(tokenset);
       expect(user).toBeTruthy();
-      expect(user.role).toBeUndefined();
+      expect(user.role).toBe('USER');
     });
 
     it('denies login and logs error when OBO exchange throws', async () => {
@@ -1480,7 +1590,8 @@ describe('setupOpenId', () => {
 
   it('should save CloudFront IdP avatars under the shared avatar prefix', async () => {
     const { getStrategyFunctions } = require('~/server/services/Files/strategies');
-    getAppConfig.mockResolvedValueOnce({ fileStrategy: mockCloudfrontFileSource });
+    getAppConfig.mockResolvedValue({ fileStrategy: mockCloudfrontFileSource });
+    resolveAppConfigForUser.mockResolvedValue({ fileStrategy: mockCloudfrontFileSource });
 
     const { user } = await validate(tokenset);
     const strategyResult =
@@ -1662,8 +1773,8 @@ describe('setupOpenId', () => {
     // Act
     const { user } = await validate(tokenset);
 
-    // Assert – verify that the user role is not defined
-    expect(user.role).toBeUndefined();
+    // Assert – the user keeps the USER role it was created with
+    expect(user.role).toBe('USER');
   });
 
   describe('OpenID role sync', () => {
@@ -1687,6 +1798,7 @@ describe('setupOpenId', () => {
       expect(updateUser).toHaveBeenCalledWith(
         'newUserId',
         expect.objectContaining({ role: 'STANDARD-USER' }),
+        { role: 'USER' },
       );
     });
 
@@ -1699,7 +1811,7 @@ describe('setupOpenId', () => {
 
       const { user } = await validate(tokenset);
 
-      expect(user.role).toBeUndefined();
+      expect(user.role).toBe('USER');
       expect(findRolesByNames).not.toHaveBeenCalled();
     });
 
@@ -1771,6 +1883,7 @@ describe('setupOpenId', () => {
       expect(updateUser).toHaveBeenCalledWith(
         'newUserId',
         expect.objectContaining({ role: 'USER' }),
+        { role: 'USER' },
       );
     });
 
@@ -1788,6 +1901,7 @@ describe('setupOpenId', () => {
       expect(updateUser).toHaveBeenCalledWith(
         'newUserId',
         expect.objectContaining({ role: 'USER' }),
+        { role: 'USER' },
       );
     });
 
@@ -1804,6 +1918,28 @@ describe('setupOpenId', () => {
 
       await expect(validate(tokenset)).rejects.toThrow(
         'OpenID role sync configured roles do not exist: STANDARD-USER',
+      );
+    });
+
+    it('rejects login and puts the role back when the synced role is deleted during the login', async () => {
+      /** The configured roles exist when sync validates them; the role is gone once written. */
+      findRolesByNames
+        .mockImplementationOnce(async (roleNames) =>
+          roleNames.map((roleName) => ({ name: roleName })),
+        )
+        .mockResolvedValueOnce([]);
+      jwtDecode.mockReturnValue({
+        roles: ['requiredRole', 'STANDARD-USER'],
+        permissions: ['not-admin'],
+      });
+
+      await expect(validate(tokenset)).rejects.toThrow(
+        'OpenID role sync configured roles do not exist: STANDARD-USER',
+      );
+      expect(updateUser).toHaveBeenLastCalledWith(
+        'newUserId',
+        { role: 'USER', roleToken: expect.any(String) },
+        { role: 'STANDARD-USER', roleToken: expect.any(String) },
       );
     });
 
@@ -1835,6 +1971,7 @@ describe('setupOpenId', () => {
       expect(updateUser).toHaveBeenCalledWith(
         existingAdminUser._id,
         expect.objectContaining({ role: 'STANDARD-USER' }),
+        { role: INSTITUTION_ADMIN_ROLE },
       );
     });
 
@@ -1904,6 +2041,43 @@ describe('setupOpenId', () => {
 
       expect(user).toBe(false);
       expect(details).toEqual({ message: 'Email domain not allowed' });
+    });
+
+    it('re-enforces login policy after role sync changes the role of a user without a tenant', async () => {
+      const existingUser = {
+        _id: 'existingDeploymentUserId',
+        provider: 'openid',
+        email: tokenset.claims().email,
+        openidId: tokenset.claims().sub,
+        username: 'deploymentuser',
+        name: 'Deployment User',
+        role: 'USER',
+      };
+      findUser.mockImplementation(async (query) => {
+        if (query.openidId === tokenset.claims().sub || query.email === tokenset.claims().email) {
+          return existingUser;
+        }
+        return null;
+      });
+      jwtDecode.mockReturnValue({
+        roles: ['requiredRole', 'BASIC-USER'],
+        permissions: ['not-admin'],
+      });
+      isEmailDomainAllowed.mockImplementation(
+        jest.requireActual('@librechat/api').isEmailDomainAllowed,
+      );
+      resolveAppConfigForUser.mockImplementation(async (_getAppConfig, user) =>
+        user.role === 'BASIC-USER' ? { registration: { allowedDomains: ['restricted.com'] } } : {},
+      );
+
+      const { user, details } = await validate(tokenset);
+
+      expect(user).toBe(false);
+      expect(details).toEqual({ message: 'Email domain not allowed' });
+      expect(resolveAppConfigForUser).toHaveBeenLastCalledWith(
+        getAppConfig,
+        expect.objectContaining({ _id: 'existingDeploymentUserId', role: 'BASIC-USER' }),
+      );
     });
 
     it('reuses required-role overage groups for role sync', async () => {
@@ -1993,10 +2167,50 @@ describe('setupOpenId', () => {
       expect.objectContaining({
         role: 'USER',
       }),
+      { role: INSTITUTION_ADMIN_ROLE },
     );
     expect(logger.info).toHaveBeenCalledWith(
       expect.stringContaining('demoted from institution admin - role no longer present in token'),
     );
+  });
+
+  it('does not audit a demotion a concurrent login already wrote', async () => {
+    const { recordAuditEntry } = require('~/models');
+    const existingAdminUser = {
+      _id: 'existingAdminId',
+      provider: 'openid',
+      email: tokenset.claims().email,
+      openidId: tokenset.claims().sub,
+      username: 'adminuser',
+      name: 'Admin User',
+      role: INSTITUTION_ADMIN_ROLE,
+    };
+    /** The other login demoted the account after this one read it. */
+    const stored = { ...existingAdminUser, role: 'USER' };
+    findUser.mockImplementation(async (query) => {
+      if (query._id === existingAdminUser._id) {
+        return stored;
+      }
+      if (query.openidId === tokenset.claims().sub || query.email === tokenset.claims().email) {
+        return existingAdminUser;
+      }
+      return null;
+    });
+    updateUser.mockImplementation(async (id, userData, expectedState) =>
+      expectedState.role === stored.role ? { ...stored, ...userData } : null,
+    );
+    jwtDecode.mockReturnValue({ roles: ['requiredRole'], permissions: ['not-admin'] });
+
+    const { user } = await validate(tokenset);
+
+    expect(user.role).toBe('USER');
+    expect(updateUser).toHaveBeenCalledTimes(2);
+    expect(updateUser).toHaveBeenLastCalledWith(
+      existingAdminUser._id,
+      expect.objectContaining({ role: 'USER' }),
+      { role: 'USER' },
+    );
+    expect(recordAuditEntry).not.toHaveBeenCalled();
   });
 
   it('should NOT demote admin user when admin role env vars are not configured', async () => {
@@ -2040,6 +2254,7 @@ describe('setupOpenId', () => {
       expect.objectContaining({
         role: 'ADMIN',
       }),
+      { role: 'ADMIN' },
     );
   });
 
@@ -2142,6 +2357,7 @@ describe('setupOpenId', () => {
       jwtDecode.mockImplementation((token) => {
         if (token === 'fake_access_token') {
           return {
+            aud: 'fake_client_id',
             realm_access: {
               roles: ['admin', 'user'],
             },
@@ -2241,7 +2457,7 @@ describe('setupOpenId', () => {
 
       const { user } = await validate(tokenset);
 
-      expect(user.role).toBeUndefined();
+      expect(user.role).toBe('USER');
     });
 
     it('should handle array admin role value', async () => {
@@ -2275,7 +2491,7 @@ describe('setupOpenId', () => {
 
       const { user } = await validate(tokenset);
 
-      expect(user.role).toBeUndefined();
+      expect(user.role).toBe('USER');
     });
 
     it('should grant admin when admin role claim is a space-separated string containing the admin role', async () => {
@@ -2315,7 +2531,7 @@ describe('setupOpenId', () => {
       const { user } = await validate(tokenset);
 
       // Assert – admin role is not granted
-      expect(user.role).toBeUndefined();
+      expect(user.role).toBe('USER');
     });
 
     it('should handle nested path with special characters in keys', async () => {
@@ -2456,11 +2672,9 @@ describe('setupOpenId', () => {
       const { user } = await validate({ ...tokenset, claims: () => userinfo });
 
       expect(user.email).toBe('user@corp.example.com');
-      expect(createUser).toHaveBeenCalledWith(
+      expect(createUserIfAbsent).toHaveBeenCalledWith(
         expect.objectContaining({ email: 'user@corp.example.com' }),
         expect.anything(),
-        true,
-        true,
       );
     });
 
@@ -2538,13 +2752,259 @@ describe('setupOpenId', () => {
       expect(resolveAppConfigForUser).toHaveBeenCalledWith(getAppConfig, existingUser);
     });
 
-    it('should use baseConfig for new user without calling resolveAppConfigForUser', async () => {
+    it('should use the pre-auth config for a new user without calling resolveAppConfigForUser', async () => {
       findUser.mockResolvedValue(null);
+      jwtDecode.mockReturnValue({ roles: ['requiredRole'], permissions: ['not-admin'] });
 
       await validate(tokenset);
 
       expect(resolveAppConfigForUser).not.toHaveBeenCalled();
-      expect(getAppConfig).toHaveBeenCalledWith({ baseOnly: true });
+      expect(getAppConfig).toHaveBeenCalledWith({
+        skipRuntimeAugmentation: true,
+        failClosed: true,
+      });
+      expect(getAppConfig).not.toHaveBeenCalledWith({ baseOnly: true });
+    });
+
+    describe('first login under the role its claims assign', () => {
+      const roleConfigRead = (role) => ({ role, skipRuntimeAugmentation: true, failClosed: true });
+
+      /** Resolves configs and email domains for real over `getAppConfig`; `refusedRole`'s list excludes the email. */
+      const refuseDomainIn = (refusedRole) => {
+        const actual = jest.requireActual('@librechat/api');
+        isEmailDomainAllowed.mockImplementation(actual.isEmailDomainAllowed);
+        resolveAppConfigForUser.mockImplementation(actual.resolveAppConfigForUser);
+        getAppConfig.mockImplementation(async (options) =>
+          options?.role === refusedRole
+            ? { registration: { allowedDomains: ['restricted.com'] } }
+            : {},
+        );
+      };
+
+      const enableRoleSync = (role) => {
+        process.env.OPENID_ROLE_SYNC_ENABLED = 'true';
+        process.env.OPENID_ROLE_SYNC_SOURCE = 'id';
+        process.env.OPENID_ROLE_SYNC_CLAIM = 'roles';
+        process.env.OPENID_ROLE_SYNC_ROLE_PRIORITY = role;
+        jwtDecode.mockReturnValue({ roles: ['requiredRole', role], permissions: ['not-admin'] });
+      };
+
+      it('refuses a first login the admin-claim role excludes before creating the account', async () => {
+        refuseDomainIn(INSTITUTION_ADMIN_ROLE);
+
+        const { user, details } = await validate(tokenset);
+
+        expect(user).toBe(false);
+        expect(details).toEqual({ message: 'Email domain not allowed' });
+        expect(getAppConfig).toHaveBeenCalledWith(roleConfigRead(INSTITUTION_ADMIN_ROLE));
+        expect(createUserIfAbsent).not.toHaveBeenCalled();
+        expect(updateUser).not.toHaveBeenCalled();
+      });
+
+      it('refuses a first login the role-sync role excludes before creating the account', async () => {
+        enableRoleSync('BASIC-USER');
+        refuseDomainIn('BASIC-USER');
+
+        const { user, details } = await validate(tokenset);
+
+        expect(user).toBe(false);
+        expect(details).toEqual({ message: 'Email domain not allowed' });
+        expect(getAppConfig).toHaveBeenCalledWith(roleConfigRead('BASIC-USER'));
+        expect(createUserIfAbsent).not.toHaveBeenCalled();
+        expect(updateUser).not.toHaveBeenCalled();
+      });
+
+      it('refuses a first login the USER role excludes even when the claimed role admits it', async () => {
+        refuseDomainIn('USER');
+
+        const { user, details } = await validate(tokenset);
+
+        expect(user).toBe(false);
+        expect(details).toEqual({ message: 'Email domain not allowed' });
+        expect(createUserIfAbsent).not.toHaveBeenCalled();
+      });
+
+      it('creates an admitted first login as USER, then moves it into the claimed role', async () => {
+        const { recordAuditEntry } = require('~/models');
+        enableRoleSync('BASIC-USER');
+        refuseDomainIn('NONE');
+
+        const { user } = await validate(tokenset);
+
+        expect(user.role).toBe('BASIC-USER');
+        expect(createUserIfAbsent).toHaveBeenCalledWith(
+          expect.objectContaining({ role: 'USER' }),
+          expect.anything(),
+        );
+        expect(getAppConfig).toHaveBeenCalledWith(roleConfigRead('USER'));
+        expect(getAppConfig).toHaveBeenCalledWith(roleConfigRead('BASIC-USER'));
+        /** Once to validate the configured roles, once to read back the role the write assigned. */
+        expect(findRolesByNames).toHaveBeenCalledTimes(2);
+        expect(findRolesByNames).toHaveBeenLastCalledWith(['BASIC-USER'], 'name');
+        expect(updateUser).toHaveBeenCalledWith(
+          'newUserId',
+          expect.objectContaining({ role: 'BASIC-USER' }),
+          { role: 'USER' },
+        );
+        expect(recordAuditEntry).toHaveBeenCalledWith(
+          expect.objectContaining({
+            metadata: { previousRole: 'USER', role: 'BASIC-USER', source: 'openid_login' },
+          }),
+        );
+      });
+
+      it('decides the claims again for the account a concurrent first login created', async () => {
+        delete process.env.OPENID_ADMIN_ROLE;
+        enableRoleSync('BASIC-USER');
+        const winner = {
+          _id: 'winnerAdminId',
+          provider: 'openid',
+          openidId: tokenset.claims().sub,
+          openidIssuer: 'https://fake-issuer.com',
+          email: tokenset.claims().email,
+          role: 'ADMIN',
+        };
+        let created = false;
+        findUser.mockImplementation(async (query) =>
+          created && query.openidId === winner.openidId ? winner : null,
+        );
+        createUserIfAbsent.mockImplementation(async () => {
+          created = true;
+          return { ok: false, error: { code: 'user_exists' } };
+        });
+
+        const { user } = await validate(tokenset);
+
+        expect(user.role).toBe('ADMIN');
+        expect(updateUser).toHaveBeenCalledWith(
+          'winnerAdminId',
+          expect.objectContaining({ role: 'ADMIN' }),
+          { role: 'ADMIN' },
+        );
+      });
+    });
+
+    it('re-checks an existing user the admin claim promotes to institution admin', async () => {
+      const existingUser = {
+        _id: 'openid-promoted-user',
+        provider: 'openid',
+        openidId: '1234',
+        email: 'test@example.com',
+        role: 'USER',
+      };
+      findUser.mockResolvedValue(existingUser);
+      isEmailDomainAllowed.mockImplementation(
+        jest.requireActual('@librechat/api').isEmailDomainAllowed,
+      );
+      resolveAppConfigForUser.mockImplementation(async (_getAppConfig, user) =>
+        user.role === INSTITUTION_ADMIN_ROLE
+          ? { registration: { allowedDomains: ['restricted.com'] } }
+          : {},
+      );
+
+      const { user, details } = await validate(tokenset);
+
+      expect(user).toBe(false);
+      expect(details).toEqual({ message: 'Email domain not allowed' });
+      expect(resolveAppConfigForUser).toHaveBeenLastCalledWith(
+        getAppConfig,
+        expect.objectContaining({ _id: 'openid-promoted-user', role: INSTITUTION_ADMIN_ROLE }),
+      );
+      expect(updateUser).not.toHaveBeenCalled();
+    });
+
+    it('re-checks an institution admin the token no longer grants admin, under the USER role', async () => {
+      const existingUser = {
+        _id: 'openid-demoted-user',
+        provider: 'openid',
+        openidId: '1234',
+        email: 'test@example.com',
+        role: INSTITUTION_ADMIN_ROLE,
+      };
+      findUser.mockResolvedValue(existingUser);
+      jwtDecode.mockReturnValue({ roles: ['requiredRole'], permissions: ['not-admin'] });
+      isEmailDomainAllowed.mockImplementation(
+        jest.requireActual('@librechat/api').isEmailDomainAllowed,
+      );
+      resolveAppConfigForUser.mockImplementation(async (_getAppConfig, user) =>
+        user.role === 'USER' ? { registration: { allowedDomains: ['restricted.com'] } } : {},
+      );
+
+      const { user, details } = await validate(tokenset);
+
+      expect(user).toBe(false);
+      expect(details).toEqual({ message: 'Email domain not allowed' });
+      expect(resolveAppConfigForUser).toHaveBeenLastCalledWith(
+        getAppConfig,
+        expect.objectContaining({ _id: 'openid-demoted-user', role: 'USER' }),
+      );
+      expect(updateUser).not.toHaveBeenCalled();
+    });
+
+    it('continues under the new role config once a role change passes the re-check', async () => {
+      const { getStrategyFunctions } = require('~/server/services/Files/strategies');
+      const existingUser = {
+        _id: 'openid-promoted-user',
+        provider: 'openid',
+        openidId: '1234',
+        email: 'test@example.com',
+        role: 'USER',
+      };
+      findUser.mockResolvedValue(existingUser);
+      resolveAppConfigForUser.mockImplementation(async (_getAppConfig, user) =>
+        user.role === INSTITUTION_ADMIN_ROLE ? { fileStrategy: mockCloudfrontFileSource } : {},
+      );
+
+      const { user } = await validate(tokenset);
+
+      expect(user.role).toBe(INSTITUTION_ADMIN_ROLE);
+      expect(getStrategyFunctions).toHaveBeenLastCalledWith(mockCloudfrontFileSource);
+    });
+
+    it('does not re-resolve the config when the claims leave the role unchanged', async () => {
+      const existingUser = {
+        _id: 'openid-admin-user',
+        provider: 'openid',
+        openidId: '1234',
+        email: 'test@example.com',
+        role: INSTITUTION_ADMIN_ROLE,
+      };
+      findUser.mockResolvedValue(existingUser);
+
+      await validate(tokenset);
+
+      expect(resolveAppConfigForUser).toHaveBeenCalledTimes(1);
+    });
+
+    it('should resolve the account config for an existing user without a tenant', async () => {
+      const existingUser = {
+        _id: 'openid-deployment-user',
+        provider: 'openid',
+        openidId: '1234',
+        email: 'test@example.com',
+        role: 'USER',
+      };
+      findUser.mockResolvedValue(existingUser);
+
+      await validate(tokenset);
+
+      expect(resolveAppConfigForUser).toHaveBeenCalledWith(getAppConfig, existingUser);
+    });
+
+    it('should reject before the user lookup when the __base__ override excludes the domain', async () => {
+      isEmailDomainAllowed.mockImplementation(
+        jest.requireActual('@librechat/api').isEmailDomainAllowed,
+      );
+      getAppConfig.mockImplementation(async (options) =>
+        options?.baseOnly ? {} : { registration: { allowedDomains: ['corp.example'] } },
+      );
+
+      const { user, details } = await validate(tokenset);
+
+      expect(user).toBe(false);
+      expect(details).toEqual({ message: 'Email domain not allowed' });
+      expect(findUser).not.toHaveBeenCalled();
+      expect(createUserIfAbsent).not.toHaveBeenCalled();
     });
 
     it('should block login when tenant config restricts the domain', async () => {
@@ -2601,8 +3061,8 @@ describe('setupOpenId', () => {
         subject: tokenset.claims().sub,
         idToken: tokenset.id_token,
       });
-      expect(createUser.mock.calls[0][0]).not.toHaveProperty('tenantId');
-      expect(createUser.mock.calls[0][0]).not.toHaveProperty('membershipStatus');
+      expect(createUserIfAbsent.mock.calls[0][0]).not.toHaveProperty('tenantId');
+      expect(createUserIfAbsent.mock.calls[0][0]).not.toHaveProperty('membershipStatus');
       expect(bdrenProvisioner.adoptNewMember).toHaveBeenCalledWith('newUserId', 'dhaka-university');
       expect(user.tenantId).toBe('dhaka-university');
       expect(user.membershipStatus).toBe('active');
@@ -2616,7 +3076,7 @@ describe('setupOpenId', () => {
 
       expect(user).toBeTruthy();
       expect(user.tenantId).toBeUndefined();
-      expect(createUser.mock.calls[0][0]).not.toHaveProperty('membershipStatus');
+      expect(createUserIfAbsent.mock.calls[0][0]).not.toHaveProperty('membershipStatus');
       expect(activateProvisionedMember).not.toHaveBeenCalled();
     });
 
@@ -2688,7 +3148,7 @@ describe('setupOpenId', () => {
       const { user } = await validate(tokenset);
 
       expect(user._id).toBe('firstAccount');
-      expect(updateUser).toHaveBeenCalledWith('firstAccount', expect.anything());
+      expect(updateUser).toHaveBeenCalledWith('firstAccount', expect.anything(), { role: null });
       expect(bdrenProvisioner.reviewExistingMember).toHaveBeenCalledTimes(1);
     });
 
@@ -2709,7 +3169,7 @@ describe('setupOpenId', () => {
 
       const { user } = await validate(tokenset);
 
-      expect(createUser).not.toHaveBeenCalled();
+      expect(createUserIfAbsent).not.toHaveBeenCalled();
       expect(user._id).toBe('racedAccount');
     });
 
@@ -2736,7 +3196,7 @@ describe('setupOpenId', () => {
     it('leaves a first-time user without a tenant when bdren.ai names none', async () => {
       const { user } = await validate(tokenset);
 
-      expect(createUser.mock.calls[0][0]).not.toHaveProperty('tenantId');
+      expect(createUserIfAbsent.mock.calls[0][0]).not.toHaveProperty('tenantId');
       expect(activateProvisionedMember).not.toHaveBeenCalled();
       expect(user.tenantId).toBeUndefined();
     });
@@ -2747,7 +3207,7 @@ describe('setupOpenId', () => {
       const { user } = await validate(tokenset);
 
       expect(user).toBeTruthy();
-      expect(createUser.mock.calls[0][0]).not.toHaveProperty('tenantId');
+      expect(createUserIfAbsent.mock.calls[0][0]).not.toHaveProperty('tenantId');
     });
 
     it('leaves an existing user to the coverage review, which moves nobody here', async () => {
@@ -2842,7 +3302,7 @@ describe('setupOpenId', () => {
       const { user } = await validate(tokenset);
 
       expect(user).toMatchObject({ provider: 'openid', openidId: '1234' });
-      expect(createUser).toHaveBeenCalled();
+      expect(createUserIfAbsent).toHaveBeenCalled();
     });
 
     it('refuses a token from any other issuer before looking up or creating an account', async () => {
@@ -2853,7 +3313,7 @@ describe('setupOpenId', () => {
       expect(user).toBe(false);
       expect(details).toEqual({ message: ErrorTypes.AUTH_FAILED });
       expect(findUser).not.toHaveBeenCalled();
-      expect(createUser).not.toHaveBeenCalled();
+      expect(createUserIfAbsent).not.toHaveBeenCalled();
     });
 
     it('tells a password account that is not yet linked to bdren.ai, and changes nothing', async () => {
@@ -2865,7 +3325,7 @@ describe('setupOpenId', () => {
 
       expect(user).toBe(false);
       expect(details).toEqual({ message: ErrorTypes.ACCOUNT_NOT_LINKED });
-      expect(createUser).not.toHaveBeenCalled();
+      expect(createUserIfAbsent).not.toHaveBeenCalled();
       expect(updateUser).not.toHaveBeenCalled();
     });
 
@@ -2884,13 +3344,14 @@ describe('getRoleSource', () => {
   const { getRoleSource } = require('./openidStrategy');
   const { logger } = require('@librechat/data-schemas');
 
-  const accessClaims = { roles: ['from-access'] };
+  const accessClaims = { aud: 'fake_client_id', roles: ['from-access'] };
   const idClaims = { roles: ['from-id'] };
   const userinfo = { roles: ['from-userinfo'] };
   const tokenset = { access_token: 'access.jwt', id_token: 'id.jwt' };
 
   beforeEach(() => {
     jest.clearAllMocks();
+    delete process.env.OPENID_ROLE_TOKEN_AUDIENCE;
     jwtDecode.mockImplementation((token) => {
       if (token === 'access.jwt') return accessClaims;
       if (token === 'id.jwt') return idClaims;
@@ -2904,6 +3365,21 @@ describe('getRoleSource', () => {
     ['userinfo', userinfo],
   ])('returns the expected source object for kind=%s', (kind, expected) => {
     expect(getRoleSource(kind, 'required role', tokenset, userinfo)).toEqual(expected);
+  });
+
+  it('ignores access-token roles with mismatched audience and warns without exposing claims', () => {
+    process.env.OPENID_ROLE_TOKEN_AUDIENCE = 'role-resource';
+    jwtDecode.mockReturnValue({ aud: 'other-resource', azp: 'role-resource', roles: ['admin'] });
+    expect(getRoleSource('access', 'admin role', tokenset, userinfo)).toBeNull();
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('audience mismatch'));
+  });
+
+  it('accepts an access token with a matching audience in a list', () => {
+    process.env.OPENID_ROLE_TOKEN_AUDIENCE = 'role-resource, other-resource';
+    jwtDecode.mockReturnValue({ aud: ['third-resource', 'role-resource'], roles: ['admin'] });
+    expect(getRoleSource('access', 'required role', tokenset, userinfo)).toMatchObject({
+      roles: ['admin'],
+    });
   });
 
   it.each([

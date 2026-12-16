@@ -4,7 +4,6 @@ import type { SharePointFile, SharePointBatchProgress } from '~/data-provider/Fi
 import { getErrorInfo, getErrorMessage, recordError } from '~/utils/errors';
 import { useSharePointBatchDownload } from '~/data-provider/Files';
 import useLocalize from '~/hooks/useLocalize';
-import useSharePointToken from './useSharePointToken';
 
 interface UseSharePointDownloadProps {
   onFilesDownloaded?: (files: File[]) => void | Promise<void>;
@@ -22,15 +21,10 @@ export default function useSharePointDownload({
   onFilesDownloaded,
   onError,
 }: UseSharePointDownloadProps = {}): UseSharePointDownloadReturn {
-  const localize = useLocalize();
   const { showToast } = useToastContext();
+  const localize = useLocalize();
   const [downloadProgress, setDownloadProgress] = useState<SharePointBatchProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const { token, refetch: refetchToken } = useSharePointToken({
-    enabled: false,
-    purpose: 'Download',
-  });
 
   const batchDownloadMutation = useSharePointBatchDownload();
 
@@ -44,22 +38,6 @@ export default function useSharePointDownload({
       setDownloadProgress({ completed: 0, total: files.length, failed: [] });
 
       try {
-        let accessToken = token?.access_token;
-        if (!accessToken) {
-          showToast({
-            message: localize('com_files_sharepoint_token_loading'),
-            status: 'info',
-            duration: 2000,
-          });
-
-          const tokenResult = await refetchToken();
-          accessToken = tokenResult.data?.access_token;
-
-          if (!accessToken) {
-            throw new Error('Failed to obtain SharePoint access token');
-          }
-        }
-
         showToast({
           message: localize('com_files_sharepoint_downloading', { 0: files.length }),
           status: 'info',
@@ -68,7 +46,6 @@ export default function useSharePointDownload({
 
         const downloadedFiles = await batchDownloadMutation.mutateAsync({
           files,
-          accessToken,
           onProgress: (progress) => {
             setDownloadProgress(progress);
 
@@ -85,27 +62,32 @@ export default function useSharePointDownload({
           },
         });
 
-        if (downloadedFiles.length > 0) {
-          const failedCount = files.length - downloadedFiles.length;
-          const successMessage =
-            failedCount > 0
-              ? localize('com_files_sharepoint_download_partial', {
-                  0: downloadedFiles.length,
-                  1: files.length,
-                  2: failedCount,
-                })
-              : localize('com_files_sharepoint_download_success', { 0: downloadedFiles.length });
-
-          showToast({
-            message: successMessage,
-            status: failedCount > 0 ? 'warning' : 'success',
-            duration: 4000,
-          });
-
-          if (onFilesDownloaded) {
-            await onFilesDownloaded(downloadedFiles);
-          }
+        if (downloadedFiles.length === 0) {
+          const message = localize('com_sources_download_failed');
+          setError(message);
+          setDownloadProgress(null);
+          showToast({ message, status: 'error', duration: 5000 });
+          onError?.(new Error(message));
+          return downloadedFiles;
         }
+
+        const failedCount = files.length - downloadedFiles.length;
+        const successMessage =
+          failedCount > 0
+            ? localize('com_files_sharepoint_download_partial', {
+                0: downloadedFiles.length,
+                1: files.length,
+                2: failedCount,
+              })
+            : localize('com_files_sharepoint_download_success', { 0: downloadedFiles.length });
+
+        showToast({
+          message: successMessage,
+          status: failedCount > 0 ? 'warning' : 'success',
+          duration: 4000,
+        });
+
+        await onFilesDownloaded?.(downloadedFiles);
 
         setDownloadProgress(null);
         return downloadedFiles;
@@ -132,7 +114,7 @@ export default function useSharePointDownload({
         throw error;
       }
     },
-    [token, localize, showToast, batchDownloadMutation, onFilesDownloaded, onError, refetchToken],
+    [showToast, localize, batchDownloadMutation, onFilesDownloaded, onError],
   );
 
   return {

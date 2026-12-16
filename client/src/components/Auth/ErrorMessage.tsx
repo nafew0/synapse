@@ -1,11 +1,20 @@
 import { Alert } from '@librechat/client';
+import type { AlertProps } from '@librechat/client';
+import cn from '~/utils/cn';
 
-export const ErrorMessage = ({ children }: { children: React.ReactNode }) => (
+export const ErrorMessage = ({
+  children,
+  className,
+  ...props
+}: Pick<AlertProps, 'children' | 'className'> & { 'data-testid'?: string }) => (
   <Alert
     variant="error"
     icon={false}
     aria-live="assertive"
-    className="mt-6 px-6 py-4 shadow-sm transition-all"
+    elevation="raised"
+    size="roomy"
+    className={cn('mt-6 wrap-anywhere', className)}
+    {...props}
   >
     {children}
   </Alert>

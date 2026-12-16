@@ -1,4 +1,4 @@
-import { Providers } from '@librechat/agents';
+import { Run, Providers } from '@librechat/agents';
 import { ReasoningResponseKey } from 'librechat-data-provider';
 import { ToolMessage, AIMessage, HumanMessage } from '@librechat/agents/langchain/messages';
 import {
@@ -8,6 +8,8 @@ import {
   isDeepSeekReasoningProvider,
   shouldReplayReasoningContent,
   anyAgentReplaysReasoningContent,
+  collectRunMCPToolAliases,
+  createRun,
 } from './run';
 
 describe('getRunDiscoveredTools', () => {
@@ -352,6 +354,13 @@ describe('shouldReplayReasoningContent', () => {
     ).toBe(false);
   });
 
+  it.each([Providers.GOOGLE, Providers.VERTEXAI])(
+    'preserves reasoning needed by %s signed history',
+    (provider) => {
+      expect(shouldReplayReasoningContent({ provider, includeReasoningHistory: false })).toBe(true);
+    },
+  );
+
   it('returns false for nullish agents', () => {
     expect(shouldReplayReasoningContent(null)).toBe(false);
     expect(shouldReplayReasoningContent(undefined)).toBe(false);
@@ -407,5 +416,103 @@ describe('anyAgentReplaysReasoningContent', () => {
     (x as { subagentAgentConfigs?: unknown[] }).subagentAgentConfigs = [y];
     (y as { subagentAgentConfigs?: unknown[] }).subagentAgentConfigs = [x];
     expect(anyAgentReplaysReasoningContent([x])).toBe(false);
+  });
+});
+
+describe('collectRunMCPToolAliases', () => {
+  const alias = { name: 'delete_mcp_acme', aliasName: 'acme_delete_mcp_acme' };
+
+  it('collects and deduplicates aliases from explicit and graph subagents', () => {
+    const root = {
+      id: 'root',
+      subagentAgentConfigs: [
+        {
+          id: 'explicit',
+          mcpToolAliases: [alias],
+        },
+      ],
+      subagentGraphConfigs: [
+        {
+          memberConfigs: [
+            {
+              id: 'graph-member',
+              mcpToolAliases: [alias, { name: 'read_mcp_acme', aliasName: 'acme_read_mcp_acme' }],
+            },
+          ],
+        },
+      ],
+    };
+
+    expect(collectRunMCPToolAliases([root] as never)).toEqual([
+      alias,
+      { name: 'read_mcp_acme', aliasName: 'acme_read_mcp_acme' },
+    ]);
+  });
+
+  it('is cycle-safe across nested subagents', () => {
+    const root: {
+      id: string;
+      mcpToolAliases: (typeof alias)[];
+      subagentAgentConfigs?: unknown[];
+    } = {
+      id: 'root',
+      mcpToolAliases: [alias],
+    };
+    const child = { id: 'child', subagentAgentConfigs: [root] };
+    root.subagentAgentConfigs = [child];
+
+    expect(collectRunMCPToolAliases([root] as never)).toEqual([alias]);
+  });
+
+  it('collects aliases from a graph member duplicated by a lazy descriptor', () => {
+    const graphAlias = { name: 'write_mcp_acme', aliasName: 'acme_write_mcp_acme' };
+    const root = {
+      id: 'root',
+      lazySubagentConfigs: [{ id: 'shared-agent' }],
+      subagentGraphConfigs: [
+        {
+          memberConfigs: [{ id: 'shared-agent', mcpToolAliases: [graphAlias] }],
+        },
+      ],
+    };
+
+    expect(collectRunMCPToolAliases([root] as never)).toEqual([graphAlias]);
+  });
+});
+
+describe('createRun stream usage', () => {
+  const streamUsageFor = async (provider: Providers): Promise<unknown> => {
+    let llmConfig: { streamUsage?: boolean } = {};
+    const spy = jest.spyOn(Run, 'create').mockImplementation(async (config) => {
+      llmConfig = (config.graphConfig as { agents: { clientOptions: typeof llmConfig }[] })
+        .agents[0].clientOptions;
+      return {} as Awaited<ReturnType<typeof Run.create>>;
+    });
+    await createRun({
+      runId: 'run',
+      signal: new AbortController().signal,
+      messages: [new HumanMessage('hi')],
+      tokenCounter: () => 1,
+      agents: [
+        {
+          id: 'a',
+          name: 'a',
+          description: '',
+          created_at: 0,
+          avatar: null,
+          provider,
+          endpoint: provider,
+          model: 'grok-4.20',
+          model_parameters: { model: 'grok-4.20' },
+        } as never,
+      ],
+    });
+    spy.mockRestore();
+    return llmConfig.streamUsage;
+  };
+
+  it('asks xAI for stream usage so cached tokens are reported', async () => {
+    expect(await streamUsageFor(Providers.XAI)).toBe(true);
+    expect(await streamUsageFor(Providers.DEEPSEEK)).toBe(false);
   });
 });

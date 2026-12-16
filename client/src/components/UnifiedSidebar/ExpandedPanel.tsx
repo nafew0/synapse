@@ -1,22 +1,47 @@
-import { memo, useCallback, lazy, Suspense } from 'react';
-import { useRecoilValue } from 'recoil';
+import { memo, useCallback, useMemo, Suspense } from 'react';
+import { useAtomValue } from 'jotai';
+import { SquarePen } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
-import { PanelLeft, SquarePen } from 'lucide-react';
-import { Skeleton, Button, TooltipAnchor } from '@librechat/client';
+import { EModelEndpoint } from 'librechat-data-provider';
+import {
+  Button,
+  Sidebar,
+  pxToRem,
+  Skeleton,
+  TooltipAnchor,
+  disabledInkClasses,
+} from '@librechat/client';
+import type { CSSProperties, MouseEvent } from 'react';
 import type { TranslationKeys } from '~/hooks';
 import type { NavLink } from '~/common';
+import { COLLAPSED_WIDTH, LABELED_WIDTH, TRANSITION_MS, EASING } from './constants';
 import { useShortcutAriaKey, useShortcutHint } from '~/hooks/useKeyboardShortcuts';
 import { useActivePanel, resolveActivePanel, DEFAULT_PANEL } from '~/Providers';
+import AgentMarketplaceButton from '~/components/Nav/AgentMarketplaceButton';
 import { CLOSE_SIDEBAR_ID } from '~/components/Chat/Menus/OpenSidebar';
-import useNewChat from '~/hooks/Chat/useNewChat';
-import { Logo } from '~/components/Brand';
+import useDirection, { inlineSide } from '~/hooks/Nav/useDirection';
+import { leaveGuardAtom } from '~/components/Workspace/Page/guard';
+import { useRailReadiness } from '~/hooks/Nav/useSidebarReadiness';
+import SidebarIcon from '~/components/UnifiedSidebar/icons/Icon';
+import WorkspaceToggle from '~/components/Workspace/Toggle';
+import { DEFAULT_APP_TITLE } from '~/utils/documentTitle';
+import useNewChat from '~/hooks/Conversations/useNewChat';
+import { useGetStartupConfig } from '~/data-provider';
+import { lazyWithRecovery } from '~/lib/assets/lazy';
+import Credits from '~/components/Balance/Credits';
+import { withBasePath } from '~/utils/redirect';
+import Logo from '~/components/Brand/Logo';
 import { useLocalize } from '~/hooks';
-import store from '~/store';
+import { cn } from '~/utils';
+import './navigation.css';
+import { INSIGHTS_PATH, isPagePath } from '~/components/Workspace/paths';
+import { workspacePanel } from '~/components/Workspace/presentation';
 
-const AccountSettings = lazy(() => import('~/components/Nav/AccountSettings'));
+const AccountSettings = lazyWithRecovery(() => import('~/components/Nav/AccountSettings'));
 
-/** One-word names shown under rail icons; the full title stays the tooltip and accessible name. */
-const RAIL_LABELS: Record<string, TranslationKeys> = {
+/** One-word names shown under the icon rail's icons; the full title stays the tooltip and
+ *  accessible name. Synapse keeps visible names because tooltips do not help on touch. */
+const RAIL_LABELS: Record<string, TranslationKeys | undefined> = {
   conversations: 'com_nav_rail_chats',
   skills: 'com_ui_skills',
   prompts: 'com_ui_prompts',
@@ -30,18 +55,22 @@ const RAIL_LABELS: Record<string, TranslationKeys> = {
   insights: 'com_insights_navigation',
 };
 
-const railItemClass =
-  'lc-rail-item flex w-[58px] flex-col items-center gap-[3px] rounded-[10px] pb-1.5 pt-1 text-[11px] font-medium leading-none';
+const railItemClass = `lc-rail-item flex w-full shrink-0 flex-col items-center gap-0.75 pb-1.5 pt-1 text-2xs font-medium leading-none disabled:cursor-not-allowed disabled:opacity-50 ${disabledInkClasses}`;
 const railPillClass =
   'lc-rail-pill flex h-7 w-10 items-center justify-center rounded-full transition-colors';
+const railNameClass = 'max-w-full truncate whitespace-nowrap px-0.5';
 
 const NewChatButton = memo(function NewChatButton({
   setActive,
+  switchToHistory,
+  showLabels,
 }: {
   setActive: (id: string) => void;
+  switchToHistory: boolean;
+  showLabels: boolean;
 }) {
   const localize = useLocalize();
-  const switchToHistory = useRecoilValue(store.newChatSwitchToHistory);
+  const tooltipSide = inlineSide(useDirection(), 'end');
   const tooltipDescription = useShortcutHint('newChat', localize('com_ui_new_chat'));
   const ariaKey = useShortcutAriaKey('newChat');
 
@@ -52,27 +81,59 @@ const NewChatButton = memo(function NewChatButton({
   }, [switchToHistory, setActive]);
 
   const { handleNewChatClick } = useNewChat({ onNewChat: handlePanelSwitch });
+  const guard = useAtomValue(leaveGuardAtom);
+  /** A new chat leaves the open editor: with unsaved edits it asks first. A modified click
+   *  opens a tab and leaves this page as it is. */
+  const onNewChat = (event: MouseEvent<HTMLElement>) => {
+    const plain = event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+    if (guard && plain) {
+      event.preventDefault();
+      guard(() => handleNewChatClick(event));
+      return;
+    }
+    handleNewChatClick(event);
+  };
+
+  if (!showLabels) {
+    return (
+      <TooltipAnchor
+        side={tooltipSide}
+        description={tooltipDescription}
+        render={
+          <a
+            href={withBasePath('/c/new')}
+            data-testid="new-chat-button"
+            data-rail-item=""
+            aria-label={localize('com_ui_new_chat')}
+            aria-keyshortcuts={ariaKey}
+            className={cn(railItemClass, 'mb-1.5 font-semibold')}
+            onClick={onNewChat}
+          >
+            <span className="lc-rail-new-icon flex h-7 w-10 items-center justify-center rounded-full transition-colors">
+              <SidebarIcon icon={SquarePen} className="size-5 shrink-0" />
+            </span>
+            <span aria-hidden="true" className={railNameClass}>
+              {localize('com_nav_rail_new')}
+            </span>
+          </a>
+        }
+      />
+    );
+  }
 
   return (
-    <TooltipAnchor
-      side="right"
-      description={tooltipDescription}
-      render={
-        <a
-          href="/c/new"
-          data-testid="new-chat-button"
-          aria-label={localize('com_ui_new_chat')}
-          aria-keyshortcuts={ariaKey}
-          className="lc-rail-item mb-1.5 flex w-[58px] flex-col items-center gap-[3px] text-[11px] font-semibold leading-none"
-          onClick={handleNewChatClick}
-        >
-          <span className="lc-rail-new-icon flex h-7 w-10 items-center justify-center rounded-full transition-colors">
-            <SquarePen className="size-5" aria-hidden="true" />
-          </span>
-          <span aria-hidden="true">{localize('com_nav_rail_new')}</span>
-        </a>
-      }
-    />
+    <Button asChild variant="nav" size="nav-row" className="w-full shrink-0">
+      <a
+        href={withBasePath('/c/new')}
+        data-testid="new-chat-button"
+        aria-label={localize('com_ui_new_chat')}
+        aria-keyshortcuts={ariaKey}
+        onClick={onNewChat}
+      >
+        <SidebarIcon icon={SquarePen} className="h-5 w-5 shrink-0" />
+        <span data-sidebar-navigation-label="">{localize('com_ui_new_chat')}</span>
+      </a>
+    </Button>
   );
 });
 
@@ -85,6 +146,7 @@ const NavIconButton = memo(function NavIconButton({
   onCollapse,
   onNavigate,
   onLeaveInsights,
+  showLabels,
 }: {
   link: NavLink;
   isActive: boolean;
@@ -94,8 +156,10 @@ const NavIconButton = memo(function NavIconButton({
   onCollapse?: () => void;
   onNavigate?: () => void;
   onLeaveInsights?: () => void;
+  showLabels: boolean;
 }) {
   const localize = useLocalize();
+  const tooltipSide = inlineSide(useDirection(), 'end');
 
   const handleClick = useCallback(
     (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -120,27 +184,45 @@ const NavIconButton = memo(function NavIconButton({
     [link, isActive, setActive, expanded, onExpand, onCollapse, onNavigate, onLeaveInsights],
   );
 
+  const button = !showLabels ? (
+    <button
+      type="button"
+      aria-label={localize(link.title)}
+      aria-pressed={isActive}
+      disabled={link.disabled}
+      data-testid={`nav-panel-${link.id}`}
+      data-rail-item=""
+      className={railItemClass}
+      onClick={handleClick}
+    >
+      <span className={railPillClass}>
+        <SidebarIcon icon={link.icon} className="size-5 shrink-0" />
+      </span>
+      <span aria-hidden="true" className={railNameClass}>
+        {localize(RAIL_LABELS[link.id] ?? link.title)}
+      </span>
+    </button>
+  ) : (
+    <Button
+      size="nav-row"
+      variant="nav"
+      aria-label={localize(link.title)}
+      aria-pressed={isActive}
+      disabled={link.disabled}
+      data-testid={`nav-panel-${link.id}`}
+      className="w-full shrink-0"
+      onClick={handleClick}
+    >
+      <SidebarIcon icon={link.icon} className="h-5 w-5 shrink-0" />
+      <span data-sidebar-navigation-label="">{localize(link.title)}</span>
+    </Button>
+  );
   return (
     <TooltipAnchor
       description={localize(link.title)}
-      side="right"
-      render={
-        <button
-          type="button"
-          aria-label={localize(link.title)}
-          aria-pressed={isActive}
-          data-testid={`nav-panel-${link.id}`}
-          className={railItemClass}
-          onClick={handleClick}
-        >
-          <span className={railPillClass}>
-            <link.icon className="size-5" aria-hidden="true" />
-          </span>
-          <span aria-hidden="true" className="max-w-full truncate whitespace-nowrap px-0.5">
-            {localize(RAIL_LABELS[link.id] ?? link.title)}
-          </span>
-        </button>
-      }
+      side={tooltipSide}
+      enabled={!showLabels}
+      render={button}
     />
   );
 });
@@ -152,6 +234,10 @@ function ExpandedPanel({
   onExpand,
   onNavigate,
   onLeaveInsights,
+  switchToHistory,
+  showLabels = false,
+  workspace = false,
+  animateLayout = true,
 }: {
   links: NavLink[];
   expanded?: boolean;
@@ -159,64 +245,162 @@ function ExpandedPanel({
   onExpand?: () => void;
   onNavigate?: () => void;
   onLeaveInsights?: () => void;
+  switchToHistory: boolean;
+  showLabels?: boolean;
+  workspace?: boolean;
+  animateLayout?: boolean;
 }) {
   const localize = useLocalize();
+  const tooltipSide = inlineSide(useDirection(), 'end');
   const location = useLocation();
   const { active, setActive } = useActivePanel();
   const effectiveActive = resolveActivePanel(active, links);
-  const isInsightsRoute = location.pathname.startsWith('/insights');
+  const isInsightsRoute = isPagePath(location.pathname, INSIGHTS_PATH);
+  const hasAgentsLink = links.some((link) => link.id === EModelEndpoint.agents);
+  const hasParametersLink = links.some((link) => link.id === 'parameters');
+  const hasMcpLink = links.some((link) => link.id === 'mcp-builder');
+  const { coreReady, parametersReady, mcpReady } = useRailReadiness({
+    workspace,
+    isInsightsRoute,
+    hasAgentsLink,
+    hasParametersLink,
+    hasMcpLink,
+  });
 
+  /** Hold capability-gated sections until their deciding queries settle so established
+   *  rail buttons do not jump vertically across sequential hydration waves. */
+  const visibleLinks = useMemo(() => {
+    if (!coreReady) {
+      return [];
+    }
+    let cutoff = links.length;
+    if (!parametersReady) {
+      const tailIndex = links.findIndex(
+        (link) => link.id === 'mcp-builder' || link.id === 'insights',
+      );
+      if (tailIndex >= 0) {
+        cutoff = Math.min(cutoff, tailIndex);
+      }
+    }
+    if (!mcpReady) {
+      const insightsIndex = links.findIndex((link) => link.id === 'insights');
+      if (insightsIndex >= 0) {
+        cutoff = Math.min(cutoff, insightsIndex);
+      }
+    }
+    return cutoff === links.length ? links : links.slice(0, cutoff);
+  }, [coreReady, parametersReady, mcpReady, links]);
+
+  const selectedPanel = workspace ? workspacePanel(location.pathname) : effectiveActive;
   const toggleLabel = expanded ? 'com_nav_close_sidebar' : 'com_nav_open_sidebar';
   const toggleClick = expanded ? onCollapse : onExpand;
   const toggleSidebarHint = useShortcutHint('toggleSidebar', localize(toggleLabel));
   const toggleSidebarAriaKey = useShortcutAriaKey('toggleSidebar');
+  const { data: config } = useGetStartupConfig();
+  const toggle = workspace ? (
+    <WorkspaceToggle />
+  ) : (
+    <TooltipAnchor
+      side={tooltipSide}
+      description={toggleSidebarHint}
+      render={
+        <Button
+          id={expanded ? CLOSE_SIDEBAR_ID : undefined}
+          data-testid={expanded ? 'close-sidebar-button' : 'open-sidebar-button'}
+          size="icon"
+          variant="nav"
+          aria-label={localize(toggleLabel)}
+          aria-expanded={expanded}
+          aria-keyshortcuts={toggleSidebarAriaKey}
+          className="lc-rail-toggle h-9 w-9 shrink-0"
+          onClick={() => toggleClick?.()}
+        >
+          <SidebarIcon
+            icon={Sidebar}
+            animation={expanded ? 'panel-left-close' : 'panel-left-open'}
+            className="h-5 w-5 shrink-0 rtl:-scale-x-100"
+          />
+        </Button>
+      }
+    />
+  );
 
   return (
-    <div className="lc-left-rail flex h-full w-16 flex-shrink-0 flex-col items-center gap-1 border-r py-2.5">
-      <Logo className="mb-2 mt-0.5 size-[26px]" />
-      <NewChatButton setActive={setActive} />
-      <div className="flex flex-col items-center gap-1 overflow-y-auto">
-        {links.map((link) => (
-          <NavIconButton
-            key={link.id}
-            link={link}
-            isActive={
-              link.id === 'insights'
-                ? isInsightsRoute
-                : !isInsightsRoute && link.id === effectiveActive
-            }
-            expanded={expanded ?? true}
-            setActive={setActive}
-            onExpand={onExpand}
-            onCollapse={onCollapse}
-            onNavigate={onNavigate}
-            onLeaveInsights={isInsightsRoute ? onLeaveInsights : undefined}
-          />
-        ))}
+    <div
+      data-sidebar-labels={showLabels}
+      data-sidebar-transition={animateLayout ? undefined : 'none'}
+      className="lc-left-rail border-border-light bg-surface-sidebar flex h-full shrink-0 flex-col gap-2 border-e px-2 pb-2"
+      style={
+        {
+          width: pxToRem(showLabels ? LABELED_WIDTH : COLLAPSED_WIDTH),
+          '--sidebar-labeled-width': pxToRem(LABELED_WIDTH),
+          '--sidebar-navigation-duration': `${TRANSITION_MS}ms`,
+          '--sidebar-navigation-easing': EASING,
+        } as CSSProperties
+      }
+    >
+      <div className="border-border-light relative -mx-2 flex h-[calc(var(--chrome-bar-h)+1px)] shrink-0 items-center border-b px-2">
+        <div
+          data-sidebar-brand=""
+          aria-hidden={!showLabels}
+          className="pointer-events-none absolute inset-y-0 start-2 end-12 flex items-center gap-2"
+        >
+          <Logo alt="" className="size-9 shrink-0 p-1" />
+          <span className="text-text-primary min-w-0 flex-1 truncate text-base font-semibold">
+            {config?.appTitle || DEFAULT_APP_TITLE}
+          </span>
+        </div>
+        <div className="ms-auto">{toggle}</div>
       </div>
+      <NewChatButton
+        setActive={setActive}
+        switchToHistory={switchToHistory}
+        showLabels={showLabels}
+      />
+      {coreReady ? (
+        <>
+          <div
+            className={cn(
+              'flex min-h-0 flex-1 flex-col gap-1 overflow-x-hidden overflow-y-auto',
+              !showLabels && '-mx-1 items-center',
+            )}
+          >
+            <AgentMarketplaceButton layout={showLabels ? 'labels' : 'icon'} />
+            {visibleLinks.map((link) => (
+              <NavIconButton
+                key={link.id}
+                link={link}
+                /* On the Insights page its row is the active one; elsewhere the open panel's
+                   row is, the Insights panel included. */
+                isActive={isInsightsRoute ? link.id === 'insights' : link.id === selectedPanel}
+                expanded={expanded ?? true}
+                setActive={setActive}
+                onExpand={onExpand}
+                onCollapse={onCollapse}
+                onNavigate={onNavigate}
+                onLeaveInsights={isInsightsRoute ? onLeaveInsights : undefined}
+                showLabels={showLabels}
+              />
+            ))}
+          </div>
+        </>
+      ) : (
+        <div className="min-h-0 flex-1" data-testid="sidebar-rail-loading" aria-busy="true" />
+      )}
 
-      <div className="mt-auto flex flex-col items-center gap-2">
-        <TooltipAnchor
-          side="right"
-          description={toggleSidebarHint}
-          render={
-            <Button
-              id={expanded ? CLOSE_SIDEBAR_ID : undefined}
-              data-testid={expanded ? 'close-sidebar-button' : 'open-sidebar-button'}
-              size="icon"
-              variant="ghost"
-              aria-label={localize(toggleLabel)}
-              aria-expanded={expanded}
-              aria-keyshortcuts={toggleSidebarAriaKey}
-              className="lc-rail-toggle size-10 rounded-[10px]"
-              onClick={toggleClick}
-            >
-              <PanelLeft aria-hidden="true" className="size-5" />
-            </Button>
+      {/* Keep Credits and AccountSettings as sibling flex items below the `flex-1` rail
+          list rather than inside a shared `mt-auto` wrapper: mounting or unmounting Credits
+          then shrinks only the scroll region's bottom without displacing AccountSettings. */}
+      <div className="shrink-0 empty:hidden">
+        <Credits labels={showLabels} />
+      </div>
+      <div className="shrink-0">
+        <Suspense
+          fallback={
+            <Skeleton className={showLabels ? 'h-12 w-full rounded-xl' : 'h-9 w-9 rounded-lg'} />
           }
-        />
-        <Suspense fallback={<Skeleton className="h-9 w-9 rounded-lg" />}>
-          <AccountSettings collapsed />
+        >
+          <AccountSettings collapsed={!showLabels} />
         </Suspense>
       </div>
     </div>

@@ -1,36 +1,69 @@
 import { useMemo } from 'react';
+import { useAtomValue } from 'jotai';
 import { useRecoilValue } from 'recoil';
 import { BarChart3, MessageCircle } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useUserKeyQuery } from 'librechat-data-provider/react-query';
-import { getConfigDefaults, getEndpointField, SystemRoles } from 'librechat-data-provider';
+import { getConfigDefaults, getEndpointField } from 'librechat-data-provider';
 import type { TEndpointsConfig } from 'librechat-data-provider';
 import type { NavLink } from '~/common';
+import {
+  sidebarPresentationAtom,
+  resolveSidebarPresentation,
+  resolveConfiguredSidebarPresentation,
+} from '~/store/sidebarPresentation';
 import { useGetEndpointsQuery, useGetStartupConfig, useInsightsAccessQuery } from '~/data-provider';
 import ConversationsSection from '~/components/UnifiedSidebar/ConversationsSection';
+import { insightsAvailable } from '~/components/Insights/available';
+import { leaveGuardAtom } from '~/components/Workspace/Page/guard';
+import { toPanelLinks, toWorkspaceLinks } from './workspaceLinks';
+import { useAuthContext, useProjectsAccess } from '~/hooks';
 import useSideNavLinks from '~/hooks/Nav/useSideNavLinks';
-import { useAuthContext } from '~/hooks';
+import { ProjectIcon } from '~/components/Projects/icon';
+import { lazyWithRecovery } from '~/lib/assets/lazy';
 import store from '~/store';
+
+const WorkspaceChats = lazyWithRecovery(() => import('~/components/Workspace/Chats'));
+const WorkspaceAgents = lazyWithRecovery(() => import('~/components/Workspace/Agents'));
+/** One component for both presentations: tiles on its page, a compact list in the panel. */
+const ProjectsPanel = lazyWithRecovery(() => import('~/components/Projects/ProjectsView'));
+const Insights = lazyWithRecovery(() => import('~/components/Insights'));
+const workspaceTitles: Record<string, NavLink['title']> = {
+  agents: 'com_ui_agents',
+};
 
 const defaultInterface = getConfigDefaults().interface;
 
 export default function useUnifiedSidebarLinks() {
   const navigate = useNavigate();
+  const presentationPreference = useAtomValue(sidebarPresentationAtom);
   const location = useLocation();
+  const guard = useAtomValue(leaveGuardAtom);
   const { user } = useAuthContext();
+  const { canUse: canUseProjects } = useProjectsAccess();
   /** Selector instead of the full conversation atom: the links only depend on
    * the endpoint, so parameter edits and other conversation writes stay out. */
   const endpoint = useRecoilValue(store.conversationEndpointByIndex(0)) ?? undefined;
-  const { data: startupConfig } = useGetStartupConfig();
+  const { data: startupConfig, isSuccess: isStartupConfigReady } = useGetStartupConfig();
   const { data: endpointsConfig = {} as TEndpointsConfig } = useGetEndpointsQuery();
 
   const interfaceConfig = useMemo(
     () => startupConfig?.interface ?? defaultInterface,
     [startupConfig],
   );
-  const insightsFeatureEnabled = startupConfig?.insightsEnabled === true;
-  const { data: insightsAccess } = useInsightsAccessQuery(user?.id, {
-    enabled: user?.role === SystemRoles.ADMIN && insightsFeatureEnabled,
+  const configuredPresentation = resolveConfiguredSidebarPresentation(
+    startupConfig?.interface?.sidebarPresentation,
+    isStartupConfigReady || startupConfig != null,
+  );
+  const presentation = resolveSidebarPresentation(presentationPreference, configuredPresentation);
+  const insightsFeatureEnabled = insightsAvailable(startupConfig, user?.role);
+  const {
+    data: insightsAccess,
+    error: insightsAccessError,
+    isLoading: isInsightsAccessLoading,
+    isError: isInsightsAccessError,
+  } = useInsightsAccessQuery(user?.id, {
+    enabled: !!user && insightsFeatureEnabled,
   });
 
   const endpointType = useMemo(
@@ -57,19 +90,40 @@ export default function useUnifiedSidebarLinks() {
     interfaceConfig,
     endpointsConfig,
     includeHidePanel: false,
+    workspace: presentation === 'workspace',
   });
-
   const links = useMemo(() => {
     const conversationLink: NavLink = {
-      title: 'com_ui_chat_history',
+      title: 'com_ui_chats',
       label: '',
       icon: MessageCircle,
       id: 'conversations',
-      Component: ConversationsSection,
+      Component: presentation === 'workspace' ? WorkspaceChats : ConversationsSection,
     };
+    /** Projects sit beside Chats. On a page the link opens `/workspace/projects`, which
+     *  serves the same component in either presentation. */
+    const leading: NavLink[] = canUseProjects
+      ? [
+          conversationLink,
+          {
+            title: 'com_ui_projects',
+            label: '',
+            icon: ProjectIcon,
+            id: 'projects',
+            Component: ProjectsPanel,
+          },
+        ]
+      : [conversationLink];
 
-    if (!insightsFeatureEnabled || insightsAccess?.access !== true) {
-      return [conversationLink, ...sideNavLinks];
+    /** An answer that grants nothing, or a 403 or 404, removes the section; any other failed
+     *  lookup keeps it, and Insights itself offers the retry. */
+    const status = (insightsAccessError as { response?: { status?: number } } | null)?.response
+      ?.status;
+    const refused =
+      !isInsightsAccessLoading &&
+      (isInsightsAccessError ? status === 403 || status === 404 : insightsAccess?.access !== true);
+    if (!insightsFeatureEnabled || refused) {
+      return [...leading, ...sideNavLinks];
     }
 
     const insightsLink: NavLink = {
@@ -77,18 +131,39 @@ export default function useUnifiedSidebarLinks() {
       label: '',
       icon: BarChart3,
       id: 'insights',
-      onClick: () => {
-        if (!location.pathname.startsWith('/insights')) {
-          navigate('/insights');
-        }
-      },
+      disabled: isInsightsAccessLoading,
+      Component: Insights,
     };
     const mcpIndex = sideNavLinks.findIndex((link) => link.id === 'mcp-builder');
     const nextLinks = [...sideNavLinks];
     nextLinks.splice(mcpIndex >= 0 ? mcpIndex + 1 : nextLinks.length, 0, insightsLink);
 
-    return [conversationLink, ...nextLinks];
-  }, [insightsAccess?.access, insightsFeatureEnabled, location.pathname, navigate, sideNavLinks]);
+    return [...leading, ...nextLinks];
+  }, [
+    canUseProjects,
+    insightsAccess?.access,
+    insightsFeatureEnabled,
+    isInsightsAccessLoading,
+    isInsightsAccessError,
+    insightsAccessError,
+    sideNavLinks,
+    presentation,
+  ]);
 
-  return links;
+  return useMemo(() => {
+    if (presentation !== 'workspace') {
+      return toPanelLinks(links, guard);
+    }
+    return toWorkspaceLinks(links, {
+      guard,
+      pathname: location.pathname,
+      search: location.search,
+      navigate,
+      section: (link) => ({
+        ...link,
+        title: workspaceTitles[link.id] ?? link.title,
+        Component: link.id === 'agents' ? WorkspaceAgents : link.Component,
+      }),
+    });
+  }, [guard, links, presentation, location.pathname, location.search, navigate]);
 }

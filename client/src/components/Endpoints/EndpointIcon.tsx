@@ -1,16 +1,11 @@
-import { getEndpointField, isAssistantsEndpoint, isAgentsEndpoint } from 'librechat-data-provider';
-import type {
-  TPreset,
-  TConversation,
-  TAgentsMap,
-  TAssistantsMap,
-  TEndpointsConfig,
-} from 'librechat-data-provider';
-import ConvoIconURL from '~/components/Endpoints/ConvoIconURL';
-import MinimalIcon from '~/components/Endpoints/MinimalIcon';
-import { getAgentAvatarUrl, getIconEndpoint } from '~/utils';
-import OfficeAssistantAvatar, { isOfficeAssistant } from '~/components/OfficeAssistantAvatar';
+import { getEndpointField, isAgentsEndpoint } from 'librechat-data-provider';
+import type { TPreset, TConversation, TAgentsMap, TEndpointsConfig } from 'librechat-data-provider';
 import { getModelBrand, ModelIcon } from '~/components/Chat/Menus/Endpoints/components/ModelIcon';
+import OfficeAssistantAvatar, { isOfficeAssistant } from '~/components/OfficeAssistantAvatar';
+import ConvoIconURL from '~/components/Endpoints/ConvoIconURL';
+import { getAgentAvatarUrl, getIconEndpoint } from '~/utils';
+import MinimalIcon from '~/components/Endpoints/MinimalIcon';
+import { resolveProviderIcon } from '~/hooks/Endpoint';
 import { isImageURL } from '~/utils/icons';
 
 const emptyEndpointsConfig = {} as TEndpointsConfig;
@@ -18,8 +13,7 @@ const emptyEndpointsConfig = {} as TEndpointsConfig;
 export default function EndpointIcon({
   conversation,
   endpointsConfig = emptyEndpointsConfig,
-  className = 'mr-0',
-  assistantMap,
+  className = 'me-0',
   agentsMap,
   context,
   size = 20,
@@ -29,10 +23,10 @@ export default function EndpointIcon({
   endpointsConfig: TEndpointsConfig;
   containerClassName?: string;
   context?: 'message' | 'nav' | 'landing' | 'menu-item';
-  assistantMap?: TAssistantsMap;
   agentsMap?: TAgentsMap;
   className?: string;
   size?: number;
+  /** The Office Assistant avatar moves unless the caller asks for a still one. */
   animated?: boolean;
 }) {
   const convoIconURL = conversation?.iconURL ?? '';
@@ -40,19 +34,12 @@ export default function EndpointIcon({
   let endpoint = originalEndpoint;
   endpoint = getIconEndpoint({ endpointsConfig, iconURL: convoIconURL, endpoint });
 
-  const endpointType = getEndpointField(endpointsConfig, endpoint, 'type');
   const endpointIconURL = getEndpointField(endpointsConfig, endpoint, 'iconURL');
+  const { provider } = resolveProviderIcon({ endpoint, endpointsConfig });
 
   const agent = isAgentsEndpoint(endpoint) ? agentsMap?.[conversation?.agent_id ?? ''] : null;
-  const assistant = isAssistantsEndpoint(endpoint)
-    ? assistantMap?.[endpoint]?.[conversation?.assistant_id ?? '']
-    : null;
   const agentAvatar = getAgentAvatarUrl(agent) ?? '';
   const agentName = agent?.name ?? '';
-  const assistantAvatar = (assistant && (assistant.metadata?.avatar as string)) || '';
-  const assistantName = assistant && (assistant.name ?? '');
-  const entityAvatar = agentAvatar || assistantAvatar;
-  const entityName = agentName || assistantName || '';
   const hasCustomIcon =
     isImageURL(convoIconURL) || (convoIconURL !== '' && convoIconURL !== originalEndpoint);
 
@@ -60,44 +47,39 @@ export default function EndpointIcon({
     return <OfficeAssistantAvatar size={size} className={className} animated={animated} />;
   }
 
-  const iconURL = hasCustomIcon ? convoIconURL : entityAvatar || convoIconURL;
+  const iconURL = hasCustomIcon ? convoIconURL : agentAvatar || convoIconURL;
 
-  if (
-    !hasCustomIcon &&
-    !entityAvatar &&
-    conversation?.model &&
-    getModelBrand(conversation.model, endpoint ?? '')
-  ) {
-    return <ModelIcon modelId={conversation.model} endpoint={endpoint ?? ''} size={size} />;
+  /** Synapse: the four main model makers keep their full-colour brand avatars. */
+  const model = conversation?.model;
+  if (!hasCustomIcon && !agentAvatar && model && getModelBrand(model, endpoint ?? '')) {
+    return <ModelIcon modelId={model} endpoint={endpoint ?? ''} size={size} />;
   }
 
   if (isImageURL(iconURL)) {
     return (
       <ConvoIconURL
         iconURL={iconURL}
-        modelLabel={entityName || conversation?.chatGptLabel || conversation?.modelLabel || ''}
+        modelLabel={agentName || conversation?.chatGptLabel || conversation?.modelLabel || ''}
+        provider={provider}
         context={context}
-        endpointIconURL={endpointIconURL}
-        assistantAvatar={assistantAvatar}
-        assistantName={assistantName ?? ''}
         agentAvatar={agentAvatar}
         agentName={agentName}
       />
     );
-  } else {
-    return (
-      <MinimalIcon
-        iconURL={endpointIconURL}
-        endpoint={endpoint}
-        endpointType={endpointType}
-        model={conversation?.model}
-        error={false}
-        className={className}
-        size={size}
-        isCreatedByUser={false}
-        chatGptLabel={undefined}
-        modelLabel={undefined}
-      />
-    );
   }
+
+  return (
+    <MinimalIcon
+      iconURL={endpointIconURL}
+      endpoint={endpoint}
+      endpointsConfig={endpointsConfig}
+      model={conversation?.model}
+      error={false}
+      className={className}
+      size={size}
+      isCreatedByUser={false}
+      chatGptLabel={undefined}
+      modelLabel={undefined}
+    />
+  );
 }

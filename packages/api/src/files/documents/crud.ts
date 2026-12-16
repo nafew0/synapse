@@ -6,11 +6,14 @@ import {
   excelMimeTypes,
   defaultAutoPreparation,
 } from 'librechat-data-provider';
-import type { FilePageScan } from 'librechat-data-provider';
-import type { MistralOCRUploadResult } from '~/types';
+import type { FilePageScan, SpreadsheetParsing } from 'librechat-data-provider';
+import type { MistralOCRUploadResult, ServerRequest } from '~/types';
+import { spreadsheetToText } from './spreadsheet';
 import { summarizeScan } from '../scan/classify';
 import { assertSafeZipSize } from './zipSafety';
 import { readPdfPages } from '../scan/read';
+import { contentToText } from './odt';
+import { docxToText } from './docx';
 
 type ParsedDocument = {
   text: string;
@@ -50,12 +53,14 @@ const ODT_MAX_DECOMPRESSED_SIZE = 50 * megabyte;
  */
 export async function parseDocument({
   file,
+  req,
   ocrMinCharsPerPage = defaultAutoPreparation.ocrMinCharsPerPage,
 }: {
   file: Express.Multer.File;
+  req?: Pick<ServerRequest, 'config'>;
   ocrMinCharsPerPage?: number;
 }): Promise<DocumentParseResult> {
-  const parseFn = getParserForMimeType(file.mimetype);
+  const parseFn = getParserForMimeType(file.mimetype, req?.config?.spreadsheetParsing);
   if (!parseFn) {
     throw new Error(`Unsupported file type in document parser: ${file.mimetype}`);
   }
@@ -87,7 +92,10 @@ export async function parseDocument({
 }
 
 /** Maps a MIME type to its document parser function, or `undefined` if unsupported. */
-function getParserForMimeType(mimetype: string): FileParseFn | undefined {
+function getParserForMimeType(
+  mimetype: string,
+  configured?: Partial<SpreadsheetParsing>,
+): FileParseFn | undefined {
   if (mimetype === 'application/pdf') {
     return pdfToText;
   }
@@ -98,7 +106,7 @@ function getParserForMimeType(mimetype: string): FileParseFn | undefined {
     excelMimeTypes.test(mimetype) ||
     mimetype === 'application/vnd.oasis.opendocument.spreadsheet'
   ) {
-    return excelSheetToText;
+    return async (file) => ({ text: await spreadsheetToText(file, configured) });
   }
   if (mimetype === 'application/vnd.oasis.opendocument.text') {
     return odtToText;
@@ -120,7 +128,7 @@ async function pdfToText(
   };
 }
 
-/** Parses Word document, returns text inside. */
+/** Parses Word document, returns text inside, with each table as CSV rows. */
 async function wordDocToText(file: Express.Multer.File): Promise<ParsedDocument> {
   const buffer = await fs.promises.readFile(file.path);
   /* Reject zip-bomb DOCX before mammoth's internal extractor runs.
@@ -128,66 +136,12 @@ async function wordDocToText(file: Express.Multer.File): Promise<ParsedDocument>
    * sub-1MB compressed bomb (~200x ratio) would block the event loop
    * and spike RSS to ~1GB. See SEC review on PR #12934. */
   await assertSafeZipSize(buffer, { name: file.originalname ?? 'docx' });
-  const { extractRawText } = await import('mammoth');
-  const rawText = await extractRawText({ buffer });
-  return { text: rawText.value };
+  return { text: await docxToText(buffer) };
 }
 
-/** Parses Excel sheet, returns text inside. */
-async function excelSheetToText(file: Express.Multer.File): Promise<ParsedDocument> {
-  // xlsx CDN build (0.20.x) does not bind fs internally when dynamically imported;
-  // readFile() fails with "Cannot access file". read() takes a pre-loaded Buffer instead.
-  const { read, utils } = await import('xlsx');
-  const data = await fs.promises.readFile(file.path);
-  /* Reject zip-bomb XLSX/ODS before SheetJS's internal extractor runs.
-   * `.xls` (BIFF/CFB) is not a ZIP — magic-byte check skips the
-   * validator for it (yauzl would reject it as malformed anyway). */
-  if (data.length >= 4 && data[0] === 0x50 && data[1] === 0x4b) {
-    await assertSafeZipSize(data, { name: file.originalname ?? 'spreadsheet' });
-  }
-  const workbook = read(data, { type: 'buffer' });
-
-  let text = '';
-  for (const sheetName of workbook.SheetNames) {
-    const worksheet = workbook.Sheets[sheetName];
-    const worksheetAsCsvString = utils.sheet_to_csv(worksheet);
-    text += `${sheetName}:\n${worksheetAsCsvString}\n`;
-  }
-
-  return { text };
-}
-
-/**
- * Parses OpenDocument Text (.odt) by extracting the body text from content.xml.
- * Uses regex-based XML extraction scoped to <office:body>: paragraph/heading
- * boundaries become newlines, tab and spacing elements are preserved, and the
- * five standard XML entities are decoded. Complex elements such as frames,
- * text boxes, and annotations are stripped without replacement.
- */
+/** Parses OpenDocument Text (.odt), returns text inside, with each table as CSV rows. */
 async function odtToText(file: Express.Multer.File): Promise<ParsedDocument> {
-  const xml = await extractOdtContentXml(file.path);
-  const bodyMatch = xml.match(/<office:body[^>]*>([\s\S]*?)<\/office:body>/);
-  if (!bodyMatch) {
-    return { text: '' };
-  }
-  const text = bodyMatch[1]
-    .replace(/<\/text:p>/g, '\n')
-    .replace(/<\/text:h>/g, '\n')
-    .replace(/<text:line-break\/>/g, '\n')
-    .replace(/<text:tab\/>/g, '\t')
-    .replace(/<text:s[^>]*\/>/g, ' ')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/[ \t]+/g, ' ')
-    .replace(/\n[ \t]+/g, '\n')
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-  return { text };
+  return { text: contentToText(await extractOdtContentXml(file.path)) };
 }
 
 /**

@@ -1,35 +1,73 @@
 const express = require('express');
 const { PublicErrorCodes } = require('librechat-data-provider');
 const {
+  reportLocatorTraversalFailure,
+  agentStartupTelemetryMiddleware,
   isEnabled,
   GenerationJobManager,
+  handleQueuedCompactionRequest,
+  createBackgroundChildAbortGuard,
   TERMINAL_PUBLICATION_RECONNECT_ERROR,
-  hasPersistableAbortContent,
-  buildAbortedResponseMetadata,
+  stopGeneration,
+  toStopResponse,
+  canStopGeneration,
   isPendingActionStale,
-  toClientPendingAction,
-  isHITLEnabled,
-  captureAgentCheckpointGeneration,
-  deleteAgentCheckpoint,
-  attachAskUserQuestionAnswers,
-  attachAskUserQuestionArgs,
+  projectAssistantPendingAction,
+  getGenerationElapsedMs,
+  isTemporaryGeneration,
+  getRunningCodeApprovalMode,
+  getJoblessStatus,
   createMessageFilterPii,
+  createPrivateTextIngress,
+  isPrivateTextChatSubmission,
+  isPreDenialTextSubmission,
+  keyRunContext,
   isAgentTriggerRequest,
   exemptAgentTriggerFromIpLimiter,
   toChatErrorText,
+  applyDiscordAskMemoryPolicy,
+  captureScheduleFireContext,
+  authenticateFixedDispatch,
+  exemptTriggerFromUserLimiter,
+  detectGenerationRetry,
+  isConfirmedGenerationRetry,
+  generationRetryProbeLimiter,
+  generationRetryLimiter,
+  startSseKeepalive,
+  rejectPrivateScheduleStream,
+  rejectFixedStreamReference,
+  rejectProtectedAssistantSteer,
+  authorizeAssistantResume,
+  createReplayWriter,
+  activateReplay,
 } = require('@librechat/api');
-const { createSseStreamTelemetry } = require('@librechat/api/telemetry');
+const {
+  bindProtectedTelemetry,
+  createSseStreamTelemetry,
+  protectChatReplayTelemetry,
+  protectDetachedDispatchTelemetry,
+  protectChatTelemetry,
+} = require('@librechat/api/telemetry');
 const { logger } = require('@librechat/data-schemas');
 const {
   uaParser,
   checkBan,
   moderateText,
   requireJwtAuth,
+  requireTermsAcceptance,
   messageIpLimiter,
-  configMiddleware,
+  strictConfigMiddleware,
   messageUserLimiter,
+  loadStreamKeepaliveMs,
+  loadReplayConfig,
 } = require('~/server/middleware');
 const SteerController = require('~/server/controllers/agents/steer');
+const {
+  AgentQueuedTurnEnqueueController,
+  AgentQueuedTurnEnqueueV2Controller,
+  AgentQueuedTurnListController,
+  AgentQueuedTurnCancelController,
+} = require('~/server/controllers/agents/queuedTurns');
 const {
   GENERATION_PROTOCOL_HEADER,
   GENERATION_PROTOCOL_V2,
@@ -37,11 +75,21 @@ const {
   getServerGenerationProtocol,
   negotiateExistingGenerationProtocol,
 } = require('~/server/controllers/agents/protocol');
-const { saveMessage } = require('~/models');
+const { getFiles, getConvoCodeApprovalMode } = require('~/models');
+const stop = require('~/server/services/Agents/stop');
 const responses = require('./responses');
+const {
+  reviewBackgroundResponse,
+  submitBackgroundResponseReview,
+  cancelOwnerBackgroundResponse,
+} = require('~/server/services/Responses');
+const management = require('./management');
+const conversations = require('./conversations');
+const skills = require('./skills');
 const openai = require('./openai');
 const { v1 } = require('./v1');
 const chat = require('./chat');
+const fixedStream = require('./fixedStream');
 
 const { LIMIT_MESSAGE_IP, LIMIT_MESSAGE_USER } = process.env ?? {};
 
@@ -58,10 +106,7 @@ function hasTenantMismatch(job, user) {
  * validation, not-found, and authorization envelopes; it never leaks an
  * existing job's marker to an unauthorized caller. */
 function negotiateRequestGenerationProtocol(req) {
-  return Math.min(
-    getRequestedGenerationProtocol(req),
-    getServerGenerationProtocol(GenerationJobManager),
-  );
+  return Math.min(getRequestedGenerationProtocol(req), getServerGenerationProtocol());
 }
 
 /** Every generation-control JSON envelope carries the exact numeric protocol
@@ -74,30 +119,15 @@ function sendGenerationJson(res, status, body, generationProtocolVersion) {
 }
 
 async function sendJoblessStatus(req, res, conversationId) {
-  // The default completeJob path deletes the job record immediately, so the
-  // jobless branch IS the common reload-after-terminal case — parked steers
-  // live under their own bounded-TTL key and authorize from their stored owner.
-  const requestedProtocolVersion = getRequestedGenerationProtocol(req);
-  const claimed = await GenerationJobManager.steering.claimDetailed(
+  const status = await getJoblessStatus(
+    GenerationJobManager,
     conversationId,
-    {
-      userId: req.user.id,
-      tenantId: req.user.tenantId,
-    },
-    requestedProtocolVersion,
+    req.user,
+    getRequestedGenerationProtocol(req),
+    getServerGenerationProtocol(),
   );
-  const generationProtocolVersion = Math.min(
-    requestedProtocolVersion,
-    claimed.steers.length > 0
-      ? claimed.generationProtocolVersion
-      : getServerGenerationProtocol(GenerationJobManager),
-  );
-  res.set(GENERATION_PROTOCOL_HEADER, String(generationProtocolVersion));
-  return res.json({
-    active: false,
-    generationProtocolVersion,
-    ...(claimed.steers.length > 0 && { unrecoveredSteers: claimed.steers }),
-  });
+  res.set(GENERATION_PROTOCOL_HEADER, String(status.generationProtocolVersion));
+  return res.json(status);
 }
 
 const router = express.Router();
@@ -111,25 +141,79 @@ const router = express.Router();
 router.use('/v1/responses', responses);
 
 /**
+ * Machine-authenticated Agent Management routes.
+ * Mounted before the catch-all execution router so management requests cannot
+ * inherit execution authentication or API-key fallback behavior.
+ */
+router.use('/v1/agents', management);
+router.use('/v1/skills', skills);
+router.use('/v1/conversations', conversations);
+
+/**
  * OpenAI-compatible API routes (API key authentication handled in route file)
  * Mounted at /agents/v1 (full path: /api/agents/v1/chat/completions)
  */
 router.use('/v1', openai);
 
+router.use('/chat', protectChatReplayTelemetry);
 router.use(requireJwtAuth);
 // Capture the short-lived trigger identity immediately after authentication. Downstream
 // middleware reads this stable decision instead of re-verifying an expired token.
 router.use((req, _res, next) => {
   req._isAgentTrigger = isAgentTriggerRequest(req);
+  applyDiscordAskMemoryPolicy(req);
+  captureScheduleFireContext(req);
   next();
 });
+// A delivery an API key posted spends under that key and keeps a record of its run.
+router.use(keyRunContext);
+router.post('/chat/fixed/dispatch', authenticateFixedDispatch);
+router.use(protectDetachedDispatchTelemetry);
+// Denials may persist submitted text on chat control routes too. Load policy before
+// any such denial; transformation remains limited to fresh interactive turns.
+const privateTextIngress = createPrivateTextIngress({
+  getFilters: (req) => req.config?.filters,
+  getLegacyPii: (req) => req.config?.messageFilter?.pii,
+  getKey: () => process.env.CREDS_KEY ?? '',
+});
+const chatConfigMiddleware = protectChatTelemetry(strictConfigMiddleware);
+const startupConfigMiddleware = protectChatTelemetry(
+  strictConfigMiddleware,
+  agentStartupTelemetryMiddleware,
+);
+router.use(
+  '/chat',
+  rejectPrivateScheduleStream,
+  unless((req) => !isPreDenialTextSubmission(req), startupConfigMiddleware),
+  unless((req) => !isPrivateTextChatSubmission(req), privateTextIngress),
+);
 router.use(checkBan);
 router.use(uaParser);
+router.get('/responses/:id/review', requireTermsAcceptance, reviewBackgroundResponse);
+router.post(
+  '/responses/:id/review',
+  requireTermsAcceptance,
+  chatConfigMiddleware,
+  ...(isEnabled(LIMIT_MESSAGE_IP) ? [messageIpLimiter] : []),
+  ...(isEnabled(LIMIT_MESSAGE_USER) ? [messageUserLimiter] : []),
+  submitBackgroundResponseReview,
+);
+router.post(
+  '/responses/:id/cancel',
+  requireTermsAcceptance,
+  chatConfigMiddleware,
+  ...(isEnabled(LIMIT_MESSAGE_IP) ? [messageIpLimiter] : []),
+  ...(isEnabled(LIMIT_MESSAGE_USER) ? [messageUserLimiter] : []),
+  cancelOwnerBackgroundResponse,
+);
 
 /**
  * Stream endpoints - mounted before chatRouter to bypass rate limiters
  * These are GET requests and don't need message body validation or rate limiting
  */
+
+router.get('/chat/fixed/stream/:conversationId', rejectPrivateScheduleStream, fixedStream);
+router.use('/chat/stream', rejectFixedStreamReference);
 
 /**
  * @route GET /chat/stream/:streamId
@@ -138,7 +222,7 @@ router.use(uaParser);
  * @description Sends sync event with resume state, replays missed chunks, then streams live
  * @query resume=true - Indicates this is a reconnection (sends sync event)
  */
-router.get('/chat/stream/:streamId', async (req, res) => {
+router.get('/chat/stream/:streamId', rejectPrivateScheduleStream, async (req, res) => {
   const { streamId } = req.params;
   const isResume = req.query.resume === 'true';
   const requestProtocolVersion = negotiateRequestGenerationProtocol(req);
@@ -161,11 +245,14 @@ router.get('/chat/stream/:streamId', async (req, res) => {
   }
   let result;
   const attachmentAbortController = new AbortController();
-  req.on('close', () => {
-    logger.debug(`[AgentStream] Client disconnected from ${streamId}`);
-    attachmentAbortController.abort();
-    result?.unsubscribe();
-  });
+  req.on(
+    'close',
+    bindProtectedTelemetry(() => {
+      logger.debug(`[AgentStream] Client disconnected from ${streamId}`);
+      attachmentAbortController.abort();
+      result?.unsubscribe();
+    }),
+  );
 
   const job = await GenerationJobManager.getJob(streamId);
   if (attachmentAbortController.signal.aborted) {
@@ -222,7 +309,14 @@ router.get('/chat/stream/:streamId', async (req, res) => {
     logger.warn(`[AgentStream] Refusing stream with invalid generation identity: ${streamId}`);
     return sendGenerationJson(res, 403, { error: 'Unauthorized' }, requestProtocolVersion);
   }
-  const streamTelemetry = createSseStreamTelemetry({ req, res, streamId, isResume });
+  await loadReplayConfig(req);
+  if (attachmentAbortController.signal.aborted) return;
+  const streamTelemetry = createSseStreamTelemetry({
+    req,
+    res,
+    streamId,
+    isResume,
+  });
 
   res.setHeader('Content-Encoding', 'identity');
   res.setHeader('Content-Type', 'text/event-stream');
@@ -232,26 +326,12 @@ router.get('/chat/stream/:streamId', async (req, res) => {
   res.setHeader(GENERATION_PROTOCOL_HEADER, String(generationProtocolVersion));
   res.flushHeaders();
   streamTelemetry.recordHeadersFlushed();
+  /** Reuse the replay policy read for the keepalive interval. */
+  startSseKeepalive(res, loadStreamKeepaliveMs(req));
 
   logger.debug(`[AgentStream] Client subscribed to ${streamId}, resume: ${isResume}`);
 
-  const writeEvent = (event, options = {}) => {
-    if (generationProtocolVersion < GENERATION_PROTOCOL_V2 && event?.event === 'on_steer_updated') {
-      return true;
-    }
-    if (!res.writableEnded) {
-      const eventName = options.eventName ?? 'message';
-      const payload = `event: ${eventName}\ndata: ${JSON.stringify(event)}\n\n`;
-      res.write(payload);
-      streamTelemetry.recordWrite(payload, { final: options.final });
-      if (typeof res.flush === 'function') {
-        res.flush();
-      }
-      return true;
-    }
-
-    return false;
-  };
+  const writeEvent = createReplayWriter(req, res, job, streamTelemetry, generationProtocolVersion);
 
   const onDone = (event) => {
     streamTelemetry.recordFinalEventEmitted();
@@ -279,7 +359,7 @@ router.get('/chat/stream/:streamId', async (req, res) => {
     res.end();
   };
 
-  const onError = (error) => {
+  const onError = (error, conversation) => {
     if (!res.writableEnded) {
       streamTelemetry.recordErrorEventEmitted();
       if (error === TERMINAL_PUBLICATION_RECONNECT_ERROR) {
@@ -290,39 +370,30 @@ router.get('/chat/stream/:streamId', async (req, res) => {
         res.destroy();
         return;
       }
-      writeEvent({ error, generationProtocolVersion }, { eventName: 'error' });
+      writeEvent({ error, generationProtocolVersion, conversation }, { eventName: 'error' });
       res.end();
     }
   };
 
   if (isResume) {
-    const { subscription, resumeState, pendingEvents } =
-      await GenerationJobManager.subscribeWithResume(streamId, writeEvent, onDone, onError, {
+    const replay = await GenerationJobManager.subscribeWithResume(
+      streamId,
+      writeEvent,
+      onDone,
+      onError,
+      {
         signal: attachmentAbortController.signal,
         expectedCreatedAt: authorizedGenerationCreatedAt,
-      });
-
-    if (subscription && !attachmentAbortController.signal.aborted && !res.writableEnded) {
-      if (resumeState) {
-        writeEvent({ sync: true, resumeState, pendingEvents });
-        GenerationJobManager.markSyncSent(streamId, authorizedGenerationCreatedAt);
-        logger.debug(
-          `[AgentStream] Sent sync event for ${streamId} with ${resumeState.runSteps.length} run steps, ${pendingEvents.length} pending events`,
-        );
-      } else if (pendingEvents.length > 0) {
-        for (const event of pendingEvents) {
-          writeEvent(event);
-        }
-        logger.warn(
-          `[AgentStream] Resume state null for ${streamId}, replayed ${pendingEvents.length} gap events directly`,
-        );
-      }
-      subscription.activate();
-    } else {
-      subscription?.unsubscribe();
-    }
-
-    result = subscription;
+      },
+    );
+    result = activateReplay(
+      replay,
+      res,
+      attachmentAbortController.signal,
+      writeEvent,
+      () => GenerationJobManager.markSyncSent(streamId, authorizedGenerationCreatedAt),
+      streamId,
+    );
   } else {
     result = await GenerationJobManager.subscribe(streamId, writeEvent, onDone, onError, {
       signal: attachmentAbortController.signal,
@@ -377,7 +448,9 @@ router.get('/chat/stream/:streamId', async (req, res) => {
           final: true,
           reconcile: true,
           reconcileReason: generationReplaced ? 'generation_replaced' : 'terminal_payload_missing',
-          ...(expectedGenerationTerminal && { terminalStatus: currentJob.status }),
+          ...(expectedGenerationTerminal && {
+            terminalStatus: currentJob.status,
+          }),
           generationCreatedAt: authorizedGenerationCreatedAt,
           conversation: {
             conversationId: currentJob?.conversationId ?? job.conversationId ?? streamId,
@@ -412,7 +485,7 @@ router.get('/chat/active', async (req, res) => {
  * @access Private
  * @returns { active, streamId, status, aggregatedContent, createdAt, resumeState }
  */
-router.get('/chat/status/:conversationId', async (req, res) => {
+const chatStatus = async (req, res) => {
   const { conversationId } = req.params;
   const requestProtocolVersion = negotiateRequestGenerationProtocol(req);
 
@@ -511,14 +584,25 @@ router.get('/chat/status/:conversationId', async (req, res) => {
     }
   }
 
+  const codeApprovalMode = await getRunningCodeApprovalMode({
+    job,
+    active: isActive,
+    read: getConvoCodeApprovalMode,
+  });
+  resumeState = authorizeAssistantResume(req, job, resumeState);
   res.json({
     active: isActive,
+    // What the run's next gated call is decided under, so an attaching client shows that mode.
+    codeApprovalMode,
+    terminalOutcome: GenerationJobManager.getJobTerminalOutcome(job),
     generationProtocolVersion,
     ...(unrecoveredSteers && { unrecoveredSteers }),
     streamId: conversationId,
     status: job.status,
     aggregatedContent: resumeState?.aggregatedContent ?? [],
     createdAt: job.createdAt,
+    elapsedMs: getGenerationElapsedMs(job),
+    isTemporary: isTemporaryGeneration(req, job.metadata),
     resumeState,
     // Surface the live pending approval so a client rebuilding from /chat/status
     // (reload / cross-replica) has the action id + payload to render and submit
@@ -526,10 +610,16 @@ router.get('/chat/status/:conversationId', async (req, res) => {
     // projection only — resumeContext/requestFingerprint stay server-side.
     pendingAction:
       job.status === 'requires_action' && pendingLive
-        ? toClientPendingAction(pendingAction)
+        ? projectAssistantPendingAction(req.config, job)
         : undefined,
   });
-});
+};
+router.get(
+  '/chat/status/:conversationId',
+  rejectPrivateScheduleStream,
+  chatConfigMiddleware,
+  chatStatus,
+);
 
 /**
  * @route POST /chat/abort
@@ -537,10 +627,16 @@ router.get('/chat/status/:conversationId', async (req, res) => {
  * @access Private
  * @description Mounted before chatRouter to bypass buildEndpointOption middleware
  */
-router.post('/chat/abort', configMiddleware, async (req, res, next) => {
+router.post(
+  '/chat/abort',
+  rejectFixedStreamReference,
+  createBackgroundChildAbortGuard({
+    getJob: (streamId) => GenerationJobManager.getJob(streamId),
+  }),
+);
+router.post('/chat/abort', chatConfigMiddleware, async (req, res, next) => {
   logger.debug(`[AgentStream] ========== ABORT ENDPOINT HIT ==========`);
   logger.debug(`[AgentStream] Method: ${req.method}, Path: ${req.path}`);
-  logger.debug(`[AgentStream] Body:`, req.body);
 
   const requestProtocolVersion = negotiateRequestGenerationProtocol(req);
   let responseProtocolVersion = requestProtocolVersion;
@@ -549,6 +645,11 @@ router.post('/chat/abort', configMiddleware, async (req, res, next) => {
       return sendGenerationJson(res, 400, { code: 'INVALID_ABORT_TARGET' }, requestProtocolVersion);
     }
     const { streamId, conversationId, abortKey, generationCreatedAt } = req.body;
+    logger.debug(`[AgentStream] Abort request`, {
+      conversationId,
+      hasStreamId: typeof streamId === 'string' && streamId.length > 0,
+      hasAbortKey: typeof abortKey === 'string' && abortKey.length > 0,
+    });
     for (const value of [streamId, conversationId, abortKey]) {
       if (
         value != null &&
@@ -629,256 +730,38 @@ router.post('/chat/abort', configMiddleware, async (req, res, next) => {
     logger.debug(`[AgentStream] Computed jobStreamId: ${jobStreamId}`);
 
     if (job && jobStreamId) {
-      if (job.metadata?.userId !== userId) {
+      if (!canStopGeneration(job, req.user)) {
         logger.warn(
           `[AgentStream] Unauthorized abort attempt for ${jobStreamId} by user ${userId}`,
         );
         return sendGenerationJson(res, 403, { error: 'Unauthorized' }, requestProtocolVersion);
       }
-
-      if (hasTenantMismatch(job, req.user)) {
-        return sendGenerationJson(res, 403, { error: 'Unauthorized' }, requestProtocolVersion);
-      }
       const generationProtocolVersion = negotiateExistingGenerationProtocol(req, job);
       responseProtocolVersion = generationProtocolVersion;
       res.set(GENERATION_PROTOCOL_HEADER, String(generationProtocolVersion));
-      if (generationCreatedAt != null && job.createdAt !== generationCreatedAt) {
-        return res.status(409).json({ code: 'RUN_REPLACED', generationProtocolVersion });
-      }
 
-      logger.debug(`[AgentStream] Job found, aborting: ${jobStreamId}`);
-      // Re-attach a paused ask_user_question's args to the abort content BEFORE
-      // abortJob emits the final SSE. Redis reconstructs abort content from the
-      // chunk log, which never saw the pause-time stamp applied to the in-process
-      // contentParts — stamping inside abortJob (not after) means the LIVE client
-      // gets the question too, not just the saved message on reload.
-      const initialResolvedAskUserQuestions = job.metadata?.resolvedAskUserQuestions;
-      const agentsCfg = req.config?.endpoints?.agents;
-      const shouldPruneCheckpoint =
-        isHITLEnabled(agentsCfg?.toolApproval) ||
-        job.metadata?.pendingAction != null ||
-        initialResolvedAskUserQuestions?.length > 0;
-      const checkpointNamespace =
-        typeof job.metadata?.checkpointNamespace === 'string'
-          ? job.metadata.checkpointNamespace
-          : '';
-      /** New jobs have an immutable saver-level namespace, so the terminal
-       * owner can delete that entire namespace (including a checkpoint written
-       * after this route's initial read) without touching a replacement. Legacy
-       * jobs share the root namespace and still need an id snapshot before CAS. */
-      const checkpointGeneration =
-        shouldPruneCheckpoint && checkpointNamespace === ''
-          ? await captureAgentCheckpointGeneration(jobStreamId, agentsCfg?.checkpointer, {
-              throwOnError: true,
-            })
-          : undefined;
-      const abortResult = await GenerationJobManager.abortJob(jobStreamId, {
-        expectedCreatedAt: job.createdAt,
-        transformAbortContent: (content, abortJobData) => {
-          if (!Array.isArray(content)) {
-            return content;
-          }
-          const abortedAskPayload = abortJobData.pendingAction?.payload;
-          const resolvedAskUserQuestions = abortJobData.resolvedAskUserQuestions ?? [];
-          const answeredContent = attachAskUserQuestionAnswers(content, resolvedAskUserQuestions);
-          return abortedAskPayload?.type === 'ask_user_question'
-            ? attachAskUserQuestionArgs(
-                answeredContent,
-                Array.isArray(abortedAskPayload.questions)
-                  ? { questions: abortedAskPayload.questions }
-                  : abortedAskPayload.question,
-                abortedAskPayload.tool_call_id,
-              )
-            : answeredContent;
-        },
-        /** Persist every parent-row prerequisite before publishing the ordinary
-         * abort FINAL. That frame can immediately drain a queued follow-up, whose
-         * parent must already exist and whose graph must not see a stale HITL
-         * checkpoint. Throwing makes the manager publish a conservative
-         * reconciliation frame instead of an unsafe normal FINAL. */
-        beforePublish: async (pendingAbortResult) => {
-          const persistenceErrors = [];
-          const { jobData, text, content } = pendingAbortResult;
-          /** `abortJob` treats a delivered `created` event as a real turn even
-           * when every streamed part is filtered out (for example, an
-           * interrupt before the model's first non-whitespace token). Its
-           * normal FINAL therefore carries an empty unfinished assistant.
-           * Persist that same row before publishing, including when its id is
-           * the underscore-suffixed preliminary id rendered by `created`.
-           * Otherwise interrupt-and-send immediately posts that unsaved id as
-           * its parent and the preliminary-parent fence correctly rejects it. */
-          const shouldPersistAbortedTurn =
-            hasPersistableAbortContent(content) || jobData?.createdEventEmitted === true;
-
-          if (
-            jobData?.userMessage?.messageId &&
-            jobData?.responseMessageId &&
-            shouldPersistAbortedTurn
-          ) {
-            const messageContext = {
-              userId: req?.user?.id,
-              // Source from the job: the stop request does not carry the
-              // original temporary-chat flag.
-              isTemporary: jobData?.isTemporary ?? req?.body?.isTemporary,
-              interfaceConfig: req?.config?.interfaceConfig,
-            };
-            const requestMessage = {
-              ...jobData.userMessage,
-              conversationId: jobData.conversationId,
-              sender: 'User',
-              endpoint: jobData.endpoint,
-              isCreatedByUser: true,
-              user: userId,
-            };
-            const responseMessage = {
-              messageId: jobData.responseMessageId,
-              parentMessageId: jobData.userMessage.messageId,
-              conversationId: jobData.conversationId,
-              content: content || [],
-              text: text || '',
-              sender: jobData.sender || 'AI',
-              endpoint: jobData.endpoint,
-              iconURL: jobData.iconURL,
-              model: jobData.model,
-              unfinished: true,
-              error: false,
-              isCreatedByUser: false,
-              user: userId,
-            };
-
-            const abortMetadata = buildAbortedResponseMetadata(jobData);
-            if (abortMetadata) {
-              responseMessage.metadata = abortMetadata;
-            }
-
-            /** `created` fires before BaseClient starts its asynchronous user
-             * write. A very early interrupt can therefore reach this barrier
-             * with neither row stored. Both writes are idempotent upserts;
-             * await the user prerequisite first, but still attempt the child
-             * write and checkpoint cleanup so every independently useful
-             * operation gets a chance to succeed. */
-            try {
-              const persistedRequest = await saveMessage(messageContext, requestMessage, {
-                context: 'api/server/routes/agents/index.js - abort user prerequisite',
-              });
-              if (!persistedRequest) {
-                throw new Error('Abort user prerequisite was not persisted');
-              }
-            } catch (error) {
-              persistenceErrors.push(error);
-            }
-
-            try {
-              const persistedResponse = await saveMessage(messageContext, responseMessage, {
-                context: 'api/server/routes/agents/index.js - abort endpoint',
-              });
-              if (!persistedResponse) {
-                throw new Error('Abort response was not persisted');
-              }
-              logger.debug(`[AgentStream] Saved partial response for: ${jobStreamId}`);
-            } catch (error) {
-              persistenceErrors.push(error);
-            }
-          }
-
-          /** Attempt checkpoint cleanup even when the message write failed, and
-           * attempt the message write even when cleanup will fail. Both are
-           * independently valuable; any failure still suppresses the normal
-           * FINAL after all required work has been attempted. */
-          if (shouldPruneCheckpoint) {
-            try {
-              await deleteAgentCheckpoint(
-                jobStreamId,
-                agentsCfg?.checkpointer,
-                checkpointGeneration,
-                checkpointNamespace !== ''
-                  ? { throwOnError: true, checkpointNamespace }
-                  : { throwOnError: true },
-              );
-            } catch (error) {
-              persistenceErrors.push(error);
-            }
-          }
-
-          if (persistenceErrors.length === 1) {
-            throw persistenceErrors[0];
-          }
-          if (persistenceErrors.length > 1) {
-            const error = new Error('Abort message persistence and checkpoint cleanup failed');
-            error.causes = persistenceErrors;
-            throw error;
-          }
-        },
-      });
-      if (abortResult.failureReason === 'generation_replaced') {
-        return res.status(409).json({ code: 'RUN_REPLACED', generationProtocolVersion });
-      }
-      if (abortResult.failureReason === 'job_still_active') {
-        res.set('Retry-After', '1');
-        return res.status(409).json({ code: 'RUN_STILL_ACTIVE', generationProtocolVersion });
-      }
-      if (!abortResult.success) {
-        // The route authorized a live generation, but the manager can lose its
-        // terminal CAS to natural completion/error (or observe deletion before
-        // its own lookup). Never claim that Stop won when no abort FINAL exists.
-        if (!abortResult.jobData) {
-          return res.status(404).json({
-            success: false,
-            error: 'Job not found',
-            streamId: jobStreamId,
-            generationProtocolVersion,
-          });
-        }
-
-        const currentJob = await GenerationJobManager.getJob(jobStreamId);
-        if (currentJob && currentJob.createdAt !== job.createdAt) {
-          return res.status(409).json({ code: 'RUN_REPLACED', generationProtocolVersion });
-        }
-        if (currentJob?.status === 'running' || currentJob?.status === 'requires_action') {
-          res.set('Retry-After', '1');
-          return res.status(409).json({ code: 'RUN_STILL_ACTIVE', generationProtocolVersion });
-        }
-
-        if (generationProtocolVersion < GENERATION_PROTOCOL_V2) {
-          return res.json({
-            success: true,
-            aborted: jobStreamId,
-            generationProtocolVersion,
-          });
-        }
-        return res.json({
-          success: false,
-          settled: true,
-          code: 'RUN_ALREADY_SETTLED',
+      const stopped = await stopGeneration(
+        {
           streamId: jobStreamId,
-          generationProtocolVersion,
-          ...(currentJob?.status && { terminalStatus: currentJob.status }),
-        });
-      }
-      logger.debug(`[AgentStream] Job aborted successfully: ${jobStreamId}`, {
-        abortResultSuccess: abortResult.success,
-        abortResultUserMessageId: abortResult.jobData?.userMessage?.messageId,
-        abortResultResponseMessageId: abortResult.jobData?.responseMessageId,
+          job,
+          user: req.user,
+          generationCreatedAt,
+          agents: req.config?.endpoints?.agents,
+          appConfig: req.config,
+          interfaceConfig: req.config?.interfaceConfig,
+          isTemporary: req.body?.isTemporary,
+        },
+        { ...stop, jobs: GenerationJobManager },
+      );
+      const { status, body, retryAfter } = toStopResponse(stopped, {
+        streamId: jobStreamId,
+        protocol: generationProtocolVersion,
+        legacy: generationProtocolVersion < GENERATION_PROTOCOL_V2,
       });
-
-      if (abortResult.persistenceFailed && generationProtocolVersion < GENERATION_PROTOCOL_V2) {
-        res.set('Retry-After', '1');
-        return res.status(409).json({
-          code: 'ABORT_PERSISTENCE_FAILED',
-          generationProtocolVersion,
-        });
+      if (retryAfter) {
+        res.set('Retry-After', retryAfter);
       }
-
-      return res.json({
-        success: true,
-        aborted: jobStreamId,
-        generationProtocolVersion,
-        ...(abortResult.persistenceFailed && { persistenceFailed: true }),
-        // Steers that never reached an injection boundary — restored client-side
-        // as queued chips so the user's words aren't dropped with the abort.
-        ...(!abortResult.persistenceFailed &&
-          abortResult.pendingSteers?.length > 0 && { pendingSteers: abortResult.pendingSteers }),
-      });
+      return res.status(status).json(body);
     }
 
     logger.warn(`[AgentStream] Job not found for streamId: ${jobStreamId}`);
@@ -920,10 +803,31 @@ if (isEnabled(LIMIT_MESSAGE_USER)) {
   steerLimiters.push(messageUserLimiter);
 }
 router.post(
-  '/chat/steer',
-  configMiddleware,
+  '/chat/compact',
+  chatConfigMiddleware,
+  rejectProtectedAssistantSteer,
+  requireTermsAcceptance,
   ...steerLimiters,
-  createMessageFilterPii({ getConfig: (req) => req.config?.messageFilter?.pii }),
+  (req, res) =>
+    handleQueuedCompactionRequest(
+      req,
+      res,
+      GenerationJobManager.getJobStore(),
+      SteerController.createAgentAccessCheck(req),
+    ),
+);
+
+router.post(
+  '/chat/steer',
+  chatConfigMiddleware,
+  rejectProtectedAssistantSteer,
+  ...steerLimiters,
+  createMessageFilterPii({
+    onTraversalFailure: reportLocatorTraversalFailure,
+    getConfig: (req) => req.config?.messageFilter?.pii,
+    getFilters: (req) => req.config?.filters,
+    getFiles,
+  }),
   moderateText,
   SteerController,
 );
@@ -937,9 +841,15 @@ router.post(
  */
 router.post(
   '/chat/steer/deliver',
-  configMiddleware,
+  chatConfigMiddleware,
+  rejectProtectedAssistantSteer,
   ...steerLimiters,
-  createMessageFilterPii({ getConfig: (req) => req.config?.messageFilter?.pii }),
+  createMessageFilterPii({
+    onTraversalFailure: reportLocatorTraversalFailure,
+    getConfig: (req) => req.config?.messageFilter?.pii,
+    getFilters: (req) => req.config?.filters,
+    getFiles,
+  }),
   moderateText,
   SteerController.SteerDeliveryController,
 );
@@ -952,7 +862,7 @@ router.post(
  */
 router.post(
   '/chat/steer/cancel',
-  configMiddleware,
+  chatConfigMiddleware,
   ...steerLimiters,
   SteerController.SteerCancelController,
 );
@@ -965,22 +875,81 @@ router.post(
  */
 router.post(
   '/chat/steer/arm',
-  configMiddleware,
+  chatConfigMiddleware,
+  rejectProtectedAssistantSteer,
   ...steerLimiters,
   SteerController.SteerArmController,
+);
+
+router.post(
+  '/chat/queued-turns',
+  chatConfigMiddleware,
+  ...steerLimiters,
+  createMessageFilterPii({
+    onTraversalFailure: reportLocatorTraversalFailure,
+    getConfig: (req) => req.config?.messageFilter?.pii,
+    getFilters: (req) => req.config?.filters,
+    getFiles,
+  }),
+  moderateText,
+  AgentQueuedTurnEnqueueController,
+);
+router.post(
+  ['/chat/queued-turns/v2', '/chat/queued-turns/v3'],
+  chatConfigMiddleware,
+  ...steerLimiters,
+  createMessageFilterPii({
+    onTraversalFailure: reportLocatorTraversalFailure,
+    getConfig: (req) => req.config?.messageFilter?.pii,
+    getFilters: (req) => req.config?.filters,
+    getFiles,
+  }),
+  moderateText,
+  AgentQueuedTurnEnqueueV2Controller,
+);
+/** Synchronizing durable queue state is read-only and polled while work is
+ * pending. It must not consume the model-submission admission budget. */
+router.get('/chat/queued-turns', chatConfigMiddleware, AgentQueuedTurnListController);
+router.delete(
+  '/chat/queued-turns/:queuedTurnId',
+  chatConfigMiddleware,
+  ...steerLimiters,
+  AgentQueuedTurnCancelController,
 );
 
 router.use('/', v1);
 
 const chatRouter = express.Router();
-chatRouter.use(configMiddleware);
+const useMessageIpLimiter = isEnabled(LIMIT_MESSAGE_IP);
+const useMessageUserLimiter = isEnabled(LIMIT_MESSAGE_USER);
+chatRouter.use(chatConfigMiddleware);
+if (useMessageIpLimiter || useMessageUserLimiter) {
+  chatRouter.use(
+    unless(
+      (req) => exemptAgentTriggerFromIpLimiter(req) || exemptTriggerFromUserLimiter(req),
+      generationRetryProbeLimiter,
+    ),
+  );
+  chatRouter.use(detectGenerationRetry);
+  chatRouter.use(
+    unless(
+      (req) => exemptAgentTriggerFromIpLimiter(req) || exemptTriggerFromUserLimiter(req),
+      generationRetryLimiter,
+    ),
+  );
+}
 
-if (isEnabled(LIMIT_MESSAGE_IP)) {
+if (useMessageIpLimiter) {
   chatRouter.use(unless(exemptAgentTriggerFromIpLimiter, messageIpLimiter));
 }
 
-if (isEnabled(LIMIT_MESSAGE_USER)) {
-  chatRouter.use(messageUserLimiter);
+if (useMessageUserLimiter) {
+  chatRouter.use(
+    unless(
+      (req) => exemptTriggerFromUserLimiter(req) || isConfirmedGenerationRetry(req),
+      messageUserLimiter,
+    ),
+  );
 }
 
 chatRouter.use('/', chat);

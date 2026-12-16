@@ -27,6 +27,15 @@ export interface UnstructuredElement {
   };
 }
 
+export interface DocumentFile {
+  file_id: string;
+  filename: string;
+  type: string;
+  updatedAt?: Date | string;
+  /** Set when the upload already put the file in the sandbox. */
+  metadata?: { codeEnvRef?: object | null } | null;
+}
+
 export interface PartitionFile {
   buffer: Buffer;
   filename: string;

@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { QueryKeys, toErrorReference, ISSUE_REPORT_LIMITS } from 'librechat-data-provider';
 import {
   Label,
   Button,
@@ -13,7 +14,6 @@ import {
   OGDialogContent,
   useToastContext,
 } from '@librechat/client';
-import { QueryKeys, toErrorReference, ISSUE_REPORT_LIMITS } from 'librechat-data-provider';
 import type { TMessage } from 'librechat-data-provider';
 import type { TReportContext } from './payload';
 import { useCreateIssueReportMutation, useGetStartupConfig } from '~/data-provider';
@@ -88,12 +88,12 @@ export default function ReportDialog({
         </OGDialogHeader>
         <div className="flex flex-col gap-4">
           {context.shownMessage && (
-            <p className="rounded-md border border-border-light bg-surface-secondary px-3 py-2 text-sm text-text-primary">
+            <p className="border-border-light bg-surface-secondary text-text-primary rounded-md border px-3 py-2 text-sm">
               {context.shownMessage}
             </p>
           )}
           <div className="flex flex-col gap-2">
-            <Label htmlFor={fieldId} className="text-sm text-text-primary">
+            <Label htmlFor={fieldId} className="text-sm">
               {localize('com_ui_report_issue_label')}
             </Label>
             <Textarea
@@ -119,22 +119,22 @@ export default function ReportDialog({
                 <Label
                   id={`${checkboxId}-label`}
                   htmlFor={checkboxId}
-                  className="cursor-pointer text-sm text-text-primary"
+                  className="cursor-pointer text-sm"
                 >
                   {localize('com_ui_report_issue_include_message')}
                 </Label>
-                <span id={hintId} className="text-xs text-text-secondary">
+                <span id={hintId} className="text-text-secondary text-xs">
                   {localize('com_ui_report_issue_include_message_hint')}
                 </span>
               </div>
             </div>
           )}
-          <p className="text-xs text-text-secondary">
+          <p className="text-text-secondary text-xs">
             {localize('com_ui_report_issue_details_hint')}
             {reference && <> {localize('com_error_reference', { 0: reference })}</>}
           </p>
           {failed && (
-            <p role="alert" className="text-sm text-text-destructive">
+            <p role="alert" className="text-text-destructive text-sm">
               {localize('com_ui_report_issue_failed', { 0: supportEmail })}
             </p>
           )}

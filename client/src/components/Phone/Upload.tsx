@@ -1,11 +1,11 @@
 import { useRef, useState, useCallback } from 'react';
 import { v4 } from 'uuid';
 import { useParams } from 'react-router-dom';
-import { dataService } from 'librechat-data-provider';
 import { Button, Spinner } from '@librechat/client';
+import { dataService } from 'librechat-data-provider';
 import { CheckCircle2, AlertCircle, Smartphone } from 'lucide-react';
-import { usePhoneUploadStatus } from '~/data-provider';
 import { useLocalize, useDocumentTitle } from '~/hooks';
+import { usePhoneUploadStatus } from '~/data-provider';
 
 type SendState = 'sending' | 'sent' | 'failed';
 
@@ -94,23 +94,23 @@ export default function PhoneUpload() {
 
   if (status.isLoading) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-surface-primary">
-        <Spinner className="text-text-secondary" />
+      <main className="bg-surface-primary flex min-h-screen items-center justify-center">
+        <Spinner className="" tone="secondary" />
       </main>
     );
   }
 
   return (
-    <main className="flex min-h-screen flex-col items-center bg-surface-primary px-4 py-10 text-text-primary">
+    <main className="bg-surface-primary text-text-primary flex min-h-screen flex-col items-center px-4 py-10">
       <div className="flex w-full max-w-sm flex-col gap-6">
         <div className="flex flex-col items-center gap-3 text-center">
-          <span className="flex size-12 items-center justify-center rounded-full bg-surface-secondary">
-            <Smartphone className="size-6 text-text-secondary" aria-hidden="true" />
+          <span className="bg-surface-secondary flex size-12 items-center justify-center rounded-full">
+            <Smartphone className="text-text-secondary size-6" aria-hidden="true" />
           </span>
           <h1 className="text-xl font-semibold">
             {localize(isGone ? 'com_ui_phone_page_expired_title' : 'com_ui_phone_page_title')}
           </h1>
-          <p className="text-sm text-text-secondary">
+          <p className="text-text-secondary text-sm">
             {localize(isGone ? 'com_ui_phone_page_expired' : 'com_ui_phone_page_description')}
           </p>
         </div>
@@ -133,14 +133,14 @@ export default function PhoneUpload() {
             >
               {localize('com_ui_phone_page_choose')}
             </Button>
-            <span className="text-xs text-text-secondary">
+            <span className="text-text-secondary text-xs">
               {room === 0
                 ? localize('com_ui_phone_page_full')
                 : localize('com_ui_phone_page_room', { 0: room })}
             </span>
             {limitedTo != null && (
-              <span className="text-xs text-text-secondary" role="status">
-                {localize('com_ui_phone_page_too_many', { 0: limitedTo })}
+              <span className="text-text-secondary text-xs" role="status">
+                {localize('com_ui_phone_pages_limited', { 0: limitedTo })}
               </span>
             )}
           </div>
@@ -151,18 +151,18 @@ export default function PhoneUpload() {
             {items.map((item) => (
               <li
                 key={item.id}
-                className="flex flex-col gap-1 rounded-xl border border-border-light bg-surface-secondary px-3 py-2"
+                className="border-border-light bg-surface-secondary flex flex-col gap-1 rounded-xl border px-3 py-2"
               >
                 <div className="flex items-center gap-2">
-                  {item.state === 'sending' && <Spinner className="size-4 text-text-secondary" />}
+                  {item.state === 'sending' && <Spinner className="size-4" tone="secondary" />}
                   {item.state === 'sent' && (
-                    <CheckCircle2 className="size-4 text-text-secondary" aria-hidden="true" />
+                    <CheckCircle2 className="text-text-secondary size-4" aria-hidden="true" />
                   )}
                   {item.state === 'failed' && (
-                    <AlertCircle className="size-4 text-text-secondary" aria-hidden="true" />
+                    <AlertCircle className="text-text-secondary size-4" aria-hidden="true" />
                   )}
                   <span className="min-w-0 flex-1 truncate text-sm">{item.name}</span>
-                  <span className="text-xs text-text-secondary">
+                  <span className="text-text-secondary text-xs">
                     {item.state === 'sending'
                       ? `${localize('com_ui_phone_page_sending')} ${Math.round(item.progress * 100)}%`
                       : localize(
@@ -173,7 +173,7 @@ export default function PhoneUpload() {
                   </span>
                 </div>
                 {item.error != null && (
-                  <span className="text-xs text-text-secondary">{item.error}</span>
+                  <span className="text-text-secondary text-xs">{item.error}</span>
                 )}
               </li>
             ))}

@@ -1,15 +1,19 @@
 import { useMemo } from 'react';
 import { Permissions, PermissionTypes, normalizeServerName } from 'librechat-data-provider';
-import { useMCPServersQuery } from '~/data-provider';
 import useHasAccess from '~/hooks/Roles/useHasAccess';
+import { useCatalogReady } from '../useCatalogWarmup';
+import { useMCPServersQuery } from '~/data-provider';
 
-/** Users without MCP access would only get a 403, so the list is not requested for them. */
+/** These observers mount from rendered messages, so they must not pull the
+ * server catalog onto the first-render path ahead of the warmup schedule.
+ * Users without MCP access would only get a 403, so the list is not requested for them. */
 function useAccessibleMCPServers() {
+  const mcpServersReady = useCatalogReady('mcpServers');
   const canUseMcp = useHasAccess({
     permissionType: PermissionTypes.MCP_SERVERS,
     permission: Permissions.USE,
   });
-  return useMCPServersQuery({ enabled: canUseMcp }).data;
+  return useMCPServersQuery({ enabled: mcpServersReady && canUseMcp }).data;
 }
 
 export function useMCPIconMap(): Map<string, string> {

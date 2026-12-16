@@ -8,6 +8,25 @@
  * @see https://openresponses.org/specification
  */
 
+import type { ResponseAccounting, ScheduleMCPOutcome } from 'librechat-data-provider';
+import type { StoredResponseRecord } from '@librechat/data-schemas';
+
+export type ResponseResumeAdmissionResult =
+  | {
+      ok: true;
+      record: StoredResponseRecord;
+      status: 'ready' | 'attached';
+      checkpointNamespace: string;
+    }
+  | { ok: false; code: 'response_resume_unavailable' };
+
+export type {
+  AccountingBasis,
+  AccountingModelSource,
+  ResponseAccountingCall,
+  ResponseAccounting,
+} from 'librechat-data-provider';
+
 /* =============================================================================
  * ENUMS
  * ============================================================================= */
@@ -16,7 +35,13 @@
 export type ItemStatus = 'in_progress' | 'incomplete' | 'completed';
 
 /** Response status lifecycle */
-export type ResponseStatus = 'in_progress' | 'completed' | 'failed' | 'incomplete';
+export type ResponseStatus =
+  | 'queued'
+  | 'in_progress'
+  | 'completed'
+  | 'failed'
+  | 'incomplete'
+  | 'cancelled';
 
 /** Message roles */
 export type MessageRole = 'user' | 'assistant' | 'system' | 'developer';
@@ -150,28 +175,28 @@ export type ReasoningContent = ReasoningTextContent;
 
 /** System message input item */
 export interface SystemMessageItemParam {
-  type: 'message';
+  type?: 'message';
   role: 'system';
   content: string | InputContent[];
 }
 
 /** Developer message input item */
 export interface DeveloperMessageItemParam {
-  type: 'message';
+  type?: 'message';
   role: 'developer';
   content: string | InputContent[];
 }
 
 /** User message input item */
 export interface UserMessageItemParam {
-  type: 'message';
+  type?: 'message';
   role: 'user';
   content: string | InputContent[];
 }
 
 /** Assistant message input item */
 export interface AssistantMessageItemParam {
-  type: 'message';
+  type?: 'message';
   role: 'assistant';
   content: string | ModelContent[];
 }
@@ -179,7 +204,7 @@ export interface AssistantMessageItemParam {
 /** Function call input item (for providing context) */
 export interface FunctionCallItemParam {
   type: 'function_call';
-  id: string;
+  id?: string;
   call_id: string;
   name: string;
   arguments: string;
@@ -190,7 +215,8 @@ export interface FunctionCallItemParam {
 export interface FunctionCallOutputItemParam {
   type: 'function_call_output';
   call_id: string;
-  output: string;
+  /** The tool result: plain text, or content parts as the Open Responses spec allows. */
+  output: string | InputContent[];
   status?: ItemStatus;
 }
 
@@ -275,8 +301,8 @@ export type OutputItem = MessageItem | FunctionCallItem | FunctionCallOutputItem
 export interface FunctionTool {
   type: 'function';
   name: string;
-  description?: string;
-  parameters?: Record<string, unknown>;
+  description?: string | null;
+  parameters?: Record<string, unknown> | null;
   strict?: boolean;
 }
 
@@ -326,6 +352,10 @@ export type Metadata = Record<string, string>;
 
 /** Open Responses API Request */
 export interface ResponseRequest {
+  /** Immutable attached-environment choice (LibreChat extension). */
+  code_environment_mode?: import('librechat-data-provider').CodeEnvironmentMode;
+  /** Explicit registered workspaces for attached agents (LibreChat extension). */
+  code_workspaces?: import('librechat-data-provider').CodeWorkspaceSelection[];
   /** Model/agent ID to use */
   model: string;
 
@@ -344,6 +374,9 @@ export interface ResponseRequest {
   /** Whether to stream the response */
   stream?: boolean;
 
+  /** Execute independently of the HTTP connection; requires durable storage. */
+  background?: boolean;
+
   /** Stream options */
   stream_options?: StreamOptions;
 
@@ -351,13 +384,13 @@ export interface ResponseRequest {
   instructions?: string;
 
   /** Maximum output tokens */
-  max_output_tokens?: number;
+  max_output_tokens?: number | null;
 
   /** Maximum tool calls */
   max_tool_calls?: number;
 
   /** Sampling temperature */
-  temperature?: number;
+  temperature?: number | null;
 
   /** Top-p sampling */
   top_p?: number;
@@ -407,6 +440,12 @@ export interface OutputTokensDetails {
   reasoning_tokens: number;
 }
 
+export interface UsageTotals {
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+}
+
 /** Token usage statistics */
 export interface Usage {
   input_tokens: number;
@@ -414,6 +453,10 @@ export interface Usage {
   total_tokens: number;
   input_tokens_details: InputTokensDetails;
   output_tokens_details: OutputTokensDetails;
+  /** LibreChat extension for parent, handoff, and summarization model calls. */
+  primary?: UsageTotals;
+  /** LibreChat extension for isolated subagent child model calls. */
+  subagent?: UsageTotals;
 }
 
 /** Incomplete details */
@@ -423,7 +466,13 @@ export interface IncompleteDetails {
 
 /** Error object */
 export interface ResponseError {
-  type: 'server_error' | 'invalid_request' | 'not_found' | 'model_error' | 'too_many_requests';
+  type:
+    | 'server_error'
+    | 'invalid_request'
+    | 'not_found'
+    | 'model_error'
+    | 'too_many_requests'
+    | 'insufficient_quota';
   code?: string;
   message: string;
   param?: string;
@@ -439,6 +488,23 @@ export interface TextField {
 
 /** Open Responses API Response - All required fields per spec */
 export interface Response {
+  /** Nonterminal warning: do not infer completion, cancellation or permission to replay work. */
+  recovery?: 'execution_state_unavailable';
+  /** LibreChat extension: authenticated browser review, never raw tool/OAuth secrets. */
+  required_action?: {
+    type: 'librechat_review';
+    kind: 'oauth' | 'tool_approval' | 'question';
+    action_id: string;
+    expires_at: number;
+    review_url: string;
+  };
+  /** LibreChat extension; never inferred from the Agent ID in `model`. */
+  accounting?: ResponseAccounting;
+  /**
+   * LibreChat extension: MCP servers the agent selected that did not load. On a response the
+   * run went without them (each `skipped`); on a failed one, why it was refused.
+   */
+  mcp?: ScheduleMCPOutcome[];
   /** Response ID */
   id: string;
 
@@ -759,6 +825,8 @@ export type ResponseEvent =
 
 /** Context for building responses */
 export interface ResponseContext {
+  /** Set only after the response and conversation writes succeed. */
+  stored?: boolean;
   /** Response ID */
   responseId: string;
   /** Model/agent ID */
@@ -769,6 +837,13 @@ export interface ResponseContext {
   previousResponseId?: string;
   /** Instructions */
   instructions?: string;
+  /**
+   * The caller's function tools that were actually declared to the model,
+   * echoed back on the response. Absent until the run resolves them.
+   */
+  tools?: FunctionTool[];
+  /** MCP servers the run went without, or was refused for, once its tools have loaded. */
+  mcp?: ScheduleMCPOutcome[];
 }
 
 /** Validation result for requests */

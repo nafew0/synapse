@@ -8,14 +8,12 @@ const {
   createAllowanceClient,
   createAllowanceService,
   createProvisioner,
-  reserveMoveSeat,
-  releaseMoveSeat,
-  createMemberMover,
   createMemberPlacer,
   createWebhookHandler,
   normalizeOpenIdIssuer,
   quotaAccountFor,
 } = require('@librechat/api');
+const { bdrenMover: mover, recordAuditEntry } = require('./bdrenMover');
 
 const config = readBdrenConfig();
 const client = createAllowanceClient(config);
@@ -25,18 +23,6 @@ const service = createAllowanceService({ config, client });
 const place = createMemberPlacer({
   activate: (args) =>
     require('~/server/services/institutionMembers').activateProvisionedMember(args),
-});
-
-const recordAuditEntry = (input, options) => require('~/models').recordAuditEntry(input, options);
-
-/** Moves an existing person, with their data, between institutions; each seat change is applied once per move. */
-const mover = createMemberMover({
-  reserveSeat: reserveMoveSeat,
-  releaseSeat: releaseMoveSeat,
-  syncMember: (args) => require('~/server/services/tenantAgentAccess').syncTenantMemberSafely(args),
-  clearOverrides: (tenantId) =>
-    require('~/server/services/Config/app').clearOverrideCache(tenantId),
-  recordAuditEntry,
 });
 
 const STRANDED_MOVE_INTERVAL_MS = 5 * 60_000;

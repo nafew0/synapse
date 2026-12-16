@@ -20,10 +20,14 @@ export type Config = {
   overrides: Partial<TCustomConfig>;
   /** Dot-paths that suppress inherited config values during resolution */
   tombstones?: string[];
+  /** Section fingerprints issued only for platform-authorized writes. */
+  platformSections?: Record<string, string>;
   /** Whether this config override is currently active */
   isActive: boolean;
   /** Version number for cache invalidation, auto-increments on overrides change */
   configVersion: number;
+  /** Storage detail of the Mongoose binding: set when `overrides` keys are stored encoded */
+  keyEncoding?: number;
   /** Tenant identifier for multi-tenancy isolation */
   tenantId?: string;
   /** When this config was created */

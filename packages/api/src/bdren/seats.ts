@@ -9,6 +9,9 @@ export type SeatRelease = 'released' | 'already' | 'drift';
 const institutions = (): Model<IInstitution> => mongoose.models.Institution as Model<IInstitution>;
 const users = (): Model<IUser> => mongoose.models.User as Model<IUser>;
 
+/** The BSON types MongoDB's `number` alias covers, which the driver's `$type` typing omits. */
+const NUMERIC_BSON_TYPES = ['double', 'int', 'long', 'decimal'] as const;
+
 /**
  * A seat operation is recorded on the institution in the same update as the counter change, so it
  * is never applied twice. Entries are not capped (a cap could forget an operation a retry still
@@ -38,7 +41,10 @@ async function ensureCounter(tenantId: string): Promise<void> {
     .exec();
   await institutions()
     .updateOne(
-      { tenantId, 'stats.activeMembers': { $not: { $type: 'number' } } },
+      {
+        tenantId,
+        $nor: NUMERIC_BSON_TYPES.map((type) => ({ 'stats.activeMembers': { $type: type } })),
+      },
       { $set: { 'stats.activeMembers': active } },
     )
     .exec();

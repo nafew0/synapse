@@ -1,7 +1,7 @@
+import { USAGE_PACKAGE_SCOPES } from 'librechat-data-provider';
 import type { Document, Types } from 'mongoose';
 
-/** Who a package can be assigned to. */
-export const USAGE_PACKAGE_SCOPES = ['member', 'institution'] as const;
+export { USAGE_PACKAGE_SCOPES };
 export type UsagePackageScope = (typeof USAGE_PACKAGE_SCOPES)[number];
 
 /** The editable fields of a package, in taka. Dollar credits are derived from these and the pricing settings. */

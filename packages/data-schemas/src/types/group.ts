@@ -20,6 +20,9 @@ export interface IGroup extends Document {
   updatedAt?: Date;
   tenantId?: string;
   managedKind?: ManagedGroupKind;
+  /** Derived search tokens (see `~/utils/search`); `select: false`. */
+  nameTokens?: string[];
+  emailTokens?: string[];
 }
 
 export interface CreateGroupRequest {

@@ -1,101 +1,164 @@
-import React, { useMemo } from 'react';
-import { getEndpointField } from 'librechat-data-provider';
+import { useMemo } from 'react';
+import { Feather } from 'lucide-react';
+import { isAgentsEndpoint } from 'librechat-data-provider';
+import { ProviderIcon, useImageLoad } from '@librechat/client';
 import type * as t from 'librechat-data-provider';
 import { getModelBrand, ModelIcon } from '~/components/Chat/Menus/Endpoints/components/ModelIcon';
 import OfficeAssistantAvatar, { isOfficeAssistant } from '~/components/OfficeAssistantAvatar';
-import { getIconKey, getEntity, getIconEndpoint } from '~/utils';
+import { ResolvedProviderIcon } from '~/components/Endpoints/ResolvedProviderIcon';
+import { useProviderIcon, resolveFallbackProvider } from '~/hooks/Endpoint';
 import ConvoIconURL from '~/components/Endpoints/ConvoIconURL';
-import { icons } from '~/hooks/Endpoint/Icons';
+import { cn, getIconEndpoint } from '~/utils';
 import { isImageURL } from '~/utils/icons';
+
+/** Callers frame the mark at two thirds of the round container around it. */
+const artScale = 2 / 3;
+
+const entityAvatarClassName = 'bg-avatar-placeholder h-full w-full rounded-full object-cover';
+
+function AgentAvatar({
+  avatar,
+  agentName,
+  className,
+  size,
+}: {
+  avatar: string;
+  agentName: string;
+  className: string;
+  size?: number;
+}) {
+  const { src, showImage, imgRef, onLoad, onError } = useImageLoad(agentName ? avatar : null);
+
+  if (agentName && showImage && src != null) {
+    return (
+      <img
+        key={src}
+        ref={imgRef}
+        src={src}
+        className={entityAvatarClassName}
+        alt={agentName}
+        width="80"
+        height="80"
+        onLoad={onLoad}
+        onError={onError}
+      />
+    );
+  }
+
+  if (agentName) {
+    return (
+      <span
+        role="img"
+        aria-label={agentName}
+        className="inline-flex h-full w-full items-center justify-center"
+      >
+        <Feather className={className} size={size} aria-hidden="true" />
+      </span>
+    );
+  }
+
+  return <Feather className={cn('icon-2xl', className)} size={size} aria-hidden="true" />;
+}
 
 export default function ConvoIcon({
   conversation,
   endpointsConfig,
-  assistantMap,
   agentsMap,
-  className = '',
-  containerClassName = '',
   context,
   size,
 }: {
   conversation: t.TConversation | t.TPreset | null;
   endpointsConfig: t.TEndpointsConfig;
-  assistantMap: t.TAssistantsMap | undefined;
   agentsMap: t.TAgentsMap | undefined;
-  containerClassName?: string;
   context?: 'message' | 'nav' | 'landing' | 'menu-item';
-  className?: string;
   size?: number;
 }) {
   const iconURL = conversation?.iconURL ?? '';
   let endpoint = conversation?.endpoint;
   endpoint = getIconEndpoint({ endpointsConfig, iconURL, endpoint });
 
-  const { entity, isAgent } = useMemo(
+  const isAgent = isAgentsEndpoint(endpoint);
+  const agent = isAgent ? agentsMap?.[conversation?.agent_id ?? ''] : undefined;
+  const name = agent?.name ?? '';
+  const avatar = agent?.avatar?.filepath;
+  const { provider, imageURL } = useProviderIcon({ endpoint, endpointsConfig, iconURL });
+  const fallbackProvider = useMemo(
     () =>
-      getEntity({
-        endpoint,
-        agentsMap,
-        assistantMap,
-        agent_id: conversation?.agent_id,
-        assistant_id: conversation?.assistant_id,
-      }),
-    [endpoint, conversation?.agent_id, conversation?.assistant_id, agentsMap, assistantMap],
+      provider ??
+      (imageURL != null ? resolveFallbackProvider({ endpoint, endpointsConfig, iconURL }) : null),
+    [provider, imageURL, endpoint, endpointsConfig, iconURL],
   );
 
-  const name = entity?.name ?? '';
-  const avatar = isAgent
-    ? (entity as t.Agent | undefined)?.avatar?.filepath
-    : ((entity as t.Assistant | undefined)?.metadata?.avatar as string);
+  if (isImageURL(iconURL)) {
+    return (
+      <ConvoIconURL
+        iconURL={iconURL}
+        modelLabel={conversation?.chatGptLabel ?? conversation?.modelLabel ?? ''}
+        provider={fallbackProvider}
+        agentAvatar={avatar}
+        agentName={name}
+        context={context}
+      />
+    );
+  }
 
-  const endpointIconURL = getEndpointField(endpointsConfig, endpoint, 'iconURL');
-  const iconKey = getIconKey({ endpoint, endpointsConfig, endpointIconURL });
-  const Icon = icons[iconKey] ?? null;
+  const landing = context === 'landing';
+  const className = landing ? 'h-2/3 w-2/3' : '';
 
-  if (isAgent && isOfficeAssistant(entity as t.Agent | undefined) && !isImageURL(iconURL)) {
+  /** Synapse: the Office Assistant always shows its own animated avatar. */
+  if (isAgent && isOfficeAssistant(agent)) {
     return <OfficeAssistantAvatar size={size ?? 30} className={className} />;
   }
 
-  const hasCustomIcon =
-    isImageURL(iconURL) || (iconURL !== '' && iconURL !== conversation?.endpoint);
-  if (
-    !hasCustomIcon &&
-    !avatar &&
-    conversation?.model &&
-    getModelBrand(conversation.model, endpoint ?? '')
-  ) {
-    return <ModelIcon modelId={conversation.model} endpoint={endpoint ?? ''} size={size} />;
+  /** Synapse: models from the four main makers keep their full-colour brand avatars;
+   *  every other provider goes through the shared provider icon below. */
+  const hasCustomIcon = iconURL !== '' && iconURL !== conversation?.endpoint;
+  const model = conversation?.model;
+  if (!hasCustomIcon && !avatar && model && getModelBrand(model, endpoint ?? '')) {
+    return <ModelIcon modelId={model} endpoint={endpoint ?? ''} size={size} />;
   }
+  const artSize = size != null ? Math.round(size * artScale) : undefined;
+
+  const renderArt = () => {
+    if (isAgent) {
+      return (
+        <AgentAvatar avatar={avatar ?? ''} agentName={name} className={className} size={size} />
+      );
+    }
+
+    if (imageURL != null) {
+      return (
+        <ResolvedProviderIcon
+          provider={provider}
+          fallbackProvider={fallbackProvider}
+          imageURL={imageURL}
+          model={conversation?.model}
+          size={artSize}
+          className={className}
+          alt={endpoint ? `${endpoint} Icon` : ''}
+        />
+      );
+    }
+
+    return (
+      <ProviderIcon
+        provider={provider}
+        model={conversation?.model}
+        size={artSize}
+        className={className}
+      />
+    );
+  };
 
   return (
-    <>
-      {isImageURL(iconURL) ? (
-        <ConvoIconURL
-          iconURL={iconURL}
-          modelLabel={conversation?.chatGptLabel ?? conversation?.modelLabel ?? ''}
-          endpointIconURL={endpointIconURL}
-          assistantAvatar={avatar}
-          assistantName={name}
-          agentAvatar={avatar}
-          agentName={name}
-          context={context}
-        />
-      ) : (
-        <div className={containerClassName}>
-          {endpoint && Icon != null && (
-            <Icon
-              size={size}
-              context={context}
-              endpoint={endpoint}
-              className={className}
-              iconURL={endpointIconURL}
-              assistantName={name}
-              agentName={name}
-              avatar={avatar}
-            />
-          )}
-        </div>
-      )}
-    </>
+    <div
+      className={
+        landing
+          ? 'lc-logo-dot bg-presentation text-text-primary relative flex h-full items-center justify-center rounded-full'
+          : undefined
+      }
+    >
+      {endpoint !== '' && renderArt()}
+    </div>
   );
 }

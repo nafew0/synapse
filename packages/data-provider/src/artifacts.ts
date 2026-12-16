@@ -4,6 +4,13 @@ export enum ArtifactModes {
   CUSTOM = 'custom',
 }
 
+/** Legacy nonempty values select the default renderer. An empty value disables artifacts. */
+export function normalizeArtifactMode(value?: string): ArtifactModes | undefined {
+  if (!value) return undefined;
+  if (value === ArtifactModes.CUSTOM || value === ArtifactModes.SHADCNUI) return value;
+  return ArtifactModes.DEFAULT;
+}
+
 export const utils = `
 import { type ClassValue, clsx } from "clsx"
 import { twMerge } from "tailwind-merge"
@@ -3087,18 +3094,47 @@ export const shadcnComponents = {
   useToast: useToast,
 };
 
-export const essentialShadcnComponents = {
-  utils: utils,
-  avatar: avatar,
-  button: button,
-  card: card,
-  checkbox: checkbox,
-  input: input,
-  label: label,
-  radioGroup: radioGroup,
-  select: select,
-  textarea: textarea,
-  // badge: badge,
-  // dialog: dialog,
-  // table: table,
+/**
+ * The shadcn/ui sources mounted into every React artifact, keyed by the file name a
+ * component imports from `/components/ui/<name>`. The artifacts prompt lists these keys,
+ * so the model is only told about imports that resolve.
+ */
+export const artifactUIComponents: Readonly<Record<string, string>> = {
+  accordion: accordian,
+  'alert-dialog': alertDialog,
+  alert,
+  avatar,
+  badge,
+  breadcrumb,
+  button,
+  calendar,
+  card,
+  carousel,
+  checkbox,
+  collapsible,
+  dialog,
+  drawer,
+  'dropdown-menu': dropdownMenu,
+  input,
+  label,
+  menubar: menuBar,
+  'navigation-menu': navigationMenu,
+  pagination,
+  popover,
+  progress,
+  'radio-group': radioGroup,
+  select,
+  separator,
+  skeleton,
+  slider,
+  switch: switchComponent,
+  table,
+  tabs,
+  textarea,
+  toast,
+  toaster,
+  'toggle-group': toggleGroup,
+  toggle,
+  tooltip,
+  'use-toast': useToast,
 };

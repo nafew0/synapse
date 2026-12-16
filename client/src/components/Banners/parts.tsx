@@ -8,8 +8,8 @@ import { useLocalize } from '~/hooks';
 import store from '~/store';
 
 /** The category's icon, or a blinking dot while an outage is live. */
-export function Marker({ style }: { style: CategoryStyle }) {
-  const { Icon } = style;
+export function Marker({ category }: { category: CategoryStyle }) {
+  const { Icon } = category;
   if (!Icon) {
     return <span aria-hidden="true" className="lc-banner-live size-2 shrink-0 rounded-full" />;
   }
@@ -37,7 +37,7 @@ export function When({ kind, moment, className }: WhenProps) {
   return (
     <span
       className={cn(
-        'lc-banner-fg items-center gap-1.5 whitespace-nowrap text-[12.5px] font-semibold tabular-nums',
+        'lc-banner-fg items-center gap-1.5 text-[12.5px] font-semibold whitespace-nowrap tabular-nums',
         className ?? 'inline-flex',
       )}
     >

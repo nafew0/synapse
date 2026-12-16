@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Types } from 'mongoose';
+import { tenantStorage } from '~/config/tenantContext';
 
 /** Which paid provider a ledger row was billed by. Rows written before this field existed have none. */
 export const TRANSACTION_SERVICES = [
@@ -55,6 +56,10 @@ export interface ITransaction extends Document {
   tokenValue?: number;
   inputTokens?: number;
   writeTokens?: number;
+  /** Subset of `writeTokens` written to the 1-hour cache */
+  write1hTokens?: number;
+  /** Subset of `writeTokens` written to the 12-hour cache */
+  write12hTokens?: number;
   readTokens?: number;
   messageId?: string;
   createdAt?: Date;
@@ -67,6 +72,8 @@ export interface ITransaction extends Document {
   visionCostUsd?: number;
   fileId?: string;
   tenantId?: string;
+  /** The API key whose run spent the tokens. Absent for spend no key caused. */
+  keyId?: string;
   /** Set once a cost-correction script has repriced this row; holds the values it replaced. */
   costCorrection?: CostCorrection;
 }
@@ -153,6 +160,8 @@ const transactionSchema: Schema<ITransaction> = new Schema(
     fileId: { type: String },
     inputTokens: { type: Number },
     writeTokens: { type: Number },
+    write1hTokens: { type: Number },
+    write12hTokens: { type: Number },
     readTokens: { type: Number },
     messageId: { type: String },
     tenantId: {
@@ -170,13 +179,13 @@ const transactionSchema: Schema<ITransaction> = new Schema(
       },
       default: undefined,
     },
+    keyId: { type: String },
   },
   {
     timestamps: true,
   },
 );
 
-transactionSchema.index({ tenantId: 1, createdAt: -1 });
 transactionSchema.index({ tenantId: 1, user: 1, createdAt: -1 });
 transactionSchema.index({ tenantId: 1, modelKey: 1, createdAt: -1 });
 transactionSchema.index({ tenantId: 1, providerKey: 1, createdAt: -1 });
@@ -201,5 +210,43 @@ transactionSchema.index(
     name: 'transaction_idempotency_key',
   },
 );
+
+// Bounded candidate pages for owner-scoped session inspection.
+transactionSchema.index({ user: 1, tenantId: 1, conversationId: 1, _id: -1 });
+/** Insights reads a deployment's spend over a time window. */
+transactionSchema.index({ tenantId: 1, createdAt: -1 });
+/** Spend per API key over a time window. */
+transactionSchema.index(
+  { tenantId: 1, keyId: 1, createdAt: -1 },
+  { partialFilterExpression: { keyId: { $exists: true } } },
+);
+
+type SpendDoc = Pick<ITransaction, 'keyId' | 'tokenType' | 'rawAmount'>;
+
+/**
+ * Spend inside an API key's run names the key, and adds to the run's token totals. The run
+ * routes put the key in the request context, so every writer of the run, however deep, is
+ * covered without passing it along.
+ */
+function stampKey(doc: SpendDoc): void {
+  const { keyId, keySpend } = tenantStorage.getStore() ?? {};
+  if (!keyId) return;
+  doc.keyId ??= keyId;
+  if (!keySpend || doc.keyId !== keyId) return;
+  const tokens = Math.abs(doc.rawAmount ?? 0);
+  if (doc.tokenType === 'prompt') keySpend.inputTokens += tokens;
+  else if (doc.tokenType === 'completion') keySpend.outputTokens += tokens;
+}
+
+transactionSchema.pre('save', function () {
+  if (this.isNew) stampKey(this);
+});
+
+transactionSchema.pre('insertMany', function (docs: SpendDoc[]) {
+  if (!Array.isArray(docs)) return;
+  for (const doc of docs) {
+    if (doc != null) stampKey(doc);
+  }
+});
 
 export default transactionSchema;

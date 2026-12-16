@@ -70,6 +70,7 @@ module.exports = {
   refuseRegistration: refuseWhenSsoOnly(SsoRefusals.registration),
   refusePasswordReset: refuseWhenSsoOnly(SsoRefusals.passwordReset),
   refuseEmailVerification: refuseWhenSsoOnly(SsoRefusals.emailVerification),
+  refuseEmailChange: refuseWhenSsoOnly(SsoRefusals.emailChange),
   refuseInvitation: refuseWhenSsoOnly(SsoRefusals.invitation),
   refuseManaged: refuseWhenSsoOnly(SsoRefusals.managed),
 };

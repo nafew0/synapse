@@ -19,13 +19,17 @@ const isOoxml = (buffer: Buffer): boolean =>
 
 /**
  * Reads a workbook into the grid model: `.xlsx` with its styles through ExcelJS, anything else,
- * or an `.xlsx` ExcelJS cannot open, as values only through SheetJS.
+ * or an OOXML zip ExcelJS cannot open or finds no sheets in (`.xlsb`), as values only through
+ * SheetJS.
  */
 export async function readGrid(buffer: Buffer): Promise<GridBook> {
   const XLSX = await import('xlsx');
   if (isOoxml(buffer)) {
     try {
-      return await readStyledWorkbook(buffer, XLSX.SSF);
+      const styled = await readStyledWorkbook(buffer, XLSX.SSF);
+      if (styled.sheets.length > 0) {
+        return styled;
+      }
     } catch (error) {
       logger.warn(
         `[readGrid] Styled read failed, showing values only: ${(error as Error).message}`,

@@ -37,27 +37,9 @@ describe('Environment Variable Extraction', () => {
     test('should handle empty strings', () => {
       expect(extractEnvVariable('')).toBe('');
     });
-
-    test('should handle strings without variable format', () => {
-      expect(extractEnvVariable('no_var_here')).toBe('no_var_here');
-    });
-
-    /** No longer the expected behavior; keeping for reference */
-    test.skip('should not process multiple variable formats', () => {
-      process.env.FIRST_VAR = 'first';
-      process.env.SECOND_VAR = 'second';
-      expect(extractEnvVariable('${FIRST_VAR} and ${SECOND_VAR}')).toBe(
-        '${FIRST_VAR} and ${SECOND_VAR}',
-      );
-    });
   });
 
   describe('extractEnvVariable function', () => {
-    it('should extract environment variables from exact matches', () => {
-      expect(extractEnvVariable('${TEST_API_KEY}')).toBe('test-api-key-value');
-      expect(extractEnvVariable('${ANOTHER_VALUE}')).toBe('another-value');
-    });
-
     it('should extract environment variables from strings with prefixes', () => {
       expect(extractEnvVariable('prefix-${TEST_API_KEY}')).toBe('prefix-test-api-key-value');
     });
@@ -76,21 +58,6 @@ describe('Environment Variable Extraction', () => {
       expect(extractEnvVariable('$TEST_API_KEY')).toBe('$TEST_API_KEY');
       expect(extractEnvVariable('{TEST_API_KEY}')).toBe('{TEST_API_KEY}');
       expect(extractEnvVariable('TEST_API_KEY')).toBe('TEST_API_KEY');
-    });
-  });
-
-  describe('extractEnvVariable', () => {
-    it('should extract environment variable values', () => {
-      expect(extractEnvVariable('${TEST_API_KEY}')).toBe('test-api-key-value');
-      expect(extractEnvVariable('${ANOTHER_VALUE}')).toBe('another-value');
-    });
-
-    it('should return the original string if environment variable is not found', () => {
-      expect(extractEnvVariable('${NON_EXISTENT_VAR}')).toBe('${NON_EXISTENT_VAR}');
-    });
-
-    it('should return the original string if no environment variable pattern is found', () => {
-      expect(extractEnvVariable('plain-string')).toBe('plain-string');
     });
   });
 
@@ -135,6 +102,7 @@ describe('Environment Variable Extraction', () => {
       expect(isSensitiveEnvVar('CREDS_IV')).toBe(true);
       expect(isSensitiveEnvVar('MEILI_MASTER_KEY')).toBe(true);
       expect(isSensitiveEnvVar('MONGO_URI')).toBe(true);
+      expect(isSensitiveEnvVar('MONGODB_ROOT_PASSWORD')).toBe(true);
       expect(isSensitiveEnvVar('REDIS_URI')).toBe(true);
       expect(isSensitiveEnvVar('REDIS_PASSWORD')).toBe(true);
     });

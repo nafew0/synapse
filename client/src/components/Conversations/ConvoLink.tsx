@@ -1,59 +1,267 @@
-import React from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { TooltipAnchor } from '@librechat/client';
+import type { TOptions } from 'i18next';
+import type { TranslationKeys } from '~/hooks/useLocalize';
 import { cn } from '~/utils';
 
 interface ConvoLinkProps {
   isActiveConvo: boolean;
   isPopoverActive: boolean;
+  isHovered: boolean;
+  isSharedBadgeVisible: boolean;
+  isUnseen: boolean;
+  /** The title shimmers while a reply runs (Synapse), so the label carries the running state. */
+  isGenerating?: boolean;
   title: string | null;
+  subtitle?: string;
+  /** A line under the subtitle, such as the date, on a page tile. */
+  meta?: React.ReactNode;
+  /** Lays the link out as the body of a workspace page tile. */
+  tile?: boolean;
   onRename: () => void;
   isSmallScreen: boolean;
-  /** While the reply streams, the title itself shimmers in place of a spinner. */
-  isGenerating?: boolean;
-  localize: (key: any, options?: any) => string;
+  localize: (key: TranslationKeys, options?: TOptions) => string;
+  /** Shortcuts the row responds to, declared on the element that takes focus so
+   *  assistive tech announces them when the user arrives here. */
+  keyShortcuts?: string;
+  /** Id of text that adds context the title does not carry, such as the chat's project. */
+  describedBy?: string;
   children: React.ReactNode;
 }
+
+const TITLE_SPEED_PX_PER_SECOND = 30;
+const TITLE_START_DELAY_MS = 600;
+const TITLE_HOLD_MS = 2000;
+const TITLE_REVEAL_MS = 800;
+const OVERFLOW_TOLERANCE_PX = 1;
+
+/** Legacy engines expose only `addListener` on MediaQueryList. */
+const observeMediaQuery = (query: MediaQueryList, onChange: () => void) => {
+  if (typeof query.addEventListener === 'function') {
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }
+
+  query.addListener(onChange);
+  return () => query.removeListener(onChange);
+};
 
 const ConvoLink: React.FC<ConvoLinkProps> = ({
   isActiveConvo,
   isPopoverActive,
+  isHovered,
+  isSharedBadgeVisible,
+  isUnseen,
+  isGenerating = false,
   title,
+  subtitle,
+  meta,
+  tile = false,
   onRename,
   isSmallScreen,
-  isGenerating = false,
   localize,
+  keyShortcuts,
+  describedBy,
   children,
 }) => {
+  const [isOverflowing, setIsOverflowing] = useState(false);
+  const titleRef = useRef<HTMLSpanElement>(null);
+  const textRef = useRef<HTMLSpanElement>(null);
+  const fadeRef = useRef<HTMLSpanElement>(null);
+  const displayTitle = title?.trim() || localize('com_ui_untitled');
+
+  const hasTitleOverflow = useCallback(() => {
+    const viewport = titleRef.current;
+    const text = textRef.current;
+    if (!viewport || !text) {
+      return false;
+    }
+    return (
+      text.getBoundingClientRect().width - viewport.getBoundingClientRect().width >
+      OVERFLOW_TOLERANCE_PX
+    );
+  }, []);
+
+  useEffect(() => {
+    const viewport = titleRef.current;
+    const text = textRef.current;
+    if (!viewport || !text) {
+      return;
+    }
+
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let textAnimation: Animation | undefined;
+    let fadeAnimation: Animation | undefined;
+
+    const start = () => {
+      textAnimation?.cancel();
+      fadeAnimation?.cancel();
+      textAnimation = undefined;
+      fadeAnimation = undefined;
+      const overflow = text.getBoundingClientRect().width - viewport.getBoundingClientRect().width;
+      const overflows = overflow > OVERFLOW_TOLERANCE_PX;
+      setIsOverflowing(overflows);
+      if (
+        !isHovered ||
+        subtitle ||
+        isSmallScreen ||
+        reducedMotion.matches ||
+        !overflows ||
+        typeof text.animate !== 'function'
+      ) {
+        return;
+      }
+
+      const direction = getComputedStyle(viewport).direction === 'rtl' ? 1 : -1;
+      const travelDuration = (overflow / TITLE_SPEED_PX_PER_SECOND) * 1000;
+      const duration = travelDuration + TITLE_HOLD_MS;
+      const end = `translateX(${direction * overflow}px)`;
+      const timing: KeyframeAnimationOptions = {
+        duration,
+        delay: TITLE_START_DELAY_MS,
+        iterations: Infinity,
+        easing: 'linear',
+      };
+
+      textAnimation = text.animate(
+        [
+          { transform: 'translateX(0)' },
+          { transform: end, offset: travelDuration / duration },
+          { transform: end },
+        ],
+        timing,
+      );
+
+      /** Retreat the trailing edge fade on the compositor in lockstep with the
+       *  text travel so the last characters read clearly without any rAF loop,
+       *  DOM attribute writes, or CSS mask-size repaints. */
+      const fade = fadeRef.current;
+      if (fade && typeof fade.animate === 'function') {
+        const travelEnd = travelDuration / duration;
+        const revealStart = Math.max(0, (travelDuration - TITLE_REVEAL_MS) / duration);
+        const fadeKeyframes: Keyframe[] =
+          revealStart > 0.001
+            ? [
+                { opacity: 1, offset: 0 },
+                { opacity: 1, offset: revealStart },
+                { opacity: 0, offset: travelEnd },
+                { opacity: 0, offset: 0.999 },
+                { opacity: 1, offset: 1 },
+              ]
+            : [
+                { opacity: 1, offset: 0 },
+                { opacity: 0, offset: travelEnd },
+                { opacity: 0, offset: 0.999 },
+                { opacity: 1, offset: 1 },
+              ];
+        fadeAnimation = fade.animate(fadeKeyframes, timing);
+      }
+    };
+
+    const observer = new ResizeObserver(start);
+    observer.observe(viewport);
+    observer.observe(text);
+    const unobserveMediaQuery = observeMediaQuery(reducedMotion, start);
+    start();
+
+    return () => {
+      observer.disconnect();
+      unobserveMediaQuery();
+      textAnimation?.cancel();
+      fadeAnimation?.cancel();
+    };
+  }, [isHovered, isSmallScreen, displayTitle, subtitle]);
+
+  const isSelected = isActiveConvo || isPopoverActive;
+  let fadeSurfaceClass = isSelected
+    ? 'from-surface-nav-selected'
+    : 'from-surface-sidebar group-hover:from-surface-nav-hover';
+  if (tile) {
+    fadeSurfaceClass = isSelected
+      ? 'from-surface-hover'
+      : 'from-surface-primary-alt group-hover:from-surface-hover';
+  }
+
   return (
-    <div
-      className={cn(
-        'flex min-w-0 grow items-center gap-2 rounded-lg px-2',
-        isActiveConvo || isPopoverActive ? 'bg-surface-active-alt' : '',
-      )}
-      title={title ?? undefined}
-      aria-current={isActiveConvo ? 'page' : undefined}
-      style={{ width: '100%' }}
-    >
-      {children}
-      <div
-        className={cn(
-          'relative flex-1 grow overflow-hidden whitespace-nowrap',
-          isGenerating && 'lc-title-generating',
-        )}
-        style={{ textOverflow: 'clip' }}
-        onDoubleClick={(e) => {
-          if (isSmallScreen) {
-            return;
+    <TooltipAnchor
+      description={displayTitle}
+      side="top"
+      showOnHover={hasTitleOverflow}
+      onFocusVisible={(event) => {
+        if (!hasTitleOverflow()) {
+          event.preventDefault();
+        }
+      }}
+      render={
+        <button
+          type="button"
+          data-conversation-link=""
+          className={cn(
+            'focus-visible:ring-text-primary flex w-full min-w-0 grow cursor-pointer self-stretch overflow-hidden text-start outline-hidden focus-visible:ring-2 focus-visible:ring-inset',
+            tile
+              ? 'items-start gap-3 rounded-2xl px-3.5 py-3'
+              : 'items-center gap-2 rounded-lg px-2',
+            !tile && (isActiveConvo || isPopoverActive) ? 'bg-surface-nav-selected' : '',
+          )}
+          aria-current={isActiveConvo ? 'page' : undefined}
+          aria-keyshortcuts={keyShortcuts}
+          aria-describedby={describedBy}
+          aria-label={
+            (isSharedBadgeVisible
+              ? localize('com_ui_conversation_label_shared', {
+                  title: displayTitle,
+                })
+              : localize('com_ui_conversation_label', {
+                  title: displayTitle,
+                })) +
+            (isGenerating ? `, ${localize('com_ui_generating')}` : '') +
+            (isUnseen && !isGenerating ? `, ${localize('com_ui_unread')}` : '')
           }
-          e.preventDefault();
-          e.stopPropagation();
-          onRename();
-        }}
-        aria-label={title || localize('com_ui_untitled')}
-      >
-        {title || localize('com_ui_untitled')}
-      </div>
-      {isGenerating && <span className="sr-only">{localize('com_ui_generating')}</span>}
-    </div>
+        >
+          {children}
+          <span className="min-w-0 flex-1">
+            <span
+              ref={titleRef}
+              className={cn(
+                isUnseen && !isGenerating && 'font-semibold',
+                tile && 'text-sm font-medium',
+                'relative block min-w-0 flex-1 overflow-hidden [text-align:start] whitespace-nowrap',
+                isGenerating && 'lc-title-generating',
+              )}
+              onDoubleClick={(e) => {
+                if (isSmallScreen) {
+                  return;
+                }
+                e.preventDefault();
+                e.stopPropagation();
+                onRename();
+              }}
+            >
+              <span ref={textRef} className="inline-block">
+                {displayTitle}
+              </span>
+              <span
+                ref={fadeRef}
+                aria-hidden="true"
+                className={cn(
+                  'pointer-events-none absolute inset-y-0 inset-e-0 w-6 bg-gradient-to-l to-transparent rtl:bg-gradient-to-r',
+                  fadeSurfaceClass,
+                  !isOverflowing && 'hidden',
+                )}
+              />
+            </span>
+            {subtitle && (
+              <span className="text-text-secondary mt-1 block truncate text-xs font-normal">
+                {subtitle}
+              </span>
+            )}
+            {meta != null && (
+              <span className="text-text-tertiary mt-1 block text-xs font-normal">{meta}</span>
+            )}
+          </span>
+        </button>
+      }
+    />
   );
 };
 

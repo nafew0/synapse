@@ -1,11 +1,11 @@
 import type { TStartupConfig } from 'librechat-data-provider';
-import { render, screen } from 'test/layout-test-utils';
 import * as endpointQueries from '~/data-provider/Endpoints/queries';
 import * as miscDataProvider from '~/data-provider/Misc/queries';
 import * as authMutations from '~/data-provider/Auth/mutations';
-import * as authQueries from '~/data-provider/Auth/queries';
-import AuthLayout from '~/components/Auth/AuthLayout';
 import { markExplicitLogout, wasExplicitLogout } from '~/utils';
+import * as authQueries from '~/data-provider/Auth/queries';
+import { render, screen } from 'test/layout-test-utils';
+import AuthLayout from '~/components/Auth/AuthLayout';
 import Login from '~/components/Auth/Login';
 
 jest.mock('librechat-data-provider/react-query');
@@ -99,6 +99,22 @@ test('redirects straight to the BDREN sign-in', () => {
 
   expect(screen.getByText(/Redirecting to Sign in with BDREN/i)).toBeInTheDocument();
   expectOnlyBdrenSignIn();
+});
+
+test('redirects without a consent dialog even when policy links are published', () => {
+  const policies = {
+    privacyPolicy: { externalUrl: 'https://bdren.ai/privacy' },
+    termsOfService: { externalUrl: 'https://bdren.ai/terms' },
+  } as TStartupConfig['interface'];
+  Object.assign(mockSsoOnlyConfig, { interface: policies });
+  try {
+    setup();
+
+    expect(screen.getByText(/Redirecting to Sign in with BDREN/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Decline' })).not.toBeInTheDocument();
+  } finally {
+    Object.assign(mockSsoOnlyConfig, { interface: undefined });
+  }
 });
 
 test('shows only the BDREN button, without redirecting, right after signing out', () => {

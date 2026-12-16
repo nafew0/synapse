@@ -1,10 +1,12 @@
 import React from 'react';
 import '@testing-library/jest-dom';
 import { render, screen } from '@testing-library/react';
-import ImagePreview from '../ImagePreview';
 import Scan, { getClarity } from '../Scan';
 
-const blurOf = () => screen.getByTestId('scan-blur').style.backdropFilter;
+const blurOf = () => {
+  const { style } = screen.getByTestId('scan-blur');
+  return `blur(${style.getPropertyValue('--scan-blur')}) saturate(${style.getPropertyValue('--scan-saturate')})`;
+};
 
 describe('Scan upload overlay', () => {
   test('shows the share of bytes sent while the file uploads', () => {
@@ -65,13 +67,5 @@ describe('Scan upload overlay', () => {
     expect(getClarity(0.5)).toBe(0.25);
     expect(getClarity(1, 'reading')).toBeGreaterThan(getClarity(1));
     expect(getClarity(1, 'ready')).toBe(1);
-  });
-});
-
-describe('ImagePreview while uploading', () => {
-  test('puts the scan overlay with the upload percentage on the image tile', () => {
-    render(<ImagePreview url="/img.png" progress={0.6} uploadProgress={0.75} />);
-
-    expect(screen.getByRole('progressbar')).toHaveTextContent('75%');
   });
 });

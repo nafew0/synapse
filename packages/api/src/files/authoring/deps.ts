@@ -2,7 +2,7 @@ import { Types } from 'mongoose';
 import { randomUUID } from 'crypto';
 import { FileContext } from 'librechat-data-provider';
 import type { IMongoFile } from '@librechat/data-schemas';
-import type { FilterQuery } from 'mongoose';
+import type { QueryFilter } from 'mongoose';
 import type { AuthoringFile, FileAuthoringDeps } from './tools';
 import { truncateCachedText } from '../code/extract';
 
@@ -17,7 +17,7 @@ export interface FileAuthoringContext {
   requestFileIds: string[];
   getConvoFiles: (conversationId: string) => Promise<string[] | null>;
   getFiles: (
-    filter: FilterQuery<IMongoFile>,
+    filter: QueryFilter<IMongoFile>,
     sortOptions?: null,
     selectFields?: string,
   ) => Promise<IMongoFile[] | null>;
@@ -64,7 +64,7 @@ export function createFileAuthoringDeps(context: FileAuthoringContext): FileAuth
       ? ((await context.getConvoFiles(conversationId)) ?? [])
       : [];
     const fileIds = [...new Set([...requestFileIds, ...convoFileIds])];
-    const scopes: FilterQuery<IMongoFile>[] = [{ file_id: { $in: fileIds } }];
+    const scopes: QueryFilter<IMongoFile>[] = [{ file_id: { $in: fileIds } }];
     if (conversationId) {
       scopes.push({ conversationId, context: FileContext.file_authoring });
     }

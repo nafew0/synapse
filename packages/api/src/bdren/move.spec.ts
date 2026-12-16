@@ -1,28 +1,30 @@
 import http from 'http';
 import express from 'express';
-import mongoose, { Types } from 'mongoose';
 import { createHmac } from 'crypto';
+import mongoose, { Types } from 'mongoose';
 import { MongoMemoryServer, MongoMemoryReplSet } from 'mongodb-memory-server';
 import { createModels, createMethods, tenantStorage } from '@librechat/data-schemas';
 import type { IAuditLog, IMemberMove, BdrenAllowancePayload } from '@librechat/data-schemas';
 import type { AddressInfo } from 'net';
 import type { BdrenConfig } from './types';
+import { reserveMoveSeat, releaseMoveSeat } from './seats';
 import { createAllowanceService } from './allowance';
+import { getAlertModel } from '~/admin/alerts/store';
 import { createAllowanceClient } from './client';
 import { createWebhookHandler } from './webhook';
 import { createProvisioner } from './provision';
 import { createMemberPlacer } from './place';
 import { createMemberMover } from './move';
-import { reserveMoveSeat, releaseMoveSeat } from './seats';
 import { readBdrenConfig } from './config';
-import { getAlertModel } from '~/admin/alerts/store';
 
 const SECRET = 'whsec_move';
 const ISSUER = 'https://auth.bdren.test';
 const ORG_X = { id: 'org-x-0000', slug: 'x-uni', name: 'X University' };
 const ORG_Y = { id: 'org-y-0000', slug: 'y-uni', name: 'Y University' };
-const START = '2026-11-15T04:00:00Z';
-const END = '2026-12-15T04:00:00Z';
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** A 30-day window around now, so the answers never expire with the calendar. */
+const START = new Date(Date.now() - 15 * DAY_MS).toISOString();
+const END = new Date(Date.now() + 15 * DAY_MS).toISOString();
 
 function startBdren() {
   const answers = new Map<string, BdrenAllowancePayload>();

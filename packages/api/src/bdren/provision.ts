@@ -15,8 +15,8 @@ import type { AllowanceService } from './allowance';
 import type { IdentityUser } from './identity';
 import { isPlatformStaff, ensureStandaloneScope } from './scope';
 import { normalizeOpenIdIssuer } from '~/auth/openid';
-import { allowanceSubjectFor } from './identity';
 import { syncAlerts } from '~/admin/alerts/store';
+import { allowanceSubjectFor } from './identity';
 
 /** The bdren.ai organization an institution is created for. */
 export interface OrganizationRef {
@@ -25,7 +25,7 @@ export interface OrganizationRef {
   name?: string | null;
 }
 
-export interface ProvisionDeps {
+export interface ProvisionerDeps {
   config: BdrenConfig;
   client: AllowanceClient;
   service: AllowanceService;
@@ -172,7 +172,7 @@ function moveReason(from: string | null, to: string | null): string {
   return to ? 'coverage_joined' : 'coverage_left';
 }
 
-export function createProvisioner(deps: ProvisionDeps): Provisioner {
+export function createProvisioner(deps: ProvisionerDeps): Provisioner {
   const { config, client, service, recordAuditEntry, onCreated, place, mover } = deps;
 
   async function audit(input: RecordAuditEntryInput): Promise<void> {

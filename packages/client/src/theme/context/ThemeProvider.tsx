@@ -3,21 +3,50 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
 import { JSX } from 'react/jsx-runtime';
-import type { IThemeRGB, ThemeDefinition, ThemeMode } from '../types';
-import applyTheme, { applyResolvedTheme, themeOwnedProperties } from '../utils/applyTheme';
-import { fromLegacyTheme, resolveTheme, validateThemeDefinition } from '../registry';
+import {
+  darkTheme,
+  defaultTheme,
+  fromLegacyTheme,
+  highContrastTheme,
+  collectThemeWarnings,
+  resolveTheme,
+  validateThemeDefinition,
+} from 'librechat-data-provider';
+import type { IThemeRGB, ThemeDefinition, ThemeMode } from 'librechat-data-provider';
+import applyTheme, {
+  applyResolvedTheme,
+  clearAppliedTheme,
+  themeOwnedProperties,
+  THEME_SCOPE_ATTRIBUTE,
+  THEME_BOOT_ATTRIBUTE,
+  THEME_DISABLED_ATTRIBUTE,
+  THEME_FIELD_FOCUS_ATTRIBUTE,
+} from '../utils/applyTheme';
+import '../highContrast.css';
+import '../preflight.css';
+import '../parts.css';
+import '../prose.css';
+import '../syntax.css';
 
 const THEME_KEY = 'color-theme';
 const THEME_COLORS_KEY = 'theme-colors';
 const THEME_NAME_KEY = 'theme-name';
 const THEME_DEFINITION_KEY = 'theme-definition';
 const THEME_SOURCE_KEY = 'theme-source';
-const themeModes = ['light', 'dark', 'system'] as const;
+const HIGH_CONTRAST_CLASS = 'high-contrast';
+const themeModes = [
+  'light',
+  'dark',
+  'system',
+  'high-contrast-light',
+  'high-contrast-dark',
+] as const;
 
 type AppearanceMode = (typeof themeModes)[number];
 
@@ -28,12 +57,17 @@ type InitialThemeState = {
 
 type ThemeDOMSnapshot = {
   properties: Map<string, { value: string; priority: string }>;
+  colorScheme: { value: string; priority: string };
   dataTheme: string | null;
+  scope: string | null;
+  disabledStyle: string | null;
+  fieldFocusStyle: string | null;
 };
 
 type ThemeClassSnapshot = {
   dark: boolean;
   light: boolean;
+  highContrast: boolean;
 };
 
 type ThemePropSnapshot = Pick<
@@ -41,9 +75,39 @@ type ThemePropSnapshot = Pick<
   'initialTheme' | 'themeDefinition' | 'themeName' | 'themeRGB'
 >;
 
+type ThemeState = {
+  definition?: ThemeDefinition;
+  legacyColors?: IThemeRGB;
+  name?: string;
+};
+
+type StorageWrite = readonly [key: string, value?: string];
+
+type ThemeTransition = {
+  state: ThemeState;
+  writes: StorageWrite[];
+};
+
+/** A controlled prop change resolved during render; its storage writes wait for the commit. */
+type ControlledThemeSync = {
+  props: ThemePropSnapshot;
+  controlled: boolean;
+  writes: StorageWrite[];
+  appearance?: AppearanceMode;
+};
+
 type ThemeContextType = {
   theme: AppearanceMode;
   setTheme: (theme: string) => void;
+  /**
+   * The scheme and contrast actually in effect. Both are published as state
+   * rather than derived by consumers, because under `system` they come from
+   * media queries React cannot observe: `theme` stays `'system'` when an OS
+   * preference flips, so anything deriving from `theme` alone never rerenders
+   * and keeps whatever it computed on its last render.
+   */
+  resolvedMode: ThemeMode;
+  highContrast: boolean;
   themeRGB?: IThemeRGB;
   setThemeRGB: (colors?: IThemeRGB) => void;
   themeDefinition?: ThemeDefinition;
@@ -56,6 +120,8 @@ type ThemeContextType = {
 export const ThemeContext: React.Context<ThemeContextType> = createContext<ThemeContextType>({
   theme: 'system',
   setTheme: () => undefined,
+  resolvedMode: 'light',
+  highContrast: false,
   setThemeRGB: () => undefined,
   setThemeDefinition: () => undefined,
   setThemeName: () => undefined,
@@ -66,16 +132,65 @@ export interface ThemeProviderProps {
   children: React.ReactNode;
   themeRGB?: IThemeRGB;
   themeDefinition?: ThemeDefinition;
+  /** Whether theme definition, color, name, and source changes should be persisted. */
+  persistThemeDefinition?: boolean;
   themeName?: string;
   initialTheme?: string;
+  /** Theme only this element, without reading or writing the app’s theme storage. Null waits for a target. */
+  target?: HTMLElement | null;
 }
+
+/**
+ * Media queries are read during render by the provider's state initializers and
+ * by consumers, so they have to tolerate the absence of a window the same way
+ * the storage helpers do. On the server both preferences resolve to false, which
+ * renders the light palette with no contrast override; the effects that apply
+ * the real values run on hydration.
+ */
+const matchesMedia = (query: string): boolean =>
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia(query).matches
+    : false;
 
 export const isDark = (theme: string): boolean => {
   if (theme === 'system') {
-    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+    return matchesMedia('(prefers-color-scheme: dark)');
   }
-  return theme === 'dark';
+  return theme === 'dark' || theme === 'high-contrast-dark';
 };
+
+/**
+ * Whether the appearance mode explicitly asks for high contrast. `system` is
+ * excluded here and resolved separately through `prefers-contrast`, because
+ * this predicate answers "what did the user pick", which is what the theme
+ * toggle has to preserve when it flips the colour scheme.
+ */
+export const isHighContrast = (theme: string): boolean =>
+  theme === 'high-contrast-light' || theme === 'high-contrast-dark';
+
+/**
+ * The media queries that mean "the OS asked for more contrast". Windows Contrast
+ * Themes are the reason there are three: the browser turns them into
+ * `forced-colors: active` and reports `prefers-contrast: custom` for a palette
+ * whose own ratio is neither clearly more nor less, so keying off
+ * `prefers-contrast: more` alone misses the platform the README names.
+ */
+const CONTRAST_QUERIES = [
+  '(prefers-contrast: more)',
+  '(prefers-contrast: custom)',
+  '(forced-colors: active)',
+] as const;
+
+/**
+ * `system` follows the OS for contrast the same way it already follows it for
+ * the colour scheme, so a user who has switched on "Increase contrast" gets the
+ * accessible palette without first discovering this setting.
+ */
+const prefersMoreContrast = (): boolean => CONTRAST_QUERIES.some(matchesMedia);
+
+/** The resolved contrast for an appearance mode, explicit choice or OS request. */
+export const resolvesToHighContrast = (theme: string): boolean =>
+  isHighContrast(theme) || (theme === 'system' && prefersMoreContrast());
 
 const isAppearanceMode = (value: string): value is AppearanceMode =>
   themeModes.includes(value as AppearanceMode);
@@ -189,6 +304,119 @@ const getStoredThemeState = (): InitialThemeState => {
 
 const getInitialThemeName = (): string | undefined => readStorage(THEME_NAME_KEY) ?? undefined;
 
+/**
+ * Layout effects run before the browser paints the commit that scheduled them,
+ * which is what keeps a theme change from showing a frame of the previous one.
+ * The server has no paint and warns on layout effects, so it takes the passive form.
+ */
+const useBeforePaintEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
+
+const defineTheme = (definition?: ThemeDefinition): ThemeTransition => ({
+  state: { definition, legacyColors: undefined, name: definition?.name },
+  writes: [
+    [THEME_DEFINITION_KEY, definition ? JSON.stringify(definition) : undefined],
+    [THEME_COLORS_KEY],
+    [THEME_SOURCE_KEY, definition ? 'definition' : undefined],
+    [THEME_NAME_KEY, definition?.name],
+  ],
+});
+
+const applyLegacyColors = (current: ThemeState, colors?: IThemeRGB): ThemeTransition => {
+  const definition = colors
+    ? fromLegacyTheme(colors, current.definition?.name ?? current.name)
+    : undefined;
+  const legacyColors = definition?.modes.light?.colors;
+  return {
+    state: { definition, legacyColors, name: definition?.name },
+    writes: [
+      [THEME_DEFINITION_KEY, definition ? JSON.stringify(definition) : undefined],
+      [THEME_NAME_KEY, definition?.name],
+      [THEME_COLORS_KEY, legacyColors ? JSON.stringify(legacyColors) : undefined],
+      [THEME_SOURCE_KEY, definition ? 'legacy' : undefined],
+    ],
+  };
+};
+
+const renameTheme = (current: ThemeState, name?: string): ThemeTransition => {
+  const nextName = name?.trim() || (current.definition ? 'custom' : undefined);
+  if (!nextName || !current.definition) {
+    return { state: { ...current, name: nextName }, writes: [[THEME_NAME_KEY, nextName]] };
+  }
+
+  const definition = { ...current.definition, name: nextName };
+  return {
+    state: { ...current, definition, name: nextName },
+    writes: [
+      [THEME_NAME_KEY, nextName],
+      [THEME_DEFINITION_KEY, JSON.stringify(definition)],
+      [THEME_SOURCE_KEY, current.legacyColors ? 'legacy' : 'definition'],
+    ],
+  };
+};
+
+const sameThemeProps = (a: ThemePropSnapshot, b: ThemePropSnapshot): boolean =>
+  a.initialTheme === b.initialTheme &&
+  a.themeDefinition === b.themeDefinition &&
+  a.themeName === b.themeName &&
+  a.themeRGB === b.themeRGB;
+
+/**
+ * Folds a change of the controlled props into the theme state, in the order the
+ * props take precedence: a valid definition, then legacy colors, then clearing a
+ * theme the props installed, then the name. Pure, so it can run during render.
+ */
+const syncControlledTheme = (
+  previous: ThemePropSnapshot,
+  next: ThemePropSnapshot,
+  current: ThemeState,
+  controlled: boolean,
+): ThemeTransition & Omit<ControlledThemeSync, 'props' | 'writes'> => {
+  const definitionChanged = next.themeDefinition !== previous.themeDefinition;
+  const legacyColorsChanged = next.themeRGB !== previous.themeRGB;
+  const switchedToLegacyColors =
+    definitionChanged && !next.themeDefinition && next.themeRGB !== undefined;
+  let state = current;
+  let writes: StorageWrite[] = [];
+  let nextControlled = controlled;
+  let clearedControlledDefinition = false;
+  const apply = (transition: ThemeTransition) => {
+    state = transition.state;
+    writes = [...writes, ...transition.writes];
+  };
+
+  if (definitionChanged || legacyColorsChanged) {
+    if (next.themeDefinition) {
+      if (isValidThemeDefinition(next.themeDefinition)) {
+        apply(defineTheme(next.themeDefinition));
+        nextControlled = true;
+      }
+    } else if (next.themeRGB) {
+      apply(applyLegacyColors(state, next.themeRGB));
+      nextControlled = true;
+    } else if (controlled) {
+      apply(defineTheme(undefined));
+      nextControlled = false;
+      clearedControlledDefinition = true;
+    }
+  }
+
+  if (
+    !next.themeDefinition &&
+    (next.themeName !== previous.themeName || switchedToLegacyColors || clearedControlledDefinition)
+  ) {
+    apply(renameTheme(state, next.themeName));
+  }
+
+  const appearance =
+    next.initialTheme !== previous.initialTheme &&
+    next.initialTheme &&
+    isAppearanceMode(next.initialTheme)
+      ? next.initialTheme
+      : undefined;
+
+  return { state, writes, controlled: nextControlled, appearance };
+};
+
 const captureThemeDOM = (root: HTMLElement): ThemeDOMSnapshot => ({
   properties: new Map(
     themeOwnedProperties.map((property) => [
@@ -199,7 +427,14 @@ const captureThemeDOM = (root: HTMLElement): ThemeDOMSnapshot => ({
       },
     ]),
   ),
+  colorScheme: {
+    value: root.style.getPropertyValue('color-scheme'),
+    priority: root.style.getPropertyPriority('color-scheme'),
+  },
   dataTheme: root.getAttribute('data-theme'),
+  scope: root.getAttribute(THEME_SCOPE_ATTRIBUTE),
+  disabledStyle: root.getAttribute(THEME_DISABLED_ATTRIBUTE),
+  fieldFocusStyle: root.getAttribute(THEME_FIELD_FOCUS_ATTRIBUTE),
 });
 
 const restoreThemeDOM = (snapshot: ThemeDOMSnapshot, root: HTMLElement): void => {
@@ -211,10 +446,35 @@ const restoreThemeDOM = (snapshot: ThemeDOMSnapshot, root: HTMLElement): void =>
     root.style.setProperty(property, value, priority);
   });
 
+  if (snapshot.colorScheme.value) {
+    root.style.setProperty(
+      'color-scheme',
+      snapshot.colorScheme.value,
+      snapshot.colorScheme.priority,
+    );
+  } else {
+    root.style.removeProperty('color-scheme');
+  }
+
   if (snapshot.dataTheme === null) {
     root.removeAttribute('data-theme');
   } else {
     root.setAttribute('data-theme', snapshot.dataTheme);
+  }
+  if (snapshot.scope === null) {
+    root.removeAttribute(THEME_SCOPE_ATTRIBUTE);
+  } else {
+    root.setAttribute(THEME_SCOPE_ATTRIBUTE, snapshot.scope);
+  }
+  if (snapshot.disabledStyle === null) {
+    root.removeAttribute(THEME_DISABLED_ATTRIBUTE);
+  } else {
+    root.setAttribute(THEME_DISABLED_ATTRIBUTE, snapshot.disabledStyle);
+  }
+  if (snapshot.fieldFocusStyle === null) {
+    root.removeAttribute(THEME_FIELD_FOCUS_ATTRIBUTE);
+  } else {
+    root.setAttribute(THEME_FIELD_FOCUS_ATTRIBUTE, snapshot.fieldFocusStyle);
   }
 };
 
@@ -222,9 +482,14 @@ export function ThemeProvider({
   children,
   themeRGB: propThemeRGB,
   themeDefinition: propThemeDefinition,
+  persistThemeDefinition = true,
   themeName: propThemeName,
   initialTheme,
+  target,
 }: ThemeProviderProps): JSX.Element {
+  const scoped = target !== undefined;
+  const root =
+    target ?? (scoped || typeof document === 'undefined' ? null : document.documentElement);
   const initialThemeState = useRef<InitialThemeState | undefined>(undefined);
   if (!initialThemeState.current) {
     if (propThemeDefinition && isValidThemeDefinition(propThemeDefinition)) {
@@ -236,7 +501,7 @@ export function ThemeProvider({
         legacyColors: definition.modes.light?.colors,
       };
     } else {
-      const storedThemeState = getStoredThemeState();
+      const storedThemeState = scoped ? {} : getStoredThemeState();
       initialThemeState.current =
         propThemeName !== undefined && storedThemeState.definition
           ? {
@@ -250,9 +515,20 @@ export function ThemeProvider({
     }
   }
 
-  const [theme, setThemeState] = useState<AppearanceMode>(() =>
-    initialTheme && isAppearanceMode(initialTheme) ? initialTheme : getInitialTheme(),
+  const fallback = scoped ? 'system' : getInitialTheme();
+  const initialAppearance =
+    initialTheme && isAppearanceMode(initialTheme) ? initialTheme : fallback;
+  const [theme, setThemeState] = useState<AppearanceMode>(initialAppearance);
+  /**
+   * Seeded from the mode string alone, never from a media query, so a server
+   * render and the first client render agree. `system` therefore starts at the
+   * light palette with no contrast override on both sides, and `applyThemeMode`
+   * publishes the OS-resolved values in its effect, after hydration.
+   */
+  const [resolvedMode, setResolvedMode] = useState<ThemeMode>(
+    initialAppearance !== 'system' && isDark(initialAppearance) ? 'dark' : 'light',
   );
+  const [highContrast, setHighContrast] = useState<boolean>(isHighContrast(initialAppearance));
   const [themeDefinition, setThemeDefinitionState] = useState<ThemeDefinition | undefined>(
     initialThemeState.current.definition,
   );
@@ -264,28 +540,67 @@ export function ThemeProvider({
   const themeDefinitionRef = useRef(themeDefinition);
   themeDefinitionRef.current = themeDefinition;
   const [themeName, setThemeNameState] = useState<string | undefined>(
-    themeDefinition?.name ?? propThemeName ?? getInitialThemeName,
+    themeDefinition?.name ?? propThemeName ?? (scoped ? undefined : getInitialThemeName),
   );
   const themeNameRef = useRef(themeName);
   themeNameRef.current = themeName;
   const persistedInitialProps = useRef(false);
-  const previousThemeProps = useRef<ThemePropSnapshot>({
+  const themeProps: ThemePropSnapshot = {
     initialTheme,
     themeDefinition: propThemeDefinition,
     themeName: propThemeName,
     themeRGB: propThemeRGB,
-  });
-  const controlledThemeActive = useRef(
-    Boolean(
+  };
+  const [controlledSync, setControlledSync] = useState<ControlledThemeSync>(() => ({
+    props: themeProps,
+    controlled: Boolean(
       (propThemeDefinition && isValidThemeDefinition(propThemeDefinition)) ||
         (!propThemeDefinition && propThemeRGB),
     ),
-  );
-  const synchronizedThemeProps = useRef(false);
+    writes: [],
+  }));
+  const persistedControlledSync = useRef(controlledSync);
+
+  /**
+   * A controlled theme change is folded into state during the render that
+   * delivers it (React re-renders before committing), so the layout effect that
+   * applies the theme sees it in the same commit and nothing paints in between.
+   */
+  if (!sameThemeProps(controlledSync.props, themeProps)) {
+    const sync = syncControlledTheme(
+      controlledSync.props,
+      themeProps,
+      { definition: themeDefinition, legacyColors: legacyThemeRGB, name: themeName },
+      controlledSync.controlled,
+    );
+    setControlledSync({
+      props: themeProps,
+      controlled: sync.controlled,
+      writes: sync.writes,
+      appearance: sync.appearance,
+    });
+    setThemeDefinitionState(sync.state.definition);
+    setLegacyThemeRGB(sync.state.legacyColors);
+    setThemeNameState(sync.state.name);
+    if (sync.appearance) {
+      setThemeState(sync.appearance);
+    }
+  }
+
   const themeDOMSnapshot = useRef<ThemeDOMSnapshot | undefined>(undefined);
   const themeClassSnapshot = useRef<ThemeClassSnapshot | undefined>(undefined);
 
-  const restoreAppliedTheme = useCallback((root = window.document.documentElement) => {
+  const writeThemeStorage = useCallback(
+    (key: string, value?: string) => {
+      if (scoped || !persistThemeDefinition) {
+        return;
+      }
+      writeStorage(key, value);
+    },
+    [persistThemeDefinition, scoped],
+  );
+
+  const restoreAppliedTheme = useCallback((root: HTMLElement) => {
     if (!themeDOMSnapshot.current) {
       return;
     }
@@ -307,7 +622,7 @@ export function ThemeProvider({
     }
     persistedInitialProps.current = true;
 
-    if (initialTheme && isAppearanceMode(initialTheme)) {
+    if (!scoped && initialTheme && isAppearanceMode(initialTheme)) {
       writeStorage(THEME_KEY, initialTheme);
     }
 
@@ -326,19 +641,19 @@ export function ThemeProvider({
     const definition = validPropDefinition ?? legacyDefinition;
     if (!definition) {
       if (propThemeName !== undefined && themeDefinition) {
-        writeStorage(THEME_DEFINITION_KEY, JSON.stringify(themeDefinition));
-        writeStorage(THEME_NAME_KEY, themeDefinition.name);
-        writeStorage(THEME_SOURCE_KEY, legacyThemeRGB ? 'legacy' : 'definition');
+        writeThemeStorage(THEME_DEFINITION_KEY, JSON.stringify(themeDefinition));
+        writeThemeStorage(THEME_NAME_KEY, themeDefinition.name);
+        writeThemeStorage(THEME_SOURCE_KEY, legacyThemeRGB ? 'legacy' : 'definition');
       } else if (propThemeName && !themeDefinition) {
-        writeStorage(THEME_NAME_KEY, propThemeName);
+        writeThemeStorage(THEME_NAME_KEY, propThemeName);
       }
       return;
     }
 
-    writeStorage(THEME_DEFINITION_KEY, JSON.stringify(definition));
-    writeStorage(THEME_NAME_KEY, definition.name);
-    writeStorage(THEME_SOURCE_KEY, legacyDefinition ? 'legacy' : 'definition');
-    writeStorage(
+    writeThemeStorage(THEME_DEFINITION_KEY, JSON.stringify(definition));
+    writeThemeStorage(THEME_NAME_KEY, definition.name);
+    writeThemeStorage(THEME_SOURCE_KEY, legacyDefinition ? 'legacy' : 'definition');
+    writeThemeStorage(
       THEME_COLORS_KEY,
       !propThemeDefinition && legacyDefinition
         ? JSON.stringify(legacyDefinition.modes.light?.colors ?? {})
@@ -350,166 +665,157 @@ export function ThemeProvider({
     propThemeDefinition,
     propThemeName,
     propThemeRGB,
+    scoped,
     themeDefinition,
+    writeThemeStorage,
   ]);
 
-  const setTheme = useCallback((newTheme: string) => {
-    if (!isAppearanceMode(newTheme)) {
-      return;
-    }
-    setThemeState(newTheme);
-    writeStorage(THEME_KEY, newTheme);
-  }, []);
+  const setTheme = useCallback(
+    (newTheme: string) => {
+      if (!isAppearanceMode(newTheme)) return;
+      setThemeState(newTheme);
+      if (!scoped) writeStorage(THEME_KEY, newTheme);
+    },
+    [scoped],
+  );
 
-  const setThemeDefinition = useCallback((definition?: ThemeDefinition) => {
-    const errors = definition ? validateThemeDefinition(definition) : [];
-    if (errors.length > 0) {
-      throw new TypeError(errors.join('\n'));
-    }
-    themeDefinitionRef.current = definition;
-    setThemeDefinitionState(definition);
-    legacyThemeRGBRef.current = undefined;
-    setLegacyThemeRGB(undefined);
-    writeStorage(THEME_DEFINITION_KEY, definition ? JSON.stringify(definition) : undefined);
-    writeStorage(THEME_COLORS_KEY);
-    writeStorage(THEME_SOURCE_KEY, definition ? 'definition' : undefined);
-    setThemeNameState(definition?.name);
-    themeNameRef.current = definition?.name;
-    writeStorage(THEME_NAME_KEY, definition?.name);
-  }, []);
+  const commitThemeTransition = useCallback(
+    ({ state, writes }: ThemeTransition) => {
+      themeDefinitionRef.current = state.definition;
+      setThemeDefinitionState(state.definition);
+      legacyThemeRGBRef.current = state.legacyColors;
+      setLegacyThemeRGB(state.legacyColors);
+      themeNameRef.current = state.name;
+      setThemeNameState(state.name);
+      writes.forEach(([key, value]) => writeThemeStorage(key, value));
+    },
+    [writeThemeStorage],
+  );
 
-  const setThemeRGB = useCallback((colors?: IThemeRGB) => {
-    const definition = colors
-      ? fromLegacyTheme(colors, themeDefinitionRef.current?.name ?? themeNameRef.current)
-      : undefined;
-    const legacyColors = definition?.modes.light?.colors;
-    themeDefinitionRef.current = definition;
-    setThemeDefinitionState(definition);
-    legacyThemeRGBRef.current = legacyColors;
-    setLegacyThemeRGB(legacyColors);
-    setThemeNameState(definition?.name);
-    themeNameRef.current = definition?.name;
-    writeStorage(THEME_DEFINITION_KEY, definition ? JSON.stringify(definition) : undefined);
-    writeStorage(THEME_NAME_KEY, definition?.name);
-    writeStorage(THEME_COLORS_KEY, legacyColors ? JSON.stringify(legacyColors) : undefined);
-    writeStorage(THEME_SOURCE_KEY, definition ? 'legacy' : undefined);
-  }, []);
+  const currentThemeState = useCallback(
+    (): ThemeState => ({
+      definition: themeDefinitionRef.current,
+      legacyColors: legacyThemeRGBRef.current,
+      name: themeNameRef.current,
+    }),
+    [],
+  );
 
-  const setThemeName = useCallback((name?: string) => {
-    const currentDefinition = themeDefinitionRef.current;
-    const nextName = name?.trim() || (currentDefinition ? 'custom' : undefined);
-    setThemeNameState(nextName);
-    themeNameRef.current = nextName;
-    writeStorage(THEME_NAME_KEY, nextName);
-
-    if (!nextName || !currentDefinition) {
-      return;
-    }
-
-    const renamedDefinition = { ...currentDefinition, name: nextName };
-    themeDefinitionRef.current = renamedDefinition;
-    setThemeDefinitionState(renamedDefinition);
-    writeStorage(THEME_DEFINITION_KEY, JSON.stringify(renamedDefinition));
-    writeStorage(THEME_SOURCE_KEY, legacyThemeRGBRef.current ? 'legacy' : 'definition');
-  }, []);
-
-  useEffect(() => {
-    if (!synchronizedThemeProps.current) {
-      synchronizedThemeProps.current = true;
-      return;
-    }
-
-    const previous = previousThemeProps.current;
-    const definitionChanged = propThemeDefinition !== previous.themeDefinition;
-    const legacyColorsChanged = propThemeRGB !== previous.themeRGB;
-    const switchedToLegacyColors =
-      definitionChanged && !propThemeDefinition && propThemeRGB !== undefined;
-    let clearedControlledDefinition = false;
-
-    if (definitionChanged || legacyColorsChanged) {
-      if (propThemeDefinition) {
-        if (isValidThemeDefinition(propThemeDefinition)) {
-          setThemeDefinition(propThemeDefinition);
-          controlledThemeActive.current = true;
-        }
-      } else if (propThemeRGB) {
-        setThemeRGB(propThemeRGB);
-        controlledThemeActive.current = true;
-      } else if (controlledThemeActive.current) {
-        setThemeDefinition(undefined);
-        controlledThemeActive.current = false;
-        clearedControlledDefinition = true;
+  const setThemeDefinition = useCallback(
+    (definition?: ThemeDefinition) => {
+      const errors = definition ? validateThemeDefinition(definition) : [];
+      if (errors.length > 0) {
+        throw new TypeError(errors.join('\n'));
       }
-    }
+      commitThemeTransition(defineTheme(definition));
+    },
+    [commitThemeTransition],
+  );
 
-    if (
-      !propThemeDefinition &&
-      (propThemeName !== previous.themeName ||
-        switchedToLegacyColors ||
-        clearedControlledDefinition)
-    ) {
-      setThemeName(propThemeName);
-    }
-    if (initialTheme !== previous.initialTheme && initialTheme && isAppearanceMode(initialTheme)) {
-      setTheme(initialTheme);
-    }
+  const setThemeRGB = useCallback(
+    (colors?: IThemeRGB) => commitThemeTransition(applyLegacyColors(currentThemeState(), colors)),
+    [commitThemeTransition, currentThemeState],
+  );
 
-    previousThemeProps.current = {
-      initialTheme,
-      themeDefinition: propThemeDefinition,
-      themeName: propThemeName,
-      themeRGB: propThemeRGB,
-    };
-  }, [
-    initialTheme,
-    propThemeDefinition,
-    propThemeName,
-    propThemeRGB,
-    setTheme,
-    setThemeDefinition,
-    setThemeName,
-    setThemeRGB,
-  ]);
+  const setThemeName = useCallback(
+    (name?: string) => commitThemeTransition(renameTheme(currentThemeState(), name)),
+    [commitThemeTransition, currentThemeState],
+  );
+
+  /** Storage is not paint, so a controlled change persists after its commit, under the
+   *  gating of the render that made it; each sync is written once. */
+  useEffect(() => {
+    if (persistedControlledSync.current === controlledSync) {
+      return;
+    }
+    persistedControlledSync.current = controlledSync;
+    controlledSync.writes.forEach(([key, value]) => writeThemeStorage(key, value));
+    if (!scoped && controlledSync.appearance) {
+      writeStorage(THEME_KEY, controlledSync.appearance);
+    }
+  }, [controlledSync, scoped, writeThemeStorage]);
+
+  /** Stored, controlled and deployment definitions all arrive here, so each is reported once. */
+  useEffect(() => {
+    const warnings = themeDefinition ? collectThemeWarnings(themeDefinition) : [];
+    if (warnings.length > 0) {
+      console.warn(`[ThemeProvider] ${warnings.join('; ')}`);
+    }
+  }, [themeDefinition]);
 
   const applyThemeMode = useCallback(
     (currentTheme: AppearanceMode) => {
-      const root = window.document.documentElement;
       const mode: ThemeMode = isDark(currentTheme) ? 'dark' : 'light';
+      const highContrast = resolvesToHighContrast(currentTheme);
+      /** Publish both so consumers rerender when an OS preference flips under
+       *  `system`, where `theme` itself never changes. */
+      setResolvedMode(mode);
+      setHighContrast(highContrast);
+      if (!root) return;
+
+      /** The boot script's pre-paint copy is not the host's own state: drop it before the
+       *  snapshot below, in the same pre-paint pass that applies the provider's theme. */
+      if (!scoped && root.hasAttribute(THEME_BOOT_ATTRIBUTE)) {
+        clearAppliedTheme(root);
+      }
 
       if (!themeClassSnapshot.current) {
         themeClassSnapshot.current = {
           dark: root.classList.contains('dark'),
           light: root.classList.contains('light'),
+          highContrast: root.classList.contains(HIGH_CONTRAST_CLASS),
         };
       }
 
       root.classList.toggle('dark', mode === 'dark');
       root.classList.toggle('light', mode === 'light');
+      root.classList.toggle(HIGH_CONTRAST_CLASS, highContrast);
 
-      if (!themeDefinition) {
+      /** A contrast mode is an accessibility need, so it outranks both a
+       *  deployment's custom definition and the legacy RGB colors. */
+      const definition = highContrast ? highContrastTheme : themeDefinition;
+
+      if (!definition) {
         restoreAppliedTheme(root);
         return;
       }
 
       prepareThemeDOM(root);
+      if (highContrast) {
+        root.style.setProperty('color-scheme', mode);
+      }
 
-      if (legacyThemeRGB) {
-        applyTheme(legacyThemeRGB, root);
-        root.dataset.theme = themeDefinition.name;
+      if (!highContrast && legacyThemeRGB) {
+        applyTheme(legacyThemeRGB, root, mode === 'dark' ? darkTheme : defaultTheme);
+        root.dataset.theme = definition.name;
         return;
       }
 
       try {
-        applyResolvedTheme(resolveTheme(themeDefinition, mode), root);
+        applyResolvedTheme(resolveTheme(definition, mode), root);
       } catch (error) {
         restoreAppliedTheme(root);
         console.error('Unable to apply theme definition', error);
       }
     },
-    [legacyThemeRGB, prepareThemeDOM, restoreAppliedTheme, themeDefinition],
+    [root, scoped, legacyThemeRGB, prepareThemeDOM, restoreAppliedTheme, themeDefinition],
   );
 
-  useEffect(() => {
+  useBeforePaintEffect(
+    () => () => {
+      if (!root) return;
+      restoreAppliedTheme(root);
+      if (themeClassSnapshot.current) {
+        root.classList.toggle('dark', themeClassSnapshot.current.dark);
+        root.classList.toggle('light', themeClassSnapshot.current.light);
+        root.classList.toggle(HIGH_CONTRAST_CLASS, themeClassSnapshot.current.highContrast);
+        themeClassSnapshot.current = undefined;
+      }
+    },
+    [root, restoreAppliedTheme],
+  );
+
+  useBeforePaintEffect(() => {
     applyThemeMode(theme);
   }, [applyThemeMode, theme]);
 
@@ -518,37 +824,34 @@ export function ThemeProvider({
       return;
     }
 
-    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    /** `system` tracks both OS preferences it resolves against, when the host
+     *  provides matchMedia at all. */
+    if (typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const queries = [
+      window.matchMedia('(prefers-color-scheme: dark)'),
+      ...CONTRAST_QUERIES.map((query) => window.matchMedia(query)),
+    ];
     const handleChange = () => applyThemeMode('system');
-    mediaQuery.addEventListener('change', handleChange);
-    return () => mediaQuery.removeEventListener('change', handleChange);
+    queries.forEach((query) => query.addEventListener('change', handleChange));
+    return () => queries.forEach((query) => query.removeEventListener('change', handleChange));
   }, [applyThemeMode, theme]);
-
-  useEffect(
-    () => () => {
-      const root = window.document.documentElement;
-      restoreAppliedTheme(root);
-      if (themeClassSnapshot.current) {
-        root.classList.toggle('dark', themeClassSnapshot.current.dark);
-        root.classList.toggle('light', themeClassSnapshot.current.light);
-        themeClassSnapshot.current = undefined;
-      }
-    },
-    [restoreAppliedTheme],
-  );
 
   const resetTheme = useCallback(() => {
     setTheme('system');
     setThemeDefinition(undefined);
-    writeStorage(THEME_COLORS_KEY);
-    restoreAppliedTheme();
-  }, [restoreAppliedTheme, setTheme, setThemeDefinition]);
+    writeThemeStorage(THEME_COLORS_KEY);
+    if (root) restoreAppliedTheme(root);
+  }, [root, restoreAppliedTheme, setTheme, setThemeDefinition, writeThemeStorage]);
 
   const themeRGB = legacyThemeRGB ?? themeDefinition?.modes.light?.colors;
   const value = useMemo(
     () => ({
       theme,
       setTheme,
+      resolvedMode,
+      highContrast,
       themeRGB,
       setThemeRGB,
       themeDefinition,
@@ -563,6 +866,8 @@ export function ThemeProvider({
       setThemeDefinition,
       setThemeName,
       setThemeRGB,
+      resolvedMode,
+      highContrast,
       theme,
       themeDefinition,
       themeName,

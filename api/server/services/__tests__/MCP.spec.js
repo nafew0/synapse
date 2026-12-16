@@ -2,6 +2,8 @@ const mockRegistry = {
   ensureConfigServers: jest.fn(),
   getAllServerConfigs: jest.fn(),
 };
+const mockUpstreamTokenProvider = jest.fn().mockResolvedValue(null);
+const mockCreateOpenIDSessionTokenProvider = jest.fn(() => mockUpstreamTokenProvider);
 
 jest.mock('~/config', () => ({
   getMCPServersRegistry: jest.fn(() => mockRegistry),
@@ -11,6 +13,7 @@ jest.mock('~/config', () => ({
 }));
 
 jest.mock('@librechat/data-schemas', () => ({
+  ...jest.requireActual('@librechat/data-schemas'),
   getTenantId: jest.fn(() => 'tenant-1'),
   logger: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
 }));
@@ -34,6 +37,12 @@ jest.mock('@librechat/api', () => ({
   GenerationJobManager: jest.fn(),
   buildOAuthToolCallName: jest.fn((name) => name),
   getUserMCPAuthMap: jest.fn(),
+  createAuthIdentityContext: ({ user, tenantId }) => ({
+    appUserId: user?._id?.toString?.() ?? user?.id,
+    openidSubject: user?.openidId,
+    tenantId: tenantId ?? user?.tenantId,
+    openidIssuer: user?.openidIssuer,
+  }),
   /** Mirrors the real resolver so these tests still exercise the wrapper's own
    *  plumbing - loading the request config and degrading on failure - rather than
    *  the resolution logic, which is unit-tested in packages/api. Like the real
@@ -66,129 +75,25 @@ jest.mock('~/server/services/OboTokenService', () => ({
 jest.mock('~/server/services/OboPolicyService', () => ({
   createOboTrustChecker: jest.fn(() => async () => true),
 }));
+jest.mock('~/server/services/OpenIDSessionRefresh', () => ({
+  createOpenIDSessionTokenProvider: (...args) => mockCreateOpenIDSessionTokenProvider(...args),
+}));
 jest.mock('~/server/services/Tools/mcp', () => ({
   reinitMCPServer: jest.fn(),
 }));
 
 const { Constants } = require('librechat-data-provider');
 
-const {
-  getAppConfig,
-  getCachedTools,
-  getMCPServerTools,
-  cacheMCPServerTools,
-} = require('~/server/services/Config');
+const { getAppConfig } = require('~/server/services/Config');
 const { reinitMCPServer } = require('~/server/services/Tools/mcp');
-const { getUserMCPAuthMap } = require('@librechat/api');
 const {
   createMCPTool,
-  healMcpToolNames,
-  getAssistantToolDefinitions,
   resolveConfigServers,
   resolveMcpConfigNames,
   resolveAllMcpConfigs,
   resolveMcpServerContext,
   resolveCollisionAuditNames,
 } = require('../MCP');
-
-describe('getAssistantToolDefinitions', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    require('~/config').getMCPManager.mockReset();
-  });
-
-  const req = { user: { id: 'u1', role: 'user' } };
-  const serverConfig = { type: 'streamable-http', url: 'https://app.example.com/mcp' };
-  const toolKey = `search${Constants.mcp_delimiter}app-server`;
-  const mcpDefinition = { type: 'function', function: { name: toolKey } };
-
-  it('combines static definitions with referenced configuration-addressed MCP slices', async () => {
-    getCachedTools.mockResolvedValue({ code_interpreter: { type: 'code_interpreter' } });
-    getAppConfig.mockResolvedValue({ mcpConfig: {} });
-    mockRegistry.ensureConfigServers.mockResolvedValue({});
-    mockRegistry.getAllServerConfigs.mockResolvedValue({ 'app-server': serverConfig });
-    getMCPServerTools.mockResolvedValue({ [toolKey]: mcpDefinition });
-
-    const definitions = await getAssistantToolDefinitions({
-      req,
-      tools: ['code_interpreter', toolKey],
-    });
-
-    expect(definitions).toEqual({
-      code_interpreter: { type: 'code_interpreter' },
-      [toolKey]: mcpDefinition,
-    });
-    expect(getMCPServerTools).toHaveBeenCalledWith('u1', 'app-server', serverConfig);
-  });
-
-  it('recovers and re-caches a referenced server when its slice is missing', async () => {
-    getCachedTools.mockResolvedValue({});
-    getAppConfig.mockResolvedValue({ mcpConfig: {} });
-    mockRegistry.ensureConfigServers.mockResolvedValue({});
-    mockRegistry.getAllServerConfigs.mockResolvedValue({ 'app-server': serverConfig });
-    getMCPServerTools.mockResolvedValue(null);
-    cacheMCPServerTools.mockResolvedValue(undefined);
-    const getServerToolFunctionsSnapshot = jest.fn().mockResolvedValue({
-      tools: { [toolKey]: mcpDefinition },
-      publicationGeneration: 'connection-generation',
-    });
-    require('~/config').getMCPManager.mockReturnValue({ getServerToolFunctionsSnapshot });
-
-    await expect(getAssistantToolDefinitions({ req, tools: [toolKey] })).resolves.toEqual({
-      [toolKey]: mcpDefinition,
-    });
-    expect(cacheMCPServerTools).toHaveBeenCalledWith({
-      userId: 'u1',
-      serverName: 'app-server',
-      serverTools: { [toolKey]: mcpDefinition },
-      serverConfig,
-      publicationGeneration: 'connection-generation',
-    });
-  });
-
-  it('reinitializes a referenced server when its cache and local snapshot are missing', async () => {
-    getCachedTools.mockResolvedValue({});
-    getAppConfig.mockResolvedValue({ mcpConfig: {} });
-    mockRegistry.ensureConfigServers.mockResolvedValue({});
-    mockRegistry.getAllServerConfigs.mockResolvedValue({ 'app-server': serverConfig });
-    getMCPServerTools.mockResolvedValue(null);
-    const getServerToolFunctionsSnapshot = jest.fn().mockResolvedValue({ tools: null });
-    require('~/config').getMCPManager.mockReturnValue({ getServerToolFunctionsSnapshot });
-    const userMCPAuthMap = { 'mcp_app-server': { API_KEY: 'saved' } };
-    getUserMCPAuthMap.mockResolvedValue(userMCPAuthMap);
-    reinitMCPServer.mockResolvedValue({ availableTools: { [toolKey]: mcpDefinition } });
-
-    await expect(getAssistantToolDefinitions({ req, tools: [toolKey] })).resolves.toEqual({
-      [toolKey]: mcpDefinition,
-    });
-    expect(reinitMCPServer).toHaveBeenCalledWith({
-      user: req.user,
-      serverName: 'app-server',
-      serverConfig,
-      userMCPAuthMap,
-    });
-    expect(getUserMCPAuthMap).toHaveBeenCalledWith({
-      userId: 'u1',
-      servers: ['app-server'],
-      findPluginAuthsByKeys: expect.any(Function),
-    });
-  });
-
-  it('propagates config-server resolution failures through the assistant write bridge', async () => {
-    const resolutionError = new Error('config resolution failed');
-    getCachedTools.mockResolvedValue({});
-    getAppConfig.mockResolvedValue({
-      mcpConfig: { 'app-server': { type: 'streamable-http', url: 'https://example.com/mcp' } },
-    });
-    mockRegistry.ensureConfigServers.mockRejectedValue(resolutionError);
-
-    await expect(getAssistantToolDefinitions({ req, tools: [toolKey] })).rejects.toBe(
-      resolutionError,
-    );
-    expect(mockRegistry.getAllServerConfigs).not.toHaveBeenCalled();
-    expect(getMCPServerTools).not.toHaveBeenCalled();
-  });
-});
 
 describe('resolveConfigServers', () => {
   beforeEach(() => jest.clearAllMocks());
@@ -328,6 +233,7 @@ describe('resolveAllMcpConfigs', () => {
         cfg_srv: { name: 'cfg_srv' },
       },
       'user',
+      { idOnTheSource: undefined },
     );
   });
 
@@ -339,7 +245,9 @@ describe('resolveAllMcpConfigs', () => {
     const result = await resolveAllMcpConfigs('u1', { id: 'u1' });
 
     expect(result).toEqual({ yaml_srv: { name: 'yaml_srv' } });
-    expect(mockRegistry.getAllServerConfigs).toHaveBeenCalledWith('u1', {});
+    expect(mockRegistry.getAllServerConfigs).toHaveBeenCalledWith('u1', {}, undefined, {
+      idOnTheSource: undefined,
+    });
   });
 
   it('propagates getAllServerConfigs failures', async () => {
@@ -354,116 +262,6 @@ describe('resolveAllMcpConfigs', () => {
     getAppConfig.mockRejectedValue(new Error('mongo down'));
 
     await expect(resolveAllMcpConfigs('u1', { id: 'u1' })).rejects.toThrow('mongo down');
-  });
-});
-
-describe('healMcpToolNames', () => {
-  beforeEach(() => jest.clearAllMocks());
-
-  const req = { user: { id: 'u1', role: 'user' } };
-
-  it('heals a legacy raw-keyed assistant tool to the normalized cache key', async () => {
-    /** Assistant docs saved pre-normalization resubmit the raw-suffixed
-     *  string on every edit; the controllers' exact lookup would silently
-     *  drop the tool. */
-    getAppConfig.mockResolvedValue({ mcpConfig: { 'Connector: Company': {} } });
-    mockRegistry.ensureConfigServers.mockResolvedValue({});
-    mockRegistry.getAllServerConfigs.mockResolvedValue({ 'Connector: Company': {} });
-    const canonicalKey = `search${Constants.mcp_delimiter}Connector__Company`;
-    const toolDefinitions = { [canonicalKey]: { type: 'function' } };
-
-    const healed = await healMcpToolNames({
-      req,
-      tools: [`search${Constants.mcp_delimiter}Connector: Company`, 'code_interpreter'],
-      toolDefinitions,
-    });
-
-    expect(healed).toEqual([canonicalKey, 'code_interpreter']);
-  });
-
-  it('leaves a SHADOWED raw name untouched (fail closed like the runtime heal)', async () => {
-    /** With `foo` and `foo!` both configured, rewriting `search_mcp_foo!`
-     *  would land on the WINNER server's key. */
-    getAppConfig.mockResolvedValue({ mcpConfig: { foo: {}, 'foo!': {} } });
-    mockRegistry.ensureConfigServers.mockResolvedValue({});
-    mockRegistry.getAllServerConfigs.mockResolvedValue({ foo: {}, 'foo!': {} });
-    const toolDefinitions = { [`search${Constants.mcp_delimiter}foo`]: { type: 'function' } };
-
-    const healed = await healMcpToolNames({
-      req,
-      tools: [`search${Constants.mcp_delimiter}foo!`],
-      toolDefinitions,
-    });
-
-    expect(healed).toEqual([`search${Constants.mcp_delimiter}foo!`]);
-  });
-
-  it('skips the config read entirely when every delimiter-bearing name resolves', async () => {
-    const key = `search${Constants.mcp_delimiter}srv`;
-    const healed = await healMcpToolNames({
-      req,
-      tools: [key, 'web_search'],
-      toolDefinitions: { [key]: { type: 'function' } },
-    });
-
-    expect(healed).toEqual([key, 'web_search']);
-    expect(getAppConfig).not.toHaveBeenCalled();
-  });
-
-  it('fails closed on a CROSS-TIER shadow (user-DB server owns the normalized slot)', async () => {
-    /** Operator config alone shows `foo!` unshadowed, but a user-DB server
-     *  named `foo` owns the normalized slot — rewriting would bind the
-     *  saved assistant to the DB server's tool at execution. */
-    getAppConfig.mockResolvedValue({ mcpConfig: { 'foo!': {} } });
-    mockRegistry.ensureConfigServers.mockResolvedValue({});
-    mockRegistry.getAllServerConfigs.mockResolvedValue({
-      foo: { name: 'foo' },
-      'foo!': { name: 'foo!' },
-    });
-    const toolDefinitions = { [`search${Constants.mcp_delimiter}foo`]: { type: 'function' } };
-
-    const healed = await healMcpToolNames({
-      req,
-      tools: [`search${Constants.mcp_delimiter}foo!`],
-      toolDefinitions,
-    });
-
-    expect(healed).toEqual([`search${Constants.mcp_delimiter}foo!`]);
-  });
-
-  it('skips healing entirely when the collision audit cannot complete', async () => {
-    getAppConfig.mockResolvedValue({ mcpConfig: { 'Connector: Company': {} } });
-    mockRegistry.ensureConfigServers.mockResolvedValue({});
-    mockRegistry.getAllServerConfigs.mockRejectedValue(new Error('redis down'));
-    const canonicalKey = `search${Constants.mcp_delimiter}Connector__Company`;
-
-    const healed = await healMcpToolNames({
-      req,
-      tools: [`search${Constants.mcp_delimiter}Connector: Company`],
-      toolDefinitions: { [canonicalKey]: { type: 'function' } },
-    });
-
-    expect(healed).toEqual([`search${Constants.mcp_delimiter}Connector: Company`]);
-  });
-
-  it('dedupes when the payload carries both spellings of the same tool', async () => {
-    getAppConfig.mockResolvedValue({ mcpConfig: { 'Connector: Company': {} } });
-    mockRegistry.ensureConfigServers.mockResolvedValue({});
-    mockRegistry.getAllServerConfigs.mockResolvedValue({ 'Connector: Company': {} });
-    const canonicalKey = `search${Constants.mcp_delimiter}Connector__Company`;
-    const toolDefinitions = { [canonicalKey]: { type: 'function' } };
-
-    const healed = await healMcpToolNames({
-      req,
-      tools: [
-        `search${Constants.mcp_delimiter}Connector: Company`,
-        canonicalKey,
-        'code_interpreter',
-      ],
-      toolDefinitions,
-    });
-
-    expect(healed).toEqual([canonicalKey, 'code_interpreter']);
   });
 });
 
@@ -519,7 +317,7 @@ describe('createMCPTool', () => {
   };
 
   it('resolves a legacy raw-spelled key against the normalized availableTools index', async () => {
-    /** Assistants and direct tool calls persisted pre-normalization bypass
+    /** Direct tool calls persisted pre-normalization bypass
      *  the agent-boundary heal and arrive with RAW keys; `availableTools`
      *  is keyed canonically, so the lookup must cover both spellings
      *  instead of stubbing the tool as unavailable. */
@@ -580,5 +378,33 @@ describe('createMCPTool', () => {
     expect(toolInstance).toBeDefined();
     expect(toolInstance.name).toBe(canonicalToolKey);
     expect(reinitMCPServer).not.toHaveBeenCalled();
+  });
+
+  it('forwards the configured recovery policy when a missing tool reconnects', async () => {
+    const recoveryPolicy = {
+      authorizationFenceRetryMs: [0, 25, 100],
+      authorizationFenceTimeoutMs: 750,
+    };
+    getAppConfig.mockResolvedValue({ mcpSettings: { catalogRecovery: recoveryPolicy } });
+    require('@librechat/api').isMCPDomainAllowed.mockResolvedValue(true);
+    require('~/config').getFlowStateManager.mockReturnValue({});
+    require('~/cache').getLogStores.mockReturnValue({});
+    reinitMCPServer.mockResolvedValue({
+      availableTools: { [canonicalToolKey]: { type: 'function', function: toolFunction } },
+    });
+
+    const toolInstance = await createMCPTool({
+      user: { id: 'user-1' },
+      toolKey: canonicalToolKey,
+      serverName: rawServerName,
+      availableTools: {},
+      config: { type: 'streamable-http', url: 'https://mcp.example.com' },
+      provider: 'openAI',
+    });
+
+    expect(toolInstance).toBeDefined();
+    expect(reinitMCPServer).toHaveBeenCalledWith(
+      expect.objectContaining({ serverName: rawServerName, recoveryPolicy }),
+    );
   });
 });

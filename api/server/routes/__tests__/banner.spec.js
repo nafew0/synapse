@@ -69,6 +69,7 @@ describe('Banner routes', () => {
       ...overrides,
     });
 
+  /* No banner is an empty 200 body (the shared handler sends `null`, which Express drops). */
   it('shows a once banner on the first load and hides it after /seen', async () => {
     await createBanner('once');
 
@@ -85,7 +86,7 @@ describe('Banner routes', () => {
 
     const second = await request(app).get('/api/banner').set('x-test-user', userId);
     expect(second.status).toBe(200);
-    expect(second.body).toBeNull();
+    expect(second.text).toBe('');
   });
 
   it('hides an until_dismissed banner only after /dismiss', async () => {
@@ -97,7 +98,7 @@ describe('Banner routes', () => {
 
     await request(app).post('/api/banner/gemini-38/dismiss').set('x-test-user', userId);
     const afterDismiss = await request(app).get('/api/banner').set('x-test-user', userId);
-    expect(afterDismiss.body).toBeNull();
+    expect(afterDismiss.text).toBe('');
   });
 
   it('requires authentication to record a view', async () => {
@@ -132,9 +133,9 @@ describe('Banner routes', () => {
       await createBanner('once', { bannerId: 'admin-only', app: 'admin', isPublic: true });
 
       const chat = await request(app).get('/api/banner').set('x-test-user', userId);
-      expect(chat.body).toBeNull();
+      expect(chat.text).toBe('');
       const anonymous = await request(app).get('/api/banner');
-      expect(anonymous.body).toBeNull();
+      expect(anonymous.text).toBe('');
     });
 
     it('require admin access', async () => {

@@ -17,7 +17,9 @@ import {
 } from './charges';
 import { audioSeconds, getVoiceCharge, recordVoiceCharge } from './voice';
 import { matchModelName, findMatchingPattern } from '~/utils';
+import { createWebpageReaderTool } from '~/tools/reader/tool';
 import { createFirecrawlTool } from '~/tools/firecrawl/tool';
+import { createMemoryStore } from '~/tools/reader/store';
 import { recordCollectedUsage } from '~/agents/usage';
 import { recordEmbeddingCharge } from './embeddings';
 
@@ -154,7 +156,17 @@ describe('Firecrawl', () => {
     toolCallId: string,
     tenantId?: string,
   ) =>
-    createFirecrawlTool(name, { config, ledger: ledger(user, tenantId) }).invoke({
+    (name === 'search_web'
+      ? createFirecrawlTool(name, { config, ledger: ledger(user, tenantId) })
+      : createWebpageReaderTool({
+          name,
+          reader: null,
+          firecrawl: config,
+          store: createMemoryStore(),
+          settings: { maxReads: 10, parallel: 1, maxChars: 1000, fallback: true },
+          ledger: ledger(user, tenantId),
+        })
+    ).invoke({
       id: toolCallId,
       name,
       type: 'tool_call',

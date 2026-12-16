@@ -1,9 +1,9 @@
-import type { FilterQuery, Model, Types } from 'mongoose';
-import { PlatformRoles } from '~/common';
+import type { QueryFilter, Model, Types } from 'mongoose';
 import type { IPlatformAdmin } from '~/types';
+import { PlatformRoles } from '~/common';
 
 export interface PlatformAdminMethods {
-  listPlatformAdmins: (filter?: FilterQuery<IPlatformAdmin>) => Promise<IPlatformAdmin[]>;
+  listPlatformAdmins: (filter?: QueryFilter<IPlatformAdmin>) => Promise<IPlatformAdmin[]>;
   getPlatformAdminForUser: (params: {
     userId?: string | Types.ObjectId;
     email?: string;
@@ -28,7 +28,7 @@ export function createPlatformAdminMethods(
   const getModel = () => mongoose.models.PlatformAdmin as Model<IPlatformAdmin>;
 
   async function listPlatformAdmins(
-    filter: FilterQuery<IPlatformAdmin> = {},
+    filter: QueryFilter<IPlatformAdmin> = {},
   ): Promise<IPlatformAdmin[]> {
     return await getModel().find(filter).sort({ createdAt: -1 }).lean<IPlatformAdmin[]>().exec();
   }
@@ -37,7 +37,7 @@ export function createPlatformAdminMethods(
     userId?: string | Types.ObjectId;
     email?: string;
   }): Promise<IPlatformAdmin | null> {
-    const or: FilterQuery<IPlatformAdmin>[] = [];
+    const or: QueryFilter<IPlatformAdmin>[] = [];
     if (params.userId != null) {
       or.push({ userId: params.userId });
     }
@@ -83,7 +83,7 @@ export function createPlatformAdminMethods(
     userId?: string | Types.ObjectId;
     email?: string;
   }): Promise<IPlatformAdmin | null> {
-    const or: FilterQuery<IPlatformAdmin>[] = [];
+    const or: QueryFilter<IPlatformAdmin>[] = [];
     if (params.userId != null) {
       or.push({ userId: params.userId });
     }

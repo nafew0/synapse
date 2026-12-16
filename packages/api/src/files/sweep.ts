@@ -1,12 +1,11 @@
-import {
-  FileSources,
-  EModelEndpoint,
-  checkOpenAIStorage,
-  defaultAssistantsVersion,
-} from 'librechat-data-provider';
+import { FileSources } from 'librechat-data-provider';
 import type { AppConfig } from '@librechat/data-schemas';
 
 const DEFAULT_FILE_RETENTION_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
+const DEFAULT_FILE_RETENTION_MAX_ATTEMPTS = 10;
+const MIN_FILE_RETENTION_RETRY_BASE_MS = 60 * 1000;
+const FILE_RETENTION_RETRY_MAX_MS = 24 * 60 * 60 * 1000;
+const FILE_RETENTION_PARK_MS = 30 * 24 * 60 * 60 * 1000;
 
 type ExpiredFile = {
   file_id: string;
@@ -24,10 +23,6 @@ type SweepRequest = {
   query: Record<string, unknown>;
   params: Record<string, unknown>;
   config?: AppConfig;
-  body: {
-    endpoint: string;
-    version: string;
-  };
   user: {
     id: string;
     tenantId?: string;
@@ -40,23 +35,23 @@ type SweepLogger = {
   error: (message: string, error?: unknown) => void;
 };
 
-type VersionedEndpointConfig = {
-  version?: unknown;
-  assistants?: { version?: unknown } | boolean;
-};
-
 type SweepDependencies = {
   getExpiredFiles: (limit: number) => Promise<ExpiredFile[] | null | undefined>;
   processDeleteRequest: (params: {
     req: SweepRequest;
     files: ExpiredFile[];
   }) => Promise<{ deletedFileIds: string[]; failedFileIds: string[] }>;
+  incrementFileDeletionAttempts: (file_id: string) => Promise<number>;
+  deferExpiredFile: (file_id: string, deletionRetryAt: Date) => Promise<void>;
+  /** Releases the files a permanent holder was keeping once none is left; a bounded pass of `limit`. */
+  releaseHeldFiles?: (limit: number) => Promise<{ examined: number; released: number }>;
   logger: SweepLogger;
 };
 
 type StartSweepDependencies = {
   sweepExpiredFiles: (options?: ExpiredFileSweepOptions) => Promise<ExpiredFileSweepResult>;
   runAsSystem: <T>(fn: () => Promise<T>) => Promise<T>;
+  isLeader: () => Promise<boolean>;
   logger: SweepLogger;
 };
 
@@ -86,66 +81,59 @@ export function getFileRetentionSweepInterval(
   return value;
 }
 
-export function getExpiredFileEndpoint(source?: string): string {
-  return source === FileSources.azure ? EModelEndpoint.azureAssistants : EModelEndpoint.assistants;
-}
-
-export function hasExpiredFileEndpointConfig(
-  appConfig: AppConfig | undefined,
-  source?: string,
-): boolean {
-  if (source === FileSources.azure) {
-    return Boolean(appConfig?.endpoints?.[EModelEndpoint.azureOpenAI]?.assistants);
+/**
+ * Consecutive failures after which a file is parked rather than retried on
+ * the ordinary ladder.
+ *
+ * Lower it when working through a large backlog: every attempt costs a slot
+ * in the bounded batch, so N stranded files take N × this many passes to
+ * settle before the queue frees up for files expiring behind them.
+ */
+export function getFileRetentionMaxAttempts(
+  maxAttempts: string | undefined = process.env.FILE_RETENTION_SWEEP_MAX_ATTEMPTS,
+): number {
+  if (maxAttempts == null || maxAttempts.trim() === '') {
+    return DEFAULT_FILE_RETENTION_MAX_ATTEMPTS;
   }
 
-  return Boolean(appConfig?.endpoints?.[EModelEndpoint.assistants]);
+  const value = Number(maxAttempts);
+  if (!Number.isInteger(value) || value < 1) {
+    return DEFAULT_FILE_RETENTION_MAX_ATTEMPTS;
+  }
+  return value;
 }
 
-export function getConfiguredExpiredFileAssistantVersion({
-  appConfig,
-  source,
-  endpoint,
-}: {
-  appConfig?: AppConfig;
-  source?: string;
-  endpoint: string;
-}): unknown {
-  const endpoints = appConfig?.endpoints as
-    | Record<string, VersionedEndpointConfig | undefined>
-    | undefined;
-  const endpointVersion = endpoints?.[endpoint]?.version;
-  if (endpointVersion != null) {
-    return endpointVersion;
+/**
+ * Backoff before the next attempt, doubling from one sweep interval up to a
+ * day. `attempts` is the file's failure count including the one just
+ * recorded, so the first retry lands on the following sweep.
+ *
+ * A file that exhausts `maxAttempts` is parked for a month instead. Parking
+ * rather than excluding is what keeps this safe against record reuse: a
+ * code-output row is repurposed for a repeated `(filename, conversationId)`
+ * and keeps fields it was not asked to change, so state that survived into
+ * a new lifecycle would strand a different object than the one it was
+ * recorded against. A deadline can only delay that object; a flag would
+ * lose it.
+ *
+ * The base tracks the configured interval so the schedule stays meaningful
+ * at any cadence — a fixed hour would be inert for the first three attempts
+ * of a six-hour sweep, and would skip twelve passes of a five-minute one.
+ * The floor keeps a pathologically short interval from spending the whole
+ * budget on a transient outage.
+ */
+export function getExpiredFileRetryDelay(attempts: number, maxAttempts: number): number {
+  if (attempts >= maxAttempts) {
+    return FILE_RETENTION_PARK_MS;
   }
 
-  if (source === FileSources.azure) {
-    const azureAssistantsConfig = endpoints?.[EModelEndpoint.azureOpenAI]?.assistants;
-    if (typeof azureAssistantsConfig === 'object' && azureAssistantsConfig?.version != null) {
-      return azureAssistantsConfig.version;
-    }
-  }
-
-  return undefined;
-}
-
-export function getExpiredFileAssistantVersion({
-  appConfig,
-  source,
-  endpoint,
-}: {
-  appConfig?: AppConfig;
-  source?: string;
-  endpoint: string;
-}): string {
-  const configuredVersion = getConfiguredExpiredFileAssistantVersion({
-    appConfig,
-    source,
-    endpoint,
-  });
-  const assistantVersions = defaultAssistantsVersion as Record<string, number | undefined>;
-  const fallbackVersion = assistantVersions[endpoint] ?? defaultAssistantsVersion.assistants ?? 2;
-
-  return String(configuredVersion ?? fallbackVersion).replace(/^v/, '');
+  const interval = getFileRetentionSweepInterval();
+  const base = Math.max(
+    interval > 0 ? interval : DEFAULT_FILE_RETENTION_SWEEP_INTERVAL_MS,
+    MIN_FILE_RETENTION_RETRY_BASE_MS,
+  );
+  const exponent = Math.max(0, attempts - 1);
+  return Math.min(base * 2 ** exponent, FILE_RETENTION_RETRY_MAX_MS);
 }
 
 export function createExpiredFileSweepRequest({
@@ -157,24 +145,15 @@ export function createExpiredFileSweepRequest({
   file: ExpiredFile;
   userId: string;
 }): SweepRequest {
-  const source = file.source ?? FileSources.local;
-  const endpoint = getExpiredFileEndpoint(source);
-  const version = getExpiredFileAssistantVersion({ appConfig, source, endpoint });
-  const baseUrl = `/api/assistants/v${version}`;
-
   return {
-    baseUrl,
-    originalUrl: `${baseUrl}/files`,
+    baseUrl: '/api/files',
+    originalUrl: '/api/files',
     path: '/files',
     method: 'DELETE',
     headers: {},
     query: {},
     params: {},
     config: appConfig,
-    body: {
-      endpoint,
-      version,
-    },
     user: {
       id: userId,
       tenantId: file.tenantId,
@@ -193,8 +172,8 @@ export async function resolveExpiredFileSweepConfig({
 }): Promise<AppConfig | undefined> {
   const source = file.source ?? FileSources.local;
   if (
-    !checkOpenAIStorage(source) ||
-    hasExpiredFileEndpointConfig(appConfig, source) ||
+    source !== FileSources.azure ||
+    appConfig?.endpoints?.azureOpenAI != null ||
     typeof loadAppConfig !== 'function'
   ) {
     return appConfig;
@@ -205,18 +184,85 @@ export async function resolveExpiredFileSweepConfig({
 
 export async function sweepExpiredFiles(
   { appConfig, limit = 100, loadAppConfig }: ExpiredFileSweepOptions | undefined = {},
-  { getExpiredFiles, processDeleteRequest, logger }: SweepDependencies,
+  {
+    getExpiredFiles,
+    processDeleteRequest,
+    incrementFileDeletionAttempts,
+    deferExpiredFile,
+    releaseHeldFiles,
+    logger,
+  }: SweepDependencies,
 ): Promise<ExpiredFileSweepResult> {
+  const maxAttempts = getFileRetentionMaxAttempts();
+  /* Deadlines are anchored here rather than at the moment of failure. The
+   * interval timer is armed before the sweep runs, so a deadline measured
+   * after the deletion I/O lands just past the next scheduled pass and the
+   * file waits a whole extra interval. */
+  const sweepStartedAt = Date.now();
+  /* Releasing the files a departed permanent holder was keeping comes first, so
+   * one whose deadline has passed leaves in this pass rather than the next.
+   * A failure here must not hold back deletions that are already due. */
+  if (releaseHeldFiles) {
+    try {
+      const { released } = await releaseHeldFiles(limit);
+      if (released > 0) {
+        logger.info(
+          `[sweepExpiredFiles] Released ${released} files kept by a permanent holder that is gone`,
+        );
+      }
+    } catch (error) {
+      logger.error('[sweepExpiredFiles] Error releasing files kept by a permanent holder:', error);
+    }
+  }
   const files = (await getExpiredFiles(limit)) ?? [];
   let resolvedAppConfig = appConfig;
   let deleted = 0;
   let failed = 0;
 
+  /* Every failure has to be recorded, not just counted: an unrecorded one
+   * leaves the file at the head of the next `expiredAt`-ordered batch, and
+   * a file that can never be deleted then crowds out every file that
+   * expired after it for the life of the deployment. */
+  const recordFailure = async (file: ExpiredFile): Promise<void> => {
+    failed++;
+    let attempts: number;
+    try {
+      /* The attempt number comes from the increment rather than from the
+       * snapshot this batch queried, so two nodes sweeping the same file
+       * each get a distinct one. */
+      attempts = await incrementFileDeletionAttempts(file.file_id);
+    } catch (error) {
+      logger.error(
+        `[sweepExpiredFiles] Error recording failed deletion of expired file ${file.file_id}:`,
+        error,
+      );
+      return;
+    }
+
+    /* Exactly the attempt that lands on the cap reports it — `>=` would
+     * have every later node past the threshold repeat the notice once per
+     * replica, per file. */
+    if (attempts === maxAttempts) {
+      logger.error(
+        `[sweepExpiredFiles] Parking expired file ${file.file_id} after ${attempts} failed deletions. Its backing storage was not removed and the record is kept, so the reference survives for reconciliation; the sweep will try again in about a month rather than on every pass.`,
+      );
+    }
+
+    try {
+      await deferExpiredFile(
+        file.file_id,
+        new Date(sweepStartedAt + getExpiredFileRetryDelay(attempts, maxAttempts)),
+      );
+    } catch (error) {
+      logger.error(`[sweepExpiredFiles] Error deferring expired file ${file.file_id}:`, error);
+    }
+  };
+
   for (const file of files) {
     const userId = typeof file.user === 'string' ? file.user : file.user?.toString?.();
     if (!userId) {
       logger.warn(`[sweepExpiredFiles] Skipping expired file without user: ${file.file_id}`);
-      failed++;
+      await recordFailure(file);
       continue;
     }
 
@@ -229,21 +275,21 @@ export async function sweepExpiredFiles(
       const req = createExpiredFileSweepRequest({ appConfig: resolvedAppConfig, file, userId });
       const { deletedFileIds, failedFileIds } = await processDeleteRequest({ req, files: [file] });
       if (failedFileIds.includes(file.file_id)) {
-        failed++;
+        await recordFailure(file);
         continue;
       }
 
       if (deletedFileIds.includes(file.file_id)) {
         deleted++;
       } else {
-        failed++;
         logger.error(
           `[sweepExpiredFiles] Delete request finished without resolving expired file ${file.file_id}`,
         );
+        await recordFailure(file);
       }
     } catch (error) {
-      failed++;
       logger.error(`[sweepExpiredFiles] Error deleting expired file ${file.file_id}:`, error);
+      await recordFailure(file);
     }
   }
 
@@ -256,9 +302,34 @@ export async function sweepExpiredFiles(
   return { scanned: files.length, deleted, failed };
 }
 
+/** Joins configuration readiness with distributed or primary-assigned ownership. */
+export function createClusteredFileSweep(
+  distributed: boolean,
+  start: (options: ExpiredFileSweepOptions) => NodeJS.Timeout | null,
+): { configure: (options: ExpiredFileSweepOptions) => void; assign: () => void } {
+  let eligible = distributed;
+  let started = false;
+  let options: ExpiredFileSweepOptions | undefined;
+  const maybeStart = () => {
+    if (!eligible || started || options == null) return;
+    started = true;
+    start(options);
+  };
+  return {
+    configure: (value) => {
+      options = value;
+      maybeStart();
+    },
+    assign: () => {
+      eligible = true;
+      maybeStart();
+    },
+  };
+}
+
 export function startExpiredFileSweep(
   options: ExpiredFileSweepOptions | undefined = {},
-  { sweepExpiredFiles, runAsSystem, logger }: StartSweepDependencies,
+  { sweepExpiredFiles, runAsSystem, isLeader, logger }: StartSweepDependencies,
 ): NodeJS.Timeout | null {
   const intervalMs = getFileRetentionSweepInterval();
   if (intervalMs === 0) {
@@ -274,6 +345,9 @@ export function startExpiredFileSweep(
 
     isSweeping = true;
     try {
+      if (!(await isLeader())) {
+        return;
+      }
       await runAsSystem(() => sweepExpiredFiles(options));
     } catch (error) {
       logger.error('[sweepExpiredFiles] Background sweep failed:', error);

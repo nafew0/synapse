@@ -4,8 +4,15 @@ const request = require('supertest');
 const mockForceRefreshCloudFrontAuthCookies = jest.fn();
 
 jest.mock('@librechat/api', () => ({
+  ...jest.requireActual('@librechat/api'),
+  limiterCache: jest.fn(),
+  createTwoFactorManagementLimiter: jest.fn(() => (req, res, next) => next()),
   createSetBalanceConfig: jest.fn(() => (req, res, next) => next()),
+  requireTwoFactorSetupToken: jest.fn((req, res, next) => next()),
+  requireTwoFactorSetupAcknowledgementToken: jest.fn((req, res, next) => next()),
+  requireTwoFactorSetupFinalizationToken: jest.fn((req, res, next) => next()),
   forceRefreshCloudFrontAuthCookies: (...args) => mockForceRefreshCloudFrontAuthCookies(...args),
+  blockTwoFactorDisableWhenRequired: jest.fn((req, res, next) => next()),
 }));
 
 jest.mock('~/server/controllers/AuthController', () => ({
@@ -14,6 +21,7 @@ jest.mock('~/server/controllers/AuthController', () => ({
   resetPasswordController: jest.fn((req, res) => res.status(200).end()),
   resetPasswordRequestController: jest.fn((req, res) => res.status(200).end()),
   graphTokenController: jest.fn((req, res) => res.status(200).end()),
+  sharePointDownloadController: jest.fn((req, res) => res.status(200).end()),
 }));
 
 jest.mock('~/server/controllers/TwoFactorController', () => ({
@@ -26,6 +34,20 @@ jest.mock('~/server/controllers/TwoFactorController', () => ({
 
 jest.mock('~/server/controllers/auth/TwoFactorAuthController', () => ({
   verify2FAWithTempToken: jest.fn((req, res) => res.status(200).end()),
+  confirm2FASetupWithTempToken: jest.fn((req, res) => res.status(200).end()),
+  acknowledge2FASetup: jest.fn((req, res) => res.status(200).end()),
+  finalize2FASetup: jest.fn((req, res) => res.status(200).end()),
+  cancel2FASetup: jest.fn((req, res) => res.status(200).end()),
+}));
+
+jest.mock('~/server/controllers/auth/PasskeyController', () => ({
+  listPasskeys: jest.fn((req, res) => res.status(204).end()),
+  updatePasskey: jest.fn((req, res) => res.status(204).end()),
+  removePasskey: jest.fn((req, res) => res.status(204).end()),
+  authenticatePasskey: jest.fn((req, res, next) => next()),
+  loginPasskeyOptions: jest.fn((req, res) => res.status(204).end()),
+  registerPasskeyOptions: jest.fn((req, res) => res.status(204).end()),
+  registerPasskeyVerify: jest.fn((req, res) => res.status(204).end()),
 }));
 
 jest.mock('~/server/controllers/auth/LogoutController', () => ({
@@ -49,10 +71,17 @@ jest.mock('~/server/middleware', () => {
   const pass = (req, res, next) => next();
   return {
     logHeaders: pass,
+    requireSameOrigin: pass,
     loginLimiter: pass,
+    passkeyLimiter: pass,
+    passkeyStepUpLimiter: pass,
     setTwoFactorTempUser: pass,
+    setTwoFactorAcknowledgementTempUser: pass,
+    setTwoFactorFinalizationTempUser: pass,
     twoFactorTempLimiter: pass,
+    twoFactorSetupLimiter: pass,
     checkBan: pass,
+    blockRetiredSetupToken: pass,
     validateEmailLogin: pass,
     requireLocalAuth: pass,
     requireLdapAuth: pass,

@@ -1,5 +1,5 @@
 import type { AxiosProgressEvent, AxiosRequestConfig } from 'axios';
-import type { EToolResources } from './types/assistants';
+import type { EToolResources } from './types/tools';
 import type { TFileUpload } from './types/files';
 import { REQUEST_ID_HEADER } from './errors';
 import { xhrFetch } from './xhr';
@@ -41,7 +41,10 @@ class FileUploadError extends Error {
   public tool_resource?: EToolResources;
   public display_to_user: boolean;
   public requestId?: string;
-  public response: { status?: number; data: { message: string; requestId?: string } };
+  public response: {
+    status?: number;
+    data: { message: string; requestId?: string; code?: string };
+  };
 
   constructor(
     message: string,
@@ -50,6 +53,7 @@ class FileUploadError extends Error {
     displayToUser = false,
     code = 0,
     requestId?: string,
+    responseCode?: string,
   ) {
     super(message);
     this.name = 'CustomAppError';
@@ -60,7 +64,11 @@ class FileUploadError extends Error {
     this.requestId = requestId;
     this.response = {
       status: code || undefined,
-      data: { message: displayToUser ? message : '', requestId },
+      data: {
+        message: displayToUser ? message : '',
+        requestId,
+        ...(responseCode != null && { code: responseCode }),
+      },
     };
   }
 }
@@ -118,10 +126,16 @@ const parseEvent = (message: string): ParsedEvent => {
 const createHttpError = async (response: Response, formData: FormData) => {
   let message = `Server responded with status: ${response.status}`;
   let requestId = response.headers.get(REQUEST_ID_HEADER) ?? undefined;
+  let responseCode: string | undefined;
   try {
-    const data = (await response.json()) as { message?: string; requestId?: string };
+    const data = (await response.json()) as {
+      message?: string;
+      requestId?: string;
+      code?: unknown;
+    };
     message = data.message || message;
     requestId = data.requestId ?? requestId;
+    responseCode = typeof data.code === 'string' ? data.code : undefined;
   } catch {
     // Preserve the status-based fallback for non-JSON responses.
   }
@@ -133,6 +147,7 @@ const createHttpError = async (response: Response, formData: FormData) => {
     true,
     response.status,
     requestId,
+    responseCode,
   );
 };
 

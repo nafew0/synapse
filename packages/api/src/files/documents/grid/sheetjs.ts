@@ -2,6 +2,7 @@ import type { CellObject, WorkBook, WorkSheet } from 'xlsx';
 import type { CellContent, CellRange, SheetSource } from './sheet';
 import type { GridBook, GridCellKind } from './model';
 import { BOOK_MAX_CELLS, pointsToPixels, widthToPixels } from './model';
+import { trimSheetRange } from '../sheet';
 import { buildSheet } from './sheet';
 
 type SheetJs = typeof import('xlsx');
@@ -34,6 +35,7 @@ function content(cell: CellObject | undefined): CellContent | null {
 }
 
 function sheetSource(XLSX: SheetJs, name: string, ws: WorkSheet): SheetSource {
+  trimSheetRange(ws, XLSX.utils);
   const range = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']) : null;
   const merges: CellRange[] = (ws['!merges'] ?? []).map((merge) => ({
     top: merge.s.r + 1,

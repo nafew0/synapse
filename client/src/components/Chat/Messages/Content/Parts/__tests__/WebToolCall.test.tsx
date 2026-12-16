@@ -30,14 +30,9 @@ jest.mock('~/hooks', () => ({
       };
       return translations[key] ?? key;
     },
-  useProgress: (progress: number) => (progress >= 1 ? 1 : progress),
-  useToolDetails: () => false,
-  useExpandCollapse: (isExpanded: boolean) => ({
-    style: { display: 'grid', gridTemplateRows: isExpanded ? '1fr' : '0fr' },
-    ref: { current: null },
-  }),
-  useLazyCollapseBody: jest.requireActual('~/hooks/Messages/useLazyCollapseBody').default,
 }));
+
+jest.mock('~/hooks/Config/useToolDetails', () => ({ __esModule: true, default: () => false }));
 
 const searchOutput = [
   '1. BdREN Annual Report 2025',
@@ -175,7 +170,7 @@ describe('WebToolCall', () => {
   const imageOutput =
     'Images (saved in the chat; the user can open and download them):\n- https://site.test/map.png: saved as map.png (40×30, 1 KB); you can see it below.';
 
-  it('labels an image-only call as downloading, then downloaded, with the images below', () => {
+  it('labels an image-only call as downloading, then downloaded, with the images below', async () => {
     const { rerender } = renderCall({
       name: 'webpage_reader',
       args: imageArgs,
@@ -196,7 +191,8 @@ describe('WebToolCall', () => {
         />
       </RecoilRoot>,
     );
-    expect(screen.getByText('Downloaded images')).toBeInTheDocument();
+    /* The package's progress settles to done 200ms after the step completes. */
+    expect(await screen.findByText('Downloaded images')).toBeInTheDocument();
     expect(screen.getByTestId('attachments')).toHaveTextContent('map.png');
     expect(screen.queryByText(/you can see it below/)).not.toBeInTheDocument();
   });

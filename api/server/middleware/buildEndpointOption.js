@@ -1,42 +1,23 @@
 const {
   handleError,
+  loadChatEndpointConfig,
   applyModelSpecPreset,
-  findModelSpecByName,
-  isModelSpecEndpointMatch,
-  resolveModelSpecPromptPrefixVariables,
+  restoreAgentTriggerModelSpec,
+  withRetiredEndpointGuard,
+  resolveModelSpecForEndpoint,
+  getReasoningCapabilities,
+  applyRequestReasoningOverride,
 } = require('@librechat/api');
 const { logger } = require('@librechat/data-schemas');
-const {
-  EndpointURLs,
-  EModelEndpoint,
-  isAgentsEndpoint,
-  parseCompactConvo,
-  getDefaultParamsEndpoint,
-} = require('librechat-data-provider');
-const azureAssistants = require('~/server/services/Endpoints/azureAssistants');
-const assistants = require('~/server/services/Endpoints/assistants');
+const { parseCompactConvo, getDefaultParamsEndpoint } = require('librechat-data-provider');
 const { getEndpointsConfig } = require('~/server/services/Config');
 const agents = require('~/server/services/Endpoints/agents');
-const { updateFilesUsage } = require('~/models');
-
-const buildFunction = {
-  [EModelEndpoint.agents]: agents.buildOptions,
-  [EModelEndpoint.assistants]: assistants.buildOptions,
-  [EModelEndpoint.azureAssistants]: azureAssistants.buildOptions,
-};
+const { getBranchLinks } = require('~/models');
 
 async function buildEndpointOption(req, res, next) {
+  restoreAgentTriggerModelSpec(req);
   const { endpoint, endpointType } = req.body;
-  const isAgents =
-    isAgentsEndpoint(endpoint) || req.baseUrl.startsWith(EndpointURLs[EModelEndpoint.agents]);
-
-  let endpointsConfig;
-  try {
-    endpointsConfig = await getEndpointsConfig(req);
-  } catch (error) {
-    logger.error('Error fetching endpoints config in buildEndpointOption', error);
-  }
-
+  const endpointsConfig = await loadChatEndpointConfig(req, endpoint, getEndpointsConfig);
   const defaultParamsEndpoint = getDefaultParamsEndpoint(endpointsConfig, endpoint);
 
   let parsedBody;
@@ -48,15 +29,13 @@ async function buildEndpointOption(req, res, next) {
       defaultParamsEndpoint,
     });
   } catch (error) {
-    logger.error(`Error parsing compact conversation for endpoint ${endpoint}`, error);
-    logger.debug({
-      'Error parsing compact conversation': { endpoint, endpointType, conversation: req.body },
-    });
+    logger.error('Error parsing compact conversation', error);
     return handleError(res, { text: 'Error parsing conversation' });
   }
 
   const appConfig = req.config;
   let appliedModelSpecPrivateFields = new Set();
+  let enforcedModelSpecFields = new Set();
   if (appConfig.modelSpecs?.list?.length && appConfig.modelSpecs?.enforce) {
     /** @type {{ list: TModelSpec[] }}*/
     const { list } = appConfig.modelSpecs;
@@ -73,14 +52,20 @@ async function buildEndpointOption(req, res, next) {
       return handleError(res, { text: 'No model spec selected' });
     }
 
-    const currentModelSpec = findModelSpecByName({ list }, spec);
-    if (!currentModelSpec) {
-      return handleError(res, { text: 'Invalid model spec' });
+    const modelSpecResolution = resolveModelSpecForEndpoint({
+      modelSpecs: { list },
+      spec,
+      endpoint,
+    });
+    if ('error' in modelSpecResolution) {
+      return handleError(res, {
+        text:
+          modelSpecResolution.error === 'invalid-model-spec'
+            ? 'Invalid model spec'
+            : 'Model spec mismatch',
+      });
     }
-
-    if (!isModelSpecEndpointMatch(currentModelSpec, endpoint)) {
-      return handleError(res, { text: 'Model spec mismatch' });
-    }
+    const { modelSpec: currentModelSpec } = modelSpecResolution;
 
     try {
       const result = applyModelSpecPreset({
@@ -93,16 +78,19 @@ async function buildEndpointOption(req, res, next) {
       });
       parsedBody = result.parsedBody;
       appliedModelSpecPrivateFields = result.appliedPrivateFields;
+      enforcedModelSpecFields = result.enforcedFields;
     } catch (error) {
-      logger.error(`Error parsing model spec for endpoint ${endpoint}`, error);
+      logger.error('Error parsing model spec', error);
       return handleError(res, { text: 'Error parsing model spec' });
     }
   } else if (parsedBody.spec && appConfig.modelSpecs?.list) {
-    const modelSpec = findModelSpecByName(appConfig.modelSpecs, parsedBody.spec);
-    if (modelSpec) {
-      if (!isModelSpecEndpointMatch(modelSpec, endpoint)) {
-        return handleError(res, { text: 'Model spec mismatch' });
-      }
+    const modelSpecResolution = resolveModelSpecForEndpoint({
+      modelSpecs: appConfig.modelSpecs,
+      spec: parsedBody.spec,
+      endpoint,
+    });
+    if ('modelSpec' in modelSpecResolution) {
+      const { modelSpec } = modelSpecResolution;
 
       try {
         const result = applyModelSpecPreset({
@@ -115,44 +103,43 @@ async function buildEndpointOption(req, res, next) {
         parsedBody = result.parsedBody;
         appliedModelSpecPrivateFields = result.appliedPrivateFields;
       } catch (error) {
-        logger.error(`Error parsing model spec for endpoint ${endpoint}`, error);
+        logger.error('Error parsing model spec', error);
         return handleError(res, { text: 'Error parsing model spec' });
       }
+    } else if (modelSpecResolution.error === 'model-spec-mismatch') {
+      return handleError(res, { text: 'Model spec mismatch' });
     }
   }
 
-  if (!isAgents && appliedModelSpecPrivateFields.has('promptPrefix')) {
-    parsedBody = resolveModelSpecPromptPrefixVariables(
-      parsedBody,
-      req.user,
-      req.body.clientTimestamp,
-    );
-  }
-
   try {
-    const builder = isAgents
-      ? (...args) => buildFunction[EModelEndpoint.agents](req, ...args)
-      : buildFunction[endpointType ?? endpoint];
+    req.body.endpointOption = await agents.buildOptions(req, endpoint, parsedBody, endpointType);
 
-    // TODO: use object params
-    req.body = req.body || {}; // Express 5: ensure req.body exists
-    req.body.endpointOption = await builder(endpoint, parsedBody, endpointType);
-
-    if (req.body.files && !isAgents) {
-      req.body.endpointOption.attachments = updateFilesUsage(req.body.files, undefined, {
-        user: req.user.id,
-        tenantId: req.user.tenantId,
-      });
+    const reasoningApplied = await applyRequestReasoningOverride(req, {
+      reasoningOverride: req.body.reasoningOverride,
+      endpoint,
+      endpointType,
+      parsedModel: parsedBody.model,
+      isAgent: true,
+      endpointsConfig,
+      loadEndpointConfig: endpointsConfig
+        ? (name) => loadChatEndpointConfig(req, name, getEndpointsConfig)
+        : undefined,
+      defaultParamsEndpoint,
+      appliedModelSpecPrivateFields,
+      enforcedModelSpecFields,
+      loadReasoningCapabilities: (endpointName) =>
+        getReasoningCapabilities(appConfig, endpointName),
+      getBranchLinks,
+    });
+    if (!reasoningApplied) {
+      return handleError(res, { text: 'Invalid reasoning override' });
     }
 
     next();
   } catch (error) {
-    logger.error(
-      `Error building endpoint option for endpoint ${endpoint} with type ${endpointType}`,
-      error,
-    );
+    logger.error('Error building endpoint option', error);
     return handleError(res, { text: 'Error building endpoint option' });
   }
 }
 
-module.exports = buildEndpointOption;
+module.exports = withRetiredEndpointGuard(buildEndpointOption);

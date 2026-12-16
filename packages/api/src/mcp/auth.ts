@@ -1,7 +1,9 @@
 import { logger } from '@librechat/data-schemas';
 import { Constants, buildServerNameAliases } from 'librechat-data-provider';
+import type { TUpdateUserPlugins } from 'librechat-data-provider';
 import type { PluginAuthMethods } from '@librechat/data-schemas';
 import type { GenericTool } from '@librechat/agents';
+import type { RequestHandler } from 'express';
 import { getPluginAuthMap } from '~/agents/auth';
 import { splitMCPToolKey } from './utils';
 
@@ -20,6 +22,7 @@ export async function getUserMCPAuthMap({
   toolInstances,
   serverNames,
   findPluginAuthsByKeys,
+  throwOnError = false,
 }: {
   userId: string;
   tools?: (string | undefined)[];
@@ -33,6 +36,12 @@ export async function getUserMCPAuthMap({
    */
   serverNames?: readonly string[];
   findPluginAuthsByKeys: PluginAuthMethods['findPluginAuthsByKeys'];
+  /**
+   * Propagate lookup/decryption failures instead of degrading to an empty map. Callers that must
+   * distinguish "this user has no vars" from "we could not read them" (and fail closed rather than
+   * proceed with unresolved credentials) opt in; every other caller keeps the swallowing default.
+   */
+  throwOnError?: boolean;
 }): Promise<Record<string, Record<string, string>>> {
   let allMcpCustomUserVars: Record<string, Record<string, string>> = {};
   let mcpPluginKeysToFetch: string[] = [];
@@ -86,7 +95,7 @@ export async function getUserMCPAuthMap({
     allMcpCustomUserVars = await getPluginAuthMap({
       userId,
       pluginKeys: mcpPluginKeysToFetch,
-      throwError: false,
+      throwError: throwOnError,
       findPluginAuthsByKeys,
     });
   } catch (err) {
@@ -96,7 +105,77 @@ export async function getUserMCPAuthMap({
       )}), user ${userId}: ${err instanceof Error ? err.message : 'Unknown error'}`,
       err,
     );
+    if (throwOnError) {
+      throw err;
+    }
   }
 
   return allMcpCustomUserVars;
+}
+
+/** One customUserVars change: a string replaces the stored value, `null` clears it. */
+export type MCPAuthEntry = [field: string, value: string | null];
+
+/**
+ * Reduces a customUserVars save to the fields it changes. A non-empty string replaces the stored
+ * value and `null` clears it; an empty or missing value keeps what is stored, so a form that
+ * submits every field cannot erase the ones the user left untouched. The body is untrusted, so
+ * any value other than a string or `null` is dropped too.
+ */
+export function getMCPAuthEntries(auth: TUpdateUserPlugins['auth']): MCPAuthEntry[] {
+  const entries: MCPAuthEntry[] = [];
+  if (auth == null || typeof auth !== 'object' || Array.isArray(auth)) {
+    return entries;
+  }
+  for (const [field, value] of Object.entries(auth)) {
+    if (field.startsWith('LIBRECHAT_')) {
+      continue;
+    }
+    if (value === null || (typeof value === 'string' && value !== '')) {
+      entries.push([field, value]);
+    }
+  }
+  return entries;
+}
+
+/** Reject reserved credential names before the plugin controller changes any state. */
+export const rejectReservedPluginAuth: RequestHandler = (req, res, next) => {
+  const auth = req.body?.auth;
+  if (
+    auth &&
+    typeof auth === 'object' &&
+    !Array.isArray(auth) &&
+    Object.keys(auth).some((field) => field.startsWith('LIBRECHAT_'))
+  ) {
+    res.status(400).json({ error: 'Reserved credential name' });
+    return;
+  }
+  next();
+};
+
+/** Stores and clears one MCP server's customUserVars; both return the error instead of throwing. */
+export interface MCPAuthWriter<T> {
+  update: (field: string, value: string) => Promise<T | Error>;
+  /** Must delete the field for this server only: servers can share a variable name. */
+  remove: (field: string) => Promise<T | Error>;
+}
+
+/**
+ * Applies a customUserVars save in order. A failed field does not stop the rest, so every
+ * committed write is in `results` for the authorization fence; `error` is the last failure.
+ */
+export async function saveMCPAuthEntries<T>(
+  entries: MCPAuthEntry[],
+  writer: MCPAuthWriter<T>,
+): Promise<{ results: Array<T | Error>; error?: Error }> {
+  const results: Array<T | Error> = [];
+  let error: Error | undefined;
+  for (const [field, value] of entries) {
+    const result = value === null ? await writer.remove(field) : await writer.update(field, value);
+    if (result instanceof Error) {
+      error = result;
+    }
+    results.push(result);
+  }
+  return error ? { results, error } : { results };
 }

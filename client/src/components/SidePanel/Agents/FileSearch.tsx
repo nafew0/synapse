@@ -131,7 +131,7 @@ function FileSearch({
     <div className="w-full">
       {showHeader && (
         <SectionHeader
-          title={localize('com_assistants_file_search')}
+          title={localize('com_ui_tool_name_file_search')}
           info={localize('com_agents_file_search_info')}
         />
       )}
@@ -169,7 +169,7 @@ function FileSearch({
           <input
             multiple={true}
             type="file"
-            style={{ display: 'none' }}
+            className="hidden"
             tabIndex={-1}
             ref={fileInputRef}
             disabled={disabledUploadButton}
@@ -178,7 +178,7 @@ function FileSearch({
         </div>
         {/* Disabled Message */}
         {agent_id ? null : (
-          <div className="text-xs text-text-secondary">
+          <div className="text-text-secondary text-xs">
             {localize('com_agents_file_search_disabled')}
           </div>
         )}

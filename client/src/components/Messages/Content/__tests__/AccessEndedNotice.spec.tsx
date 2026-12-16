@@ -5,10 +5,10 @@ import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { TUser } from 'librechat-data-provider';
 import { ErrorMessage } from '~/components/Chat/Messages/Content/MessageContent';
+import '~/Providers/MessagePartsHostContext';
 import AccessEndedNotice, { parseAccessEnded } from '../AccessEndedNotice';
 
 jest.mock('~/hooks', () => ({
-  useGenerationsByLatest: jest.requireActual('~/hooks/useGenerationsByLatest').default,
   useLocalize: () => (key: string) => key,
 }));
 

@@ -3,7 +3,6 @@ export { default as agentSchema } from './agent';
 export { default as aclEntrySchema } from './aclEntry';
 export { default as agentApiKeySchema } from './agentApiKey';
 export { default as agentCategorySchema } from './agentCategory';
-export { default as assistantSchema } from './assistant';
 export { default as balanceSchema } from './balance';
 export { default as bannerSchema } from './banner';
 export { default as browserExtensionCredentialSchema } from './browserExtensionCredential';
@@ -18,6 +17,7 @@ export {
   kbStorageDailySchema,
   kbDocumentVersionSchema,
 } from './kb';
+export { default as codeEnvironmentSchema } from './codeEnvironment';
 export { default as conversationTagSchema } from './conversationTag';
 export { default as convoSchema } from './convo';
 export { default as fileSchema } from './file';
@@ -27,7 +27,11 @@ export { default as pluginAuthSchema } from './pluginAuth';
 export { default as presetSchema } from './preset';
 export { default as promptSchema } from './prompt';
 export { default as promptGroupSchema } from './promptGroup';
+export { default as openidRefreshFlightSchema } from './openidRefreshFlight';
+export { default as resourceLockSchema } from './resourceLock';
+export { default as refreshTokenBridgeSchema } from './refreshTokenBridge';
 export { default as roleSchema } from './role';
+export { default as passkeySchema } from './passkey';
 export { default as sessionSchema } from './session';
 export { default as shareSchema } from './share';
 export { default as skillSyncCredentialSchema } from './skillSyncCredential';
@@ -35,8 +39,14 @@ export { default as skillSyncStatusSchema } from './skillSyncStatus';
 export { default as tokenSchema } from './token';
 export { default as toolCallSchema } from './toolCall';
 export { default as transactionSchema } from './transaction';
+export {
+  default as agentKeyRunSchema,
+  AGENT_KEY_RUN_ENTRIES,
+  AGENT_KEY_RUN_STATES,
+} from './agentKeyRun';
+export type { IAgentKeyRun, AgentKeyRunEntry, AgentKeyRunState } from './agentKeyRun';
 export { default as userSchema } from './user';
-export { default as memorySchema } from './memory';
+export { default as memorySchema, isValidMemoryKey } from './memory';
 export { default as toolFavoriteSchema } from './favorite';
 export { default as groupSchema } from './group';
 export { default as systemGrantSchema } from './systemGrant';
@@ -58,3 +68,7 @@ export { default as usageDailySchema } from './usageDaily';
 export * from './modelPrice';
 export { default as taskCostProfileSchema } from './taskCostProfile';
 export { default as usageJobSchema } from './usageJob';
+export { default as queuedTurnSchema } from './queuedTurn';
+export { default as queuedTurnSequenceSchema } from './queuedTurnSequence';
+export { default as scheduleSchema } from './schedule';
+export { default as scheduleRunSchema } from './scheduleRun';

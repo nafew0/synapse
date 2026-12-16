@@ -27,6 +27,7 @@ export type SsoRefusalName =
   | 'registration'
   | 'passwordReset'
   | 'emailVerification'
+  | 'emailChange'
   | 'provider'
   | 'invitation'
   | 'managed'
@@ -51,6 +52,11 @@ export const SsoRefusals: Readonly<Record<SsoRefusalName, SsoRefusal>> = {
     status: 403,
     code: 'SSO_ONLY',
     message: `Email addresses are verified in bdren.ai. ${SIGN_IN_WITH_BDREN}`,
+  },
+  emailChange: {
+    status: 403,
+    code: 'SSO_ONLY',
+    message: `Your email address is managed in bdren.ai. ${SIGN_IN_WITH_BDREN}`,
   },
   provider: {
     status: 403,
@@ -205,6 +211,7 @@ export type SsoOnlyStartupFields = Pick<
   | 'googleLoginEnabled'
   | 'appleLoginEnabled'
   | 'samlLoginEnabled'
+  | 'passkeyLoginEnabled'
 >;
 
 /** Startup-config fields that leave only the BDREN sign-in on the login page, or `null` when off. */
@@ -228,5 +235,6 @@ export function ssoOnlyStartupFields(
     googleLoginEnabled: false,
     appleLoginEnabled: false,
     samlLoginEnabled: false,
+    passkeyLoginEnabled: false,
   };
 }

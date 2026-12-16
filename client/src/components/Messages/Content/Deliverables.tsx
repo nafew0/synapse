@@ -1,8 +1,8 @@
 import { useMemo } from 'react';
 import { Tools } from 'librechat-data-provider';
+import { AttachmentGroup } from '@librechat/chat/components';
+import { BACKGROUND_STATUS_ATTACHMENT_TYPE } from '@librechat/chat';
 import type { TAttachment } from 'librechat-data-provider';
-import { BACKGROUND_STATUS_ATTACHMENT_TYPE } from '~/components/Chat/Messages/Content/Parts/handle';
-import { AttachmentGroup } from '~/components/Chat/Messages/Content/Parts/Attachment';
 import { useLocalize } from '~/hooks';
 
 type TFileLike = { filename?: string; filepath?: string; file_id?: string; type?: string };
@@ -45,7 +45,7 @@ export default function Deliverables({ attachments }: { attachments?: TAttachmen
 
   return (
     <div className="mt-3" role="group" aria-label={localize('com_error_files_kept')}>
-      <p className="mb-1 text-sm text-text-secondary">{localize('com_error_files_kept')}</p>
+      <p className="text-text-secondary mb-1 text-sm">{localize('com_error_files_kept')}</p>
       <AttachmentGroup attachments={files} />
     </div>
   );

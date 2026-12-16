@@ -1,7 +1,11 @@
-import { getEndpointFileConfig, mergeFileConfig, fileConfig } from 'librechat-data-provider';
-import type { IMongoFile } from '@librechat/data-schemas';
-import type { RegexLike } from 'librechat-data-provider';
-import type { ServerRequest } from '~/types';
+import {
+  FileSources,
+  getEndpointFileConfig,
+  mergeFileConfig,
+  fileConfig,
+} from 'librechat-data-provider';
+import type { CodeEnvRef, CodeEnvRefMap, RegexLike, TFile } from 'librechat-data-provider';
+import type { AppConfig } from '@librechat/data-schemas';
 
 /**
  * Checks if a MIME type is supported by the endpoint configuration
@@ -16,13 +20,26 @@ function isMimeTypeSupported(mimeType: string, supportedMimeTypes?: RegexLike[])
   return fileConfig.checkType(mimeType, supportedMimeTypes);
 }
 
+type EndpointPolicyFile = Pick<TFile, 'bytes' | 'type'> & {
+  source?: string;
+  embedded?: boolean;
+  llmDeliveryPath?: string;
+  metadata?: {
+    routingMimeType?: string;
+    codeEnvRef?: CodeEnvRef;
+    codeEnvRefs?: CodeEnvRefMap;
+  };
+};
+
 /**
  * Whether the file's bytes stay on our side: a sandbox copy the model opens with code, or a
- * search index. `processAttachments` never sends these to the
- * provider, so the provider's MIME list does not apply to them; an archive, which only the
- * sandbox can open, would otherwise be dropped before the run.
+ * search index. These never reach the provider, so the provider's MIME list does not apply to
+ * them; an archive, which only the sandbox can open, would otherwise be dropped before the run.
  */
-function staysOffProvider(file: IMongoFile): boolean {
+function staysOffProvider(file: EndpointPolicyFile): boolean {
+  if (file.llmDeliveryPath === 'provider') {
+    return false;
+  }
   return (
     file.embedded === true ||
     file.metadata?.codeEnvRef != null ||
@@ -31,33 +48,37 @@ function staysOffProvider(file: IMongoFile): boolean {
 }
 
 /**
- * Filters out files based on endpoint configuration including:
- * - Disabled status
- * - File size limits
- * - MIME type restrictions, for files whose bytes are sent to the provider
- * - Total size limits
- * @param req - The server request object containing config
- * @param params - Object containing files, endpoint, and endpointType
- * @param params.files - Array of processed file documents from MongoDB
- * @param params.endpoint - The endpoint name to check configuration for
- * @param params.endpointType - The endpoint type to check configuration for
- * @returns Filtered array of files
+ * Request-free endpoint file-policy adapter used by Agent execution hosts. Applies the
+ * endpoint's disabled flag, per-file and total size limits, and its MIME allowlist to files
+ * whose bytes are sent to the provider.
  */
-export function filterFilesByEndpointConfig(
-  req: ServerRequest,
+export function filterFilesByEndpointRuntimeConfig<T extends EndpointPolicyFile>(
+  appConfig: AppConfig | undefined,
   params: {
-    files: IMongoFile[] | undefined;
+    files: T[] | undefined;
     endpoint?: string | null;
     endpointType?: string | null;
+    /** Bytes already committed by an earlier call, so a request split across several
+     *  sets spends one shared `totalSizeLimit` instead of restarting it per set. */
+    consumedBytes?: number;
+    skipTotalSizeLimit?: boolean;
+    preserveTextSources?: boolean;
   },
-): IMongoFile[] {
-  const { files, endpoint, endpointType } = params;
+): T[] {
+  const {
+    files,
+    endpoint,
+    endpointType,
+    consumedBytes = 0,
+    skipTotalSizeLimit = false,
+    preserveTextSources = false,
+  } = params;
 
   if (!files || files.length === 0) {
     return [];
   }
 
-  const mergedFileConfig = mergeFileConfig(req.config?.fileConfig);
+  const mergedFileConfig = mergeFileConfig(appConfig?.fileConfig);
   const endpointFileConfig = getEndpointFileConfig({
     fileConfig: mergedFileConfig,
     endpoint,
@@ -84,17 +105,23 @@ export function filterFilesByEndpointConfig(
     });
   }
 
-  /** Filter by MIME type */
+  /** Filter by MIME type, against the type the upload was accepted as. Conversion rewrites
+   *  `type`, so screening a converted image by its stored format drops a file the same
+   *  allowlist admitted minutes earlier. */
   if (supportedMimeTypes && supportedMimeTypes.length > 0) {
     filteredFiles = filteredFiles.filter((file) => {
-      return staysOffProvider(file) || isMimeTypeSupported(file.type, supportedMimeTypes);
+      return (
+        (preserveTextSources && (file.source ?? FileSources.local) === FileSources.text) ||
+        staysOffProvider(file) ||
+        isMimeTypeSupported(file.metadata?.routingMimeType ?? file.type, supportedMimeTypes)
+      );
     });
   }
 
   /** Filter by total size limit - keep files until total exceeds limit */
-  if (totalSizeLimit !== undefined && totalSizeLimit > 0) {
-    let totalSize = 0;
-    const withinTotalLimit: IMongoFile[] = [];
+  if (!skipTotalSizeLimit && totalSizeLimit !== undefined && totalSizeLimit > 0) {
+    let totalSize = consumedBytes;
+    const withinTotalLimit: T[] = [];
 
     for (let i = 0; i < filteredFiles.length; i++) {
       const file = filteredFiles[i];

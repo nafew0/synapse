@@ -1,3 +1,4 @@
+const { nanoid } = require('nanoid');
 const { logger } = require('@librechat/data-schemas');
 const {
   Tools,
@@ -8,20 +9,26 @@ const {
   ErrorTypes,
   UsageEvents,
   getRunStepDurationMs,
+  getRunStepCloseMetadata,
 } = require('librechat-data-provider');
 const {
   GraphEvents,
   GraphNodeKeys,
-  ToolEndHandler,
   createContentAggregator,
+  summarizeEvent,
 } = require('@librechat/agents');
 const {
   sendEvent,
+  getModelEndUsage,
+  collectGoogleThoughtSignatures,
   computeUsageCostUSD,
+  captureResponseAccountingUsage,
   GenerationJobManager,
+  waitForGenerationSettled,
   writeAttachmentEvent,
   createToolExecuteHandler,
   buildDescriptiveImageFilename,
+  createOwnedToolEndHandler,
   createBackgroundCodeResultHandler: createCodeHarvestHandler,
   HOST_FILE_AUTHORING_ARTIFACT_KEY,
   SAVED_FILE_ARTIFACT_KEY,
@@ -29,19 +36,84 @@ const {
   isCodeSessionToolName,
   isSandboxDirkeep,
   isSandboxWorkingFile,
+  isCodeArtifactToolOutput,
+  getModelRefusalInfo,
+  recordModelTruncation,
   shouldSignalSandboxStart,
   getToolInputValidationDetails,
+  captureSubagentIdentity,
+  feedSubagentAggregator,
+  getAttachmentOwnership,
+  getImageAttachmentContent,
+  collectToolCallIds,
+  createToolTimingAdapter,
+  stampCommandExecutor,
+  stampSkillId,
+  writeGuarded,
 } = require('@librechat/api');
 const { processFileCitations } = require('~/server/services/Files/Citations');
 const { processCodeOutput, runPreviewFinalize } = require('~/server/services/Files/Code/process');
+const { preflightCodeOutputBatch } = require('~/server/services/Files/Code/preflight');
 const { saveBase64Image } = require('~/server/services/Files/process');
 
 function isHostFileAuthoringArtifact(artifact) {
   return artifact?.[HOST_FILE_AUTHORING_ARTIFACT_KEY] === true;
 }
 
-function isCodeArtifactToolOutput(output) {
-  return isCodeSessionToolName(output.name) || isHostFileAuthoringArtifact(output.artifact);
+function addStatefulWorkspaceChange(attachment, artifact, executionProfile) {
+  if (!attachment || executionProfile !== 'stateful' || !isHostFileAuthoringArtifact(artifact)) {
+    return attachment;
+  }
+  const path =
+    typeof artifact.path === 'string' && artifact.path.length > 0
+      ? artifact.path
+      : attachment.filename;
+  if (typeof path !== 'string' || path.length === 0) {
+    return attachment;
+  }
+  attachment.workspaceChange = {
+    profile: 'stateful',
+    operation: artifact.created === true ? 'created' : 'updated',
+    path,
+  };
+  return attachment;
+}
+
+/**
+ * Drops codeapi's empty-directory markers: not artifacts, and persisting one re-injects a
+ * zero-byte sentinel whose download 403s and fails the whole execution on the next call.
+ */
+function withoutSandboxDirkeeps(artifact) {
+  const files = artifact?.files;
+  if (!Array.isArray(files) || !files.some((file) => isSandboxDirkeep(file?.name))) {
+    return artifact;
+  }
+  return { ...artifact, files: files.filter((file) => !isSandboxDirkeep(file?.name)) };
+}
+
+async function enqueueCodeOutputBatch({
+  req,
+  artifact,
+  artifactPromises,
+  codeExecutionContext,
+  processEntry,
+}) {
+  const entries = await preflightCodeOutputBatch({
+    req,
+    artifact: withoutSandboxDirkeeps(artifact),
+    codeExecutionContext,
+  });
+  let persistenceChain = Promise.resolve();
+  for (const entry of entries) {
+    const current = persistenceChain
+      .then(() => processEntry(entry))
+      .catch(() => {
+        logger.error('Error processing code output');
+        return null;
+      });
+    persistenceChain = current.then(() => undefined);
+    artifactPromises.push(current);
+  }
 }
 
 /**
@@ -61,19 +133,12 @@ function resolveImageNameSource(data, req) {
 class ModelEndHandler {
   /**
    * @param {Array<UsageMetadata>} collectedUsage
-   * @param {Record<string, string> | null} [collectedThoughtSignatures] Map of
-   *   `tool_call_id → thoughtSignature` accumulated across `chat_model_end`
-   *   events. Used to persist Vertex Gemini 3 thought signatures across DB
-   *   round-trips so resumed conversations don't 400 on the next API call.
-   *   Each `model_end` may emit multiple tool calls (one per LLM cycle in a
-   *   tool-using turn); per-id storage preserves the mapping so each tool
-   *   call's signature can be restored onto the right reconstructed
-   *   AIMessage rather than being concentrated on the last one.
-   *   Optional; when `null`, the handler is a no-op for signatures. Non-Vertex
-   *   providers don't emit `additional_kwargs.signatures`, so capture is also
-   *   a no-op for them even when the map is provided.
+   * @param {import('@librechat/api').GoogleThoughtSignatures | null} [collectedThoughtSignatures]
+   *   Provider replay metadata accumulated across model calls and saved with the assistant row.
    * @param {(data: Record<string, unknown>) => Promise<void> | void} [emitUsage] Optional
    *   callback to stream per-call token usage to the client.
+   * @param {import('@librechat/api').OutputTruncationSink | null} [truncationSink] Whether the
+   *   latest answer call hit its output limit; the client settles it after the run.
    * @param {Object} [imageDeps] Dependencies for persisting inline model-generated images
    *   (e.g. OpenRouter's `message.images` extension for Gemini image models), which arrive
    *   directly on the chat completion rather than through a tool call.
@@ -83,13 +148,20 @@ class ModelEndHandler {
    * @param {number} [imageDeps.jobCreatedAt]
    * @param {Array<Promise>} [imageDeps.artifactPromises]
    */
-  constructor(collectedUsage, collectedThoughtSignatures = null, emitUsage = null, imageDeps = {}) {
+  constructor(
+    collectedUsage,
+    collectedThoughtSignatures = null,
+    emitUsage = null,
+    truncationSink = null,
+    imageDeps = {},
+  ) {
     if (!Array.isArray(collectedUsage)) {
       throw new Error('collectedUsage must be an array');
     }
     this.collectedUsage = collectedUsage;
     this.collectedThoughtSignatures = collectedThoughtSignatures;
     this.emitUsage = emitUsage;
+    this.truncationSink = truncationSink;
     this.req = imageDeps.req ?? null;
     this.res = imageDeps.res ?? null;
     this.streamId = imageDeps.streamId ?? null;
@@ -169,37 +241,27 @@ class ModelEndHandler {
     let errorMessage;
     try {
       const agentContext = graph.getAgentContext(metadata);
-      if (data?.output?.additional_kwargs?.stop_reason === 'refusal') {
-        const info = { ...data.output.additional_kwargs };
+      const refusalInfo = getModelRefusalInfo(data?.output);
+      if (refusalInfo) {
+        /** The refusal's details are logged, never sent: the chat shows a plain-word notice. */
         errorMessage = JSON.stringify({ type: ErrorTypes.REFUSAL });
         logger.debug(`[ModelEndHandler] Model refused to respond`, {
-          ...info,
+          ...refusalInfo,
           userId: metadata.user_id,
           messageId: metadata.run_id,
           conversationId: metadata.thread_id,
         });
       }
+      recordModelTruncation(this.truncationSink, data?.output, metadata);
 
       this.handleInlineImages(data?.output, metadata);
 
-      const usage = data?.output?.usage_metadata;
+      collectGoogleThoughtSignatures(this.collectedThoughtSignatures, data?.output);
+      const usage = getModelEndUsage(data?.output);
       if (!usage) {
-        return this.finalize(errorMessage);
+        return;
       }
-      const modelName = metadata?.ls_model_name || agentContext.clientOptions?.model;
-      if (modelName) {
-        usage.model = modelName;
-      }
-      if (agentContext.provider) {
-        usage.provider = agentContext.provider;
-      }
-      /** Tag the producing agent so multi-endpoint graphs can price each call
-       *  with its own endpoint token config (recordCollectedUsage resolver). */
-      if (agentContext.agentId) {
-        usage.agentId = agentContext.agentId;
-      }
-
-      let taggedUsage = markSummarizationUsage(usage, metadata);
+      let taggedUsage = contextualizeModelUsage(usage, metadata, agentContext);
       /** Hidden intermediate sequential-agent calls are billed but never shown.
        *  Tag them non-primary on the COLLECTED usage too (not just the emit) so
        *  recordCollectedUsage excludes their output from the parent's tokenCount
@@ -232,7 +294,12 @@ class ModelEndHandler {
             total_tokens: taggedUsage.total_tokens,
             input_token_details:
               cache_creation != null || cache_read != null
-                ? { cache_creation, cache_read }
+                ? {
+                    cache_creation,
+                    cache_creation_1h: taggedUsage.input_token_details?.cache_creation_1h,
+                    cache_creation_12h: taggedUsage.input_token_details?.cache_creation_12h,
+                    cache_read,
+                  }
                 : undefined,
             model: taggedUsage.model,
             provider: taggedUsage.provider,
@@ -247,38 +314,14 @@ class ModelEndHandler {
           });
         } catch (err) {
           /** Best-effort telemetry: a failed emit (closed SSE, Redis publish
-           *  error) must not abort the handler before the thought-signature
-           *  capture below, or resumed tool-call requests lose that metadata */
+           *  error) must not abort the handler */
           logger.warn('[ModelEndHandler] Failed to emit token usage', err);
-        }
-      }
-
-      /**
-       * `additional_kwargs.signatures` is a flat array indexed by response
-       * part position (text + functionCall interleaved). `tool_calls` is
-       * just the function calls in their original order. Non-empty
-       * signatures correspond 1:1 with `tool_calls` in order — see
-       * `partsToSignatures` in `@langchain/google-common`. Walk both in a
-       * single pass to map each signature onto the right `tool_call.id`.
-       */
-      const signatures = data?.output?.additional_kwargs?.signatures;
-      const toolCalls = data?.output?.tool_calls;
-      if (
-        this.collectedThoughtSignatures &&
-        Array.isArray(signatures) &&
-        Array.isArray(toolCalls)
-      ) {
-        let toolIdx = 0;
-        for (const sig of signatures) {
-          if (typeof sig !== 'string' || sig.length === 0) continue;
-          if (toolIdx >= toolCalls.length) break;
-          const id = toolCalls[toolIdx++]?.id;
-          if (id) this.collectedThoughtSignatures[id] = sig;
         }
       }
     } catch (error) {
       logger.error('Error handling model end event:', error);
-      return this.finalize(errorMessage);
+    } finally {
+      this.finalize(errorMessage);
     }
   }
 }
@@ -344,48 +387,6 @@ async function maybeEmitSandboxStarting(emitForJob, data, metadata) {
 }
 
 /**
- * Maps a {@link SubagentUpdateEvent} phase to the corresponding
- * {@link GraphEvents} name that the SDK's `createContentAggregator`
- * knows how to consume. Phases that don't carry content (`start`, `stop`,
- * `error`) or whose payload doesn't match a handled event (`run_step`
- * with an `ON_TOOL_EXECUTE`-shaped batch request rather than a RunStep)
- * return `null` so the caller skips them.
- * @param {SubagentUpdateEvent} event
- * @returns {string | null}
- */
-function subagentPhaseToGraphEvent(event) {
-  switch (event?.phase) {
-    case 'run_step':
-      /** `ON_RUN_STEP` and `ON_TOOL_EXECUTE` both forward with phase
-       *  `run_step`; only the former matches the aggregator's RunStep
-       *  schema. Detect by presence of `stepDetails`. */
-      return event.data?.stepDetails ? GraphEvents.ON_RUN_STEP : null;
-    case 'run_step_delta':
-      return GraphEvents.ON_RUN_STEP_DELTA;
-    case 'run_step_completed':
-      return GraphEvents.ON_RUN_STEP_COMPLETED;
-    case 'message_delta':
-      return GraphEvents.ON_MESSAGE_DELTA;
-    case 'reasoning_delta':
-      return GraphEvents.ON_REASONING_DELTA;
-    default:
-      return null;
-  }
-}
-
-/**
- * Folds a single {@link SubagentUpdateEvent} into the given content
- * aggregator. Silent no-op for phases outside the aggregator's domain.
- * @param {{ aggregateContent: Function }} aggregator
- * @param {SubagentUpdateEvent} event
- */
-function feedSubagentAggregator(aggregator, event) {
-  const graphEvent = subagentPhaseToGraphEvent(event);
-  if (!graphEvent) return;
-  aggregator.aggregateContent({ event: graphEvent, data: event.data });
-}
-
-/**
  * @typedef {Object} ToolExecuteOptions
  * @property {(toolNames: string[]) => Promise<{loadedTools: StructuredTool[]}>} loadTools - Function to load tools by name
  * @property {Object} configurable - Configurable context for tool invocation
@@ -408,9 +409,14 @@ function feedSubagentAggregator(aggregator, event) {
  * @param {UsageCostDeps} [options.usageCost] - Pricing context for authoritative per-event cost.
  * @param {{ latest: TContextUsageEvent | null, count: number }} [options.contextUsageSink] - Mutable
  *   holder for the latest visible context snapshot + a count of visible snapshots (model calls),
- *   used to persist the breakdown only when the final call emitted usage.
+ *   used to persist the breakdown only when the final call emitted usage. Also records that
+ *   snapshot's position in the usage stream and in `contentParts`, so the save path can tell
+ *   which usage events and which content parts came after it.
  * @param {Array<TTokenUsageEvent>} [options.usageEmitSink] - Array collecting each emitted
  *   `on_token_usage` payload (incl. cost) so the response's usage rollup can be persisted.
+ * @param {import('@librechat/api').OutputTruncationSink} [options.truncationSink] - Whether the
+ *   latest answer call hit its output limit, settled into the response by the client.
+ * @param {(toolName: string, agentId?: string) => string | undefined} [options.resolveMcpServerName]
  * @returns {Record<string, t.EventHandler>} The default handlers.
  * @throws {Error} If the request is not found.
  */
@@ -433,13 +439,78 @@ function getDefaultHandlers({
   usageCost = null,
   contextUsageSink = null,
   usageEmitSink = null,
+  truncationSink = null,
+  eventChildActivity = null,
+  resolveMcpServerName = null,
+  toolTimingReplayEvents = [],
 }) {
   if (!res || !aggregateContent) {
     throw new Error(
       `[getDefaultHandlers] Missing required options: res: ${!res}, aggregateContent: ${!aggregateContent}`,
     );
   }
-  const emitForJob = (eventData) => emitEvent(res, streamId, eventData, jobCreatedAt);
+  const eventActivityPhases = {
+    [GraphEvents.ON_RUN_STEP]: 'run_step',
+    [GraphEvents.ON_RUN_STEP_DELTA]: 'run_step_delta',
+    [StepEvents.ON_TOOL_PREPARATION]: 'tool_preparation',
+    [StepEvents.ON_TOOL_CALLS_DISPATCHED]: 'tool_calls_dispatched',
+    [GraphEvents.ON_RUN_STEP_COMPLETED]: 'run_step_completed',
+    [GraphEvents.ON_RUN_STEP_CLOSED]: 'run_step_closed',
+    [GraphEvents.ON_MESSAGE_DELTA]: 'message_delta',
+    [GraphEvents.ON_REASONING_DELTA]: 'reasoning_delta',
+  };
+  /** Event tasks retain one logical task id across HITL resume, while each
+   * handler instance is a new generation invocation. Keep replay identity
+   * unique per invocation; the existing stream transport preserves order.
+   * Reusing a zero-based activitySequence here would make the client discard
+   * resumed frames as duplicates of the pre-pause generation. */
+  const eventActivityInvocationId = eventChildActivity == null ? null : nanoid();
+  let eventActivitySequence = 0;
+  let eventActivityPending = 0;
+  let eventActivityCircuitOpen = false;
+  let eventActivityTail = Promise.resolve();
+  const publishEventChildActivity = (eventData) => {
+    const phase = eventActivityPhases[eventData?.event];
+    if (
+      eventChildActivity == null ||
+      phase == null ||
+      eventActivityCircuitOpen ||
+      eventActivityPending >= 128
+    ) {
+      return;
+    }
+    const sequence = eventActivitySequence++;
+    eventActivityPending += 1;
+    const update = {
+      runId: eventChildActivity.runId,
+      parentRunId: eventChildActivity.parentRunId,
+      subagentRunId: eventChildActivity.subagentRunId,
+      subagentType: eventChildActivity.subagentType,
+      subagentKind: 'agent',
+      subagentAgentId: eventChildActivity.subagentAgentId,
+      parentAgentId: eventChildActivity.parentAgentId,
+      depth: 1,
+      ancestry: [],
+      phase,
+      data: eventData.data,
+      label: summarizeEvent(eventData.event, eventData.data),
+      timestamp: new Date().toISOString(),
+      activityEventId: `${eventChildActivity.subagentRunId}:${eventActivityInvocationId}:${sequence}`,
+    };
+    eventActivityTail = eventActivityTail
+      .then(() => eventChildActivity.publish(update))
+      .catch((error) => {
+        eventActivityCircuitOpen = true;
+        logger.warn('[getDefaultHandlers] Failed to publish event child activity', error);
+      })
+      .finally(() => {
+        eventActivityPending = Math.max(0, eventActivityPending - 1);
+      });
+  };
+  const emitForJob = (eventData) => {
+    publishEventChildActivity(eventData);
+    return emitEvent(res, streamId, eventData, jobCreatedAt);
+  };
   /**
    * Emit a token-usage event, attaching the authoritative per-event USD cost
    * when cost display is enabled. The backend is the single source of truth
@@ -455,7 +526,7 @@ function getDefaultHandlers({
          *  the streamed/persisted cost matches the per-agent balance transaction;
          *  `agentId` is resolved here, not forwarded to the client or rollup. */
         const endpointTokenConfig = usageCost.resolveEndpointTokenConfig
-          ? usageCost.resolveEndpointTokenConfig({ agentId })
+          ? usageCost.resolveEndpointTokenConfig({ agentId, usage_type: data.usage_type })
           : usageCost.endpointTokenConfig;
         payload = {
           ...data,
@@ -472,14 +543,20 @@ function getDefaultHandlers({
     }
     return emitForJob({ event: UsageEvents.ON_TOKEN_USAGE, data: payload });
   };
+  const toolTiming = createToolTimingAdapter({
+    replayEvents: toolTimingReplayEvents,
+    emit: emitForJob,
+  });
   const handlers = {
+    [StepEvents.ON_TOOL_CALLS_DISPATCHED]: toolTiming.dispatch,
     [GraphEvents.CHAT_MODEL_END]: new ModelEndHandler(
       collectedUsage,
       collectedThoughtSignatures,
       emitTokenUsage,
+      truncationSink,
       { req, res, streamId, jobCreatedAt, artifactPromises },
     ),
-    [GraphEvents.TOOL_END]: new ToolEndHandler(toolEndCallback, logger),
+    [GraphEvents.TOOL_END]: createOwnedToolEndHandler(toolEndCallback, logger),
     [GraphEvents.ON_RUN_STEP]: {
       /**
        * Handle ON_RUN_STEP event.
@@ -488,6 +565,19 @@ function getDefaultHandlers({
        * @param {GraphRunnableConfig['configurable']} [metadata] The runnable metadata.
        */
       handle: async (event, data, metadata) => {
+        for (const toolCall of data?.stepDetails?.tool_calls ?? []) {
+          const toolName = toolCall?.name ?? toolCall?.function?.name;
+          if (toolCall?.name == null && typeof toolName === 'string') {
+            toolCall.name = toolName;
+          }
+          const serverName = resolveMcpServerName?.(
+            toolName,
+            metadata?.agent_id ?? metadata?.agentId,
+          );
+          if (serverName) {
+            toolCall.mcpServerName = serverName;
+          }
+        }
         aggregateContent({ event, data });
         if (data?.stepDetails.type === StepTypes.TOOL_CALLS) {
           await emitForJob({ event, data });
@@ -541,7 +631,9 @@ function getDefaultHandlers({
           const index = stepMap?.get(stepId)?.index;
           const part = typeof index === 'number' ? contentParts[index] : undefined;
           if (part?.type === ContentTypes.TOOL_CALL && part.tool_call) {
+            toolTiming.close(part.tool_call, stepId);
             part.tool_call.runStepStatus = data.status;
+            Object.assign(part.tool_call, getRunStepCloseMetadata(data));
             /**
              * The raw derivable duration, left unset rather than zeroed when
              * the event cannot support a trustworthy one — no `created_at`,
@@ -567,6 +659,7 @@ function getDefaultHandlers({
        */
       handle: async (event, data, metadata) => {
         aggregateContent({ event, data });
+        await toolTiming.delta(data);
         if (data?.delta.type === StepTypes.TOOL_CALLS) {
           await emitForJob({ event, data });
         } else if (checkIfLastAgent(metadata?.last_agent_id, metadata?.langgraph_node)) {
@@ -602,14 +695,21 @@ function getDefaultHandlers({
             agentId: metadata?.agent_id,
           });
         }
+        toolTiming.completed(data);
         aggregateContent({ event, data });
-        if (validationDetails != null) {
-          const runStep = stepMap?.get(data?.result?.id);
-          const toolCall = contentParts?.[runStep?.index]?.tool_call;
-          if (toolCall != null) {
+        const stepId = data?.result?.id;
+        const runStep = stepMap?.get(stepId);
+        const toolCall = contentParts?.[runStep?.index]?.tool_call;
+        if (toolCall != null) {
+          if (typeof stepId === 'string') {
+            toolCall.stepId = stepId;
+          }
+          if (validationDetails != null) {
             toolCall.inputValidationError = true;
           }
         }
+        stampCommandExecutor(toolExecuteOptions?.attachedCommandStepIds, data?.result, toolCall);
+        stampSkillId(toolExecuteOptions?.skillCalls, data?.result, contentParts, runStep?.index);
         if (data?.result != null) {
           await emitForJob({ event, data });
         } else if (checkIfLastAgent(metadata?.last_agent_id, metadata?.langgraph_node)) {
@@ -687,6 +787,20 @@ function getDefaultHandlers({
        * consistent "don't record" rule for subagent traces.
        */
       if (!visible) return;
+      const memberAgentId =
+        typeof data?.memberAgentId === 'string' && data.memberAgentId.trim() !== ''
+          ? data.memberAgentId
+          : data?.subagentAgentId;
+      for (const toolCall of data?.data?.stepDetails?.tool_calls ?? []) {
+        const toolName = toolCall?.name ?? toolCall?.function?.name;
+        if (toolCall?.name == null && typeof toolName === 'string') {
+          toolCall.name = toolName;
+        }
+        const serverName = resolveMcpServerName?.(toolName, memberAgentId);
+        if (serverName) {
+          toolCall.mcpServerName = serverName;
+        }
+      }
       if (subagentAggregatorsByToolCallId && data?.parentToolCallId) {
         const key = data.parentToolCallId;
         let aggregator = subagentAggregatorsByToolCallId.get(key);
@@ -695,7 +809,8 @@ function getDefaultHandlers({
           subagentAggregatorsByToolCallId.set(key, aggregator);
         }
         try {
-          feedSubagentAggregator(aggregator, data);
+          captureSubagentIdentity(aggregator, data);
+          feedSubagentAggregator(aggregator, data, toolTiming.child, toolExecuteOptions);
         } catch (err) {
           logger.warn(
             `[ON_SUBAGENT_UPDATE] Failed to aggregate phase "${data?.phase}" for tool_call ${key}: ${err?.message ?? err}`,
@@ -727,6 +842,23 @@ function getDefaultHandlers({
     handlers[GraphEvents.ON_SUMMARIZE_COMPLETE] = {
       handle: async (_event, data) => {
         aggregateContent({ event: GraphEvents.ON_SUMMARIZE_COMPLETE, data });
+        /**
+         * Stamped onto the aggregated part for the same reason as
+         * `runStepStatus` above: an errored round keeps whatever deltas it
+         * already streamed, and the SDK's aggregator ignores a complete event
+         * that carries no `summary`, so nothing records the failure. Without
+         * this the flag exists only on the live client message and a reload
+         * re-renders the truncated text under "Conversation summarized".
+         * Resolved through `stepMap` only, so a missing step degrades to the
+         * old behavior rather than marking an unrelated part.
+         */
+        if (data?.error && contentParts) {
+          const index = stepMap?.get(data?.id)?.index;
+          const part = typeof index === 'number' ? contentParts[index] : undefined;
+          if (part?.type === ContentTypes.SUMMARY) {
+            part.failed = true;
+          }
+        }
         await emitForJob({
           event: GraphEvents.ON_SUMMARIZE_COMPLETE,
           data,
@@ -748,26 +880,38 @@ function getDefaultHandlers({
        * @param {GraphRunnableConfig['configurable']} [metadata] The runnable metadata.
        */
       handle: async (event, data, metadata) => {
-        if (
+        const visible =
           checkIfLastAgent(metadata?.last_agent_id, metadata?.langgraph_node) ||
-          !metadata?.hide_sequential_outputs
-        ) {
-          /** Capture the latest visible snapshot (last-wins) and how many usage
-           *  events preceded it BEFORE awaiting the emit. `emitEvent` can yield
-           *  (resumable SSE / Redis publish); with parallel runs active this
-           *  call's own primary usage could land in `usageEmitSink` during that
-           *  yield, pushing `latestUsageIndex` past the very event that proves the
-           *  snapshot completed — the save path would then slice it away and drop
-           *  a valid breakdown. The recorded index lets the save path persist only
-           *  when a PRIMARY usage follows this snapshot (the snapshot's call
-           *  actually invoked the model); a summarization detour emits a snapshot
-           *  whose only following usage is tagged `summarization`, which a plain
-           *  snapshot-count would over-count and wrongly drop. */
-          if (contextUsageSink) {
-            contextUsageSink.latest = data;
-            contextUsageSink.count = (contextUsageSink.count ?? 0) + 1;
-            contextUsageSink.latestUsageIndex = usageEmitSink?.length ?? 0;
-          }
+          !metadata?.hide_sequential_outputs;
+        /** Capture the latest visible snapshot (last-wins) and how many usage
+         *  events preceded it BEFORE awaiting the emit. `emitEvent` can yield
+         *  (resumable SSE / Redis publish); with parallel runs active this
+         *  call's own primary usage could land in `usageEmitSink` during that
+         *  yield, pushing `latestUsageIndex` past the very event that proves the
+         *  snapshot completed — the save path would then slice it away and drop
+         *  a valid breakdown. The recorded index lets the save path persist only
+         *  when a PRIMARY usage follows this snapshot (the snapshot's call
+         *  actually invoked the model); a summarization detour emits a snapshot
+         *  whose only following usage is tagged `summarization`, which a plain
+         *  snapshot-count would over-count and wrongly drop. */
+        if (visible && contextUsageSink) {
+          contextUsageSink.latest = data;
+          contextUsageSink.count = (contextUsageSink.count ?? 0) + 1;
+          contextUsageSink.latestUsageIndex = usageEmitSink?.length ?? 0;
+          /** Which tool calls this snapshot already accounts for. A turn that
+           *  stops at the tool-call limit counts the results of the calls missing
+           *  from this set — the ones its own call produced, which no later
+           *  snapshot describes. Ids, not a content index: completion reshapes the
+           *  array (skill cards unshifted, hidden sequential output filtered), so
+           *  an index recorded here would mean something else by save time. */
+          contextUsageSink.latestToolCallIds = collectToolCallIds(contentParts);
+        }
+        /** Every agent's snapshot publishes the run's context meta, hidden
+         *  sequential agents included: their model calls latch tiers too, and a
+         *  Stop before the next visible snapshot must find them on the job. Awaited
+         *  so the write lands before the model call it describes begins. */
+        await contextUsageSink?.onSnapshot?.();
+        if (visible) {
           await emitForJob({ event, data });
         }
       },
@@ -793,7 +937,7 @@ function writeAttachment(res, streamId, attachment, expectedCreatedAt) {
       { expectedCreatedAt },
     );
   } else {
-    res.write(`event: attachment\ndata: ${JSON.stringify(attachment)}\n\n`);
+    writeGuarded(res, `event: attachment\ndata: ${JSON.stringify(attachment)}\n\n`);
   }
 }
 
@@ -855,9 +999,17 @@ function writeAttachmentUpdate(res, streamId, attachment, expectedCreatedAt) {
  * @param {Promise<MongoFile | { filename: string; filepath: string; expires: number;} | null>[]} params.artifactPromises
  * @param {string | null} [params.streamId] - The stream ID for resumable mode, or null for standard mode.
  * @param {number} [params.jobCreatedAt] - The generation epoch that owns emitted attachments.
+ * @param {ReturnType<import('@librechat/api').createGeneratedFileQueue>} [params.queueGeneratedFile] - Hands each generated image to the code queue of the agent that produced it.
  * @returns {ToolEndCallback} The tool end callback.
  */
-function createToolEndCallback({ req, res, artifactPromises, streamId = null, jobCreatedAt }) {
+function createToolEndCallback({
+  req,
+  res,
+  artifactPromises,
+  streamId = null,
+  jobCreatedAt,
+  queueGeneratedFile,
+}) {
   /**
    * @type {ToolEndCallback}
    */
@@ -902,6 +1054,7 @@ function createToolEndCallback({ req, res, artifactPromises, streamId = null, jo
         (async () => {
           const attachment = {
             type: Tools.ui_resources,
+            ...getAttachmentOwnership(metadata),
             messageId: metadata.run_id,
             toolCallId: output.tool_call_id,
             conversationId: metadata.thread_id,
@@ -924,6 +1077,7 @@ function createToolEndCallback({ req, res, artifactPromises, streamId = null, jo
         (async () => {
           const attachment = {
             type: Tools.web_search,
+            ...getAttachmentOwnership(metadata),
             messageId: metadata.run_id,
             toolCallId: output.tool_call_id,
             conversationId: metadata.thread_id,
@@ -946,6 +1100,7 @@ function createToolEndCallback({ req, res, artifactPromises, streamId = null, jo
         (async () => {
           const attachment = {
             type: Tools.memory,
+            ...getAttachmentOwnership(metadata),
             messageId: metadata.run_id,
             toolCallId: output.tool_call_id,
             conversationId: metadata.thread_id,
@@ -967,6 +1122,7 @@ function createToolEndCallback({ req, res, artifactPromises, streamId = null, jo
       artifactPromises.push(
         (async () => {
           const attachment = Object.assign({}, storedFile, {
+            ...getAttachmentOwnership(metadata),
             messageId: metadata.run_id,
             toolCallId: output.tool_call_id,
             conversationId: metadata.thread_id,
@@ -997,7 +1153,7 @@ function createToolEndCallback({ req, res, artifactPromises, streamId = null, jo
       !output.artifact[SAVED_FILES_ARTIFACT_KEY]
     ) {
       /** @type {FormattedContent[]} */
-      const content = output.artifact.content;
+      const content = getImageAttachmentContent(output.artifact);
       for (let i = 0; i < content.length; i++) {
         const part = content[i];
         if (!part) {
@@ -1014,13 +1170,15 @@ function createToolEndCallback({ req, res, artifactPromises, streamId = null, jo
               `${output.name}_img`,
             );
             const file_id = output.artifact.file_ids?.[i];
-            const file = await saveBase64Image(url, {
+            const saving = saveBase64Image(url, {
               req,
               file_id,
               filename,
               endpoint: metadata.provider,
               context: FileContext.image_generation,
             });
+            queueGeneratedFile?.(saving, metadata);
+            const file = await saving;
             const fileMetadata = Object.assign(file, {
               messageId: metadata.run_id,
               toolCallId: output.tool_call_id,
@@ -1053,124 +1211,101 @@ function createToolEndCallback({ req, res, artifactPromises, streamId = null, jo
       return;
     }
 
-    for (const file of output.artifact.files) {
-      /* `inherited` files are unchanged passthroughs of inputs the caller
-       * already owns (skill files, prior session inputs, inherited
-       * .dirkeep markers). Skip post-processing: re-downloading with the
-       * user's session key 403s when the file is entity-scoped, and the
-       * input is already persisted at its origin. They remain available
-       * to subsequent calls via primeInvokedSkills / session inheritance. */
-      if (file.inherited) {
-        continue;
-      }
-      const { id, name } = file;
-      /* codeapi's empty-directory marker, not an artifact: persisting it
-       * re-injects a zero-byte sentinel whose download 403s and fails the
-       * whole execution on the next call. */
-      if (isSandboxDirkeep(name)) {
-        continue;
-      }
-      const toolCallId = output.tool_call_id;
-      artifactPromises.push(
-        (async () => {
-          const result = await processCodeOutput({
-            req,
-            id,
-            name,
-            messageId: metadata.run_id,
-            toolCallId,
-            conversationId: metadata.thread_id,
-            /**
-             * Use the FILE's `storage_session_id` (storage session),
-             * not the top-level artifact `session_id` (exec session).
-             * The codeapi worker reports two distinct ids on a tool
-             * result:
-             *   - `artifact.session_id` is the EXEC session — the
-             *     sandbox VM that ran the bash command. Files don't
-             *     live there; it's torn down post-execution.
-             *   - `file.storage_session_id` is the STORAGE session —
-             *     the file-server bucket prefix where artifacts
-             *     actually live and are served from.
-             * `processCodeOutput` builds `/download/{session_id}/{id}`,
-             * so passing the exec id resolves to a path the file-server
-             * doesn't know about and 404s. Fall back to artifact-level
-             * for older worker payloads that may not populate per-file
-             * ids.
-             */
-            session_id: file.storage_session_id ?? output.artifact.session_id,
-            codeApiBaseUrl: metadata.codeExecutionContext?.baseUrl,
-            executionProfile: metadata.codeExecutionContext?.executionProfile,
-          });
-          const fileMetadata = result?.file ?? null;
-          const finalize = result?.finalize;
-          if (!fileMetadata) {
-            return null;
-          }
-          /* Working material: the record is kept so `primeFiles` re-injects it
-           * and the next call can read it back, but it is never attached to the
-           * message and never rendered as a preview. This is the one place the
-           * two can be separated — codeapi has to collect a file for it to
-           * survive the call, and anything it collects used to become an
-           * attachment, so a deck checked visually arrived with ten slide
-           * JPEGs beside it. */
-          if (isSandboxWorkingFile(name)) {
-            return null;
-          }
-          /* Initial emit: ship the attachment to the client immediately
-           * (carries `status: 'pending'` for office buckets so the UI
-           * shows "preparing preview…"). The agent's response stops
-           * blocking on extraction here.
-           *
-           * Use the shared `isStreamWritable` predicate rather than the
-           * narrower `streamId || res.headersSent` check that lived
-           * here before — a client disconnect mid-stream
-           * (`res.writableEnded`) would otherwise hit `res.write` and
-           * raise `ERR_STREAM_WRITE_AFTER_END` (caught by the outer
-           * IIFE catch but logged as noise). Same gate the Responses
-           * path uses below. */
-          if (isStreamWritable(res, streamId)) {
-            writeAttachment(res, streamId, fileMetadata, jobCreatedAt);
-          }
-          /* Deferred preview rendering: extraction continues running
-           * even after the HTTP response closes. If the stream is still
-           * open when the preview resolves, push an `attachment`
-           * update event so the UI patches in place; otherwise React
-           * Query polling on `/api/files/:file_id/preview` picks it up.
-           *
-           * Spread the full updated record (mirroring the initial emit
-           * shape) and overlay `messageId`/`toolCallId` from the
-           * current run. The DB record preserves the original
-           * `messageId` across cross-turn filename reuse so
-           * `getCodeGeneratedFiles` can trace the file back to its
-           * original assistant message; routing the update SSE by the
-           * persisted id would land the patch on a stale message
-           * slot — turn-N's pending placeholder would stay stuck while
-           * turn-1's already-resolved attachment got re-merged.
-           * (Codex P1 review on PR #12957.) */
-          runPreviewFinalize({
-            finalize,
-            fileId: fileMetadata.file_id,
-            previewRevision: result?.previewRevision,
-            onResolved: (updated) => {
-              writeAttachmentUpdate(
-                res,
-                streamId,
-                {
-                  ...updated,
-                  messageId: metadata.run_id,
-                  toolCallId,
-                },
-                jobCreatedAt,
-              );
-            },
-          });
-          return fileMetadata;
-        })().catch((error) => {
-          logger.error('Error processing code output:', error);
+    const toolCallId = output.tool_call_id;
+    await enqueueCodeOutputBatch({
+      req,
+      artifact: output.artifact,
+      artifactPromises,
+      codeExecutionContext: metadata.codeExecutionContext,
+      processEntry: async ({ file, sessionId, preparedBuffer, downloadFallback }) => {
+        const result = await processCodeOutput({
+          req,
+          id: file.id,
+          name: file.name,
+          messageId: metadata.run_id,
+          toolCallId,
+          conversationId: metadata.thread_id,
+          session_id: sessionId,
+          codeApiBaseUrl: metadata.codeExecutionContext?.baseUrl,
+          executionProfile: metadata.codeExecutionContext?.executionProfile,
+          executionRouteKey: metadata.codeExecutionContext?.executionRouteKey,
+          bridgeWorkerId: metadata.codeExecutionContext?.bridgeWorkerId,
+          preparedBuffer,
+          downloadFallback,
+        });
+        const fileMetadata = addStatefulWorkspaceChange(
+          result?.file ?? null,
+          output.artifact,
+          metadata.codeExecutionContext?.executionProfile,
+        );
+        const finalize = result?.finalize;
+        if (!fileMetadata) {
           return null;
-        }),
-      );
-    }
+        }
+        /* Working material: the record is kept so `primeFiles` re-injects it
+         * and the next call can read it back, but it is never attached to the
+         * message and never rendered as a preview. This is the one place the
+         * two can be separated — codeapi has to collect a file for it to
+         * survive the call, and anything it collects used to become an
+         * attachment, so a deck checked visually arrived with ten slide
+         * JPEGs beside it. */
+        if (isSandboxWorkingFile(file.name)) {
+          return null;
+        }
+        /* Initial emit: ship the attachment to the client immediately
+         * (carries `status: 'pending'` for office buckets so the UI
+         * shows "preparing preview…"). The agent's response stops
+         * blocking on extraction here.
+         *
+         * Use the shared `isStreamWritable` predicate rather than the
+         * narrower `streamId || res.headersSent` check that lived
+         * here before — a client disconnect mid-stream
+         * (`res.writableEnded`) would otherwise hit `res.write` and
+         * raise `ERR_STREAM_WRITE_AFTER_END` (caught by the outer
+         * IIFE catch but logged as noise). Same gate the Responses
+         * path uses below. */
+        if (isStreamWritable(res, streamId)) {
+          writeAttachment(res, streamId, fileMetadata, jobCreatedAt);
+        }
+        /* Deferred preview rendering: extraction continues running
+         * even after the HTTP response closes. If the stream is still
+         * open when the preview resolves, push an `attachment`
+         * update event so the UI patches in place; otherwise React
+         * Query polling on `/api/files/:file_id/preview` picks it up.
+         *
+         * Spread the full updated record (mirroring the initial emit
+         * shape) and overlay `messageId`/`toolCallId` from the
+         * current run. The DB record preserves the original
+         * `messageId` across cross-turn filename reuse so
+         * `getCodeGeneratedFiles` can trace the file back to its
+         * original assistant message; routing the update SSE by the
+         * persisted id would land the patch on a stale message
+         * slot — turn-N's pending placeholder would stay stuck while
+         * turn-1's already-resolved attachment got re-merged.
+         * (Codex P1 review on PR #12957.) */
+        runPreviewFinalize({
+          finalize,
+          fileId: fileMetadata.file_id,
+          previewRevision: result?.previewRevision,
+          onResolved: (updated) => {
+            writeAttachmentUpdate(
+              res,
+              streamId,
+              {
+                ...updated,
+                messageId: metadata.run_id,
+                toolCallId,
+                ...(fileMetadata.workspaceChange
+                  ? { workspaceChange: fileMetadata.workspaceChange }
+                  : {}),
+              },
+              jobCreatedAt,
+            );
+          },
+        });
+        return fileMetadata;
+      },
+    });
   };
 }
 
@@ -1195,6 +1330,44 @@ function createAttachmentEmitter({ res, streamId = null, jobCreatedAt }) {
 }
 
 /**
+ * Streams `on_ptc_tool_call` lifecycle events for the tool calls a
+ * programmatic tool-calling program makes from inside the sandbox. Those
+ * inner calls open no run step of their own, so without this the card shows
+ * a running spinner for the whole program with no sign of what it is doing.
+ *
+ * Fire-and-forget like the attachment emitter: a closed stream drops the
+ * event rather than failing the tool call that produced it.
+ *
+ * @param {Object} params
+ * @param {ServerResponse} params.res
+ * @param {string | null} [params.streamId]
+ * @param {number} [params.jobCreatedAt]
+ * @returns {(event: import('librechat-data-provider').PtcToolCallEvent) => void}
+ */
+function createPtcProgressEmitter({ res, streamId = null, jobCreatedAt }) {
+  return (event) => {
+    if (!event || !isStreamWritable(res, streamId)) {
+      return;
+    }
+    const payload = { event: StepEvents.ON_PTC_TOOL_CALL, data: event };
+    if (streamId) {
+      /* Absorb a rejected transport here. The emitter is called from a
+       * synchronous try/catch inside `instrumentPtcToolMap`, which cannot
+       * observe a rejected promise — without this catch a failed emit would
+       * surface as an unhandled rejection on every affected inner call
+       * instead of being dropped as the telemetry it is. */
+      Promise.resolve(
+        GenerationJobManager.emitChunk(streamId, payload, { expectedCreatedAt: jobCreatedAt }),
+      ).catch(() => {
+        /* dropped: the trace is best-effort */
+      });
+      return;
+    }
+    sendEvent(res, payload);
+  };
+}
+
+/**
  * Leading sub-second retries cover the common case of a fast background task
  * settling moments before the dispatch turn finalizes its message row — an
  * immediate follow-up turn should find the attachments already anchored.
@@ -1214,13 +1387,20 @@ function createAttachmentEmitter({ res, streamId = null, jobCreatedAt }) {
  *   output?: string;
  *   attachments?: Object[];
  * }) => Promise<boolean>} params.updateToolCallResult
+ * @param {number} [params.jobCreatedAt] - Immutable dispatch generation epoch.
+ * @param {string} [params.streamId] - The stream owning that epoch.
  */
-function createBackgroundCodeResultHandler({ req, updateToolCallResult }) {
+function createBackgroundCodeResultHandler({ req, updateToolCallResult, jobCreatedAt, streamId }) {
   return createCodeHarvestHandler({
     req,
     updateToolCallResult,
+    preflightCodeOutputBatch,
     processCodeOutput,
     runPreviewFinalize,
+    generationCreatedAt: jobCreatedAt,
+    generationStreamId: streamId,
+    waitForGenerationSettled: (conversationId, options) =>
+      waitForGenerationSettled(GenerationJobManager, conversationId, options),
   });
 }
 
@@ -1257,9 +1437,16 @@ function writeResponsesAttachment(res, tracker, attachment, metadata) {
  * @param {ServerResponse} params.res
  * @param {Object} params.tracker - Response tracker with sequence number
  * @param {Promise<MongoFile | { filename: string; filepath: string; expires: number;} | null>[]} params.artifactPromises
+ * @param {ReturnType<import('@librechat/api').createGeneratedFileQueue>} [params.queueGeneratedFile] - Hands each generated image to the code queue of the agent that produced it.
  * @returns {ToolEndCallback} The tool end callback.
  */
-function createResponsesToolEndCallback({ req, res, tracker, artifactPromises }) {
+function createResponsesToolEndCallback({
+  req,
+  res,
+  tracker,
+  artifactPromises,
+  queueGeneratedFile,
+}) {
   /**
    * @type {ToolEndCallback}
    */
@@ -1305,6 +1492,7 @@ function createResponsesToolEndCallback({ req, res, tracker, artifactPromises })
           const attachment = {
             type: Tools.ui_resources,
             toolCallId: output.tool_call_id,
+            ...getAttachmentOwnership(metadata),
             [Tools.ui_resources]: output.artifact[Tools.ui_resources].data,
           };
           // For Responses API, always emit attachment during streaming
@@ -1325,6 +1513,7 @@ function createResponsesToolEndCallback({ req, res, tracker, artifactPromises })
           const attachment = {
             type: Tools.web_search,
             toolCallId: output.tool_call_id,
+            ...getAttachmentOwnership(metadata),
             [Tools.web_search]: { ...output.artifact[Tools.web_search] },
           };
           // For Responses API, always emit attachment during streaming
@@ -1342,13 +1531,36 @@ function createResponsesToolEndCallback({ req, res, tracker, artifactPromises })
     for (const storedFile of storedFilesOf(output.artifact)) {
       artifactPromises.push(
         (async () => {
-          const attachment = Object.assign({}, storedFile, { toolCallId: output.tool_call_id });
+          const attachment = Object.assign({}, storedFile, {
+            toolCallId: output.tool_call_id,
+            ...getAttachmentOwnership(metadata),
+          });
           if (res.headersSent && !res.writableEnded) {
             writeResponsesAttachment(res, tracker, attachment, metadata);
           }
           return attachment;
         })().catch((error) => {
           logger.error('Error processing saved file artifact:', error);
+          return null;
+        }),
+      );
+    }
+
+    if (output.artifact[Tools.memory]) {
+      artifactPromises.push(
+        (async () => {
+          const attachment = {
+            type: Tools.memory,
+            toolCallId: output.tool_call_id,
+            ...getAttachmentOwnership(metadata),
+            [Tools.memory]: output.artifact[Tools.memory],
+          };
+          if (res.headersSent && !res.writableEnded) {
+            writeResponsesAttachment(res, tracker, attachment, metadata);
+          }
+          return attachment;
+        })().catch((error) => {
+          logger.error('Error processing memory artifact content:', error);
           return null;
         }),
       );
@@ -1368,7 +1580,7 @@ function createResponsesToolEndCallback({ req, res, tracker, artifactPromises })
       !output.artifact[SAVED_FILES_ARTIFACT_KEY]
     ) {
       /** @type {FormattedContent[]} */
-      const content = output.artifact.content;
+      const content = getImageAttachmentContent(output.artifact);
       for (let i = 0; i < content.length; i++) {
         const part = content[i];
         if (!part) {
@@ -1385,13 +1597,15 @@ function createResponsesToolEndCallback({ req, res, tracker, artifactPromises })
               `${output.name}_img`,
             );
             const file_id = output.artifact.file_ids?.[i];
-            const file = await saveBase64Image(url, {
+            const saving = saveBase64Image(url, {
               req,
               file_id,
               filename,
               endpoint: metadata.provider,
               context: FileContext.image_generation,
             });
+            queueGeneratedFile?.(saving, metadata);
+            const file = await saving;
             const fileMetadata = Object.assign(file, {
               toolCallId: output.tool_call_id,
             });
@@ -1432,110 +1646,89 @@ function createResponsesToolEndCallback({ req, res, tracker, artifactPromises })
       return;
     }
 
-    for (const file of output.artifact.files) {
-      /* `inherited` files are unchanged passthroughs of inputs the caller
-       * already owns (skill files, prior session inputs, inherited
-       * .dirkeep markers). Skip post-processing: re-downloading with the
-       * user's session key 403s when the file is entity-scoped, and the
-       * input is already persisted at its origin. They remain available
-       * to subsequent calls via primeInvokedSkills / session inheritance. */
-      if (file.inherited) {
-        continue;
-      }
-      const { id, name } = file;
-      /* codeapi's empty-directory marker, not an artifact: persisting it
-       * re-injects a zero-byte sentinel whose download 403s and fails the
-       * whole execution on the next call. */
-      if (isSandboxDirkeep(name)) {
-        continue;
-      }
-      const toolCallId = output.tool_call_id;
-      artifactPromises.push(
-        (async () => {
-          const result = await processCodeOutput({
-            req,
-            id,
-            name,
-            messageId: metadata.run_id,
-            toolCallId,
-            conversationId: metadata.thread_id,
-            /**
-             * Use the FILE's `storage_session_id` (storage session),
-             * not the top-level artifact `session_id` (exec session).
-             * The codeapi worker reports two distinct ids on a tool
-             * result:
-             *   - `artifact.session_id` is the EXEC session — the
-             *     sandbox VM that ran the bash command. Files don't
-             *     live there; it's torn down post-execution.
-             *   - `file.storage_session_id` is the STORAGE session —
-             *     the file-server bucket prefix where artifacts
-             *     actually live and are served from.
-             * `processCodeOutput` builds `/download/{session_id}/{id}`,
-             * so passing the exec id resolves to a path the file-server
-             * doesn't know about and 404s. Fall back to artifact-level
-             * for older worker payloads that may not populate per-file
-             * ids.
-             */
-            session_id: file.storage_session_id ?? output.artifact.session_id,
-            codeApiBaseUrl: metadata.codeExecutionContext?.baseUrl,
-            executionProfile: metadata.codeExecutionContext?.executionProfile,
-          });
-          const fileMetadata = result?.file ?? null;
-          const finalize = result?.finalize;
-          if (!fileMetadata) {
-            return null;
-          }
-          /* Working material: the record is kept so `primeFiles` re-injects it
-           * and the next call can read it back, but it is never attached to the
-           * message and never rendered as a preview. This is the one place the
-           * two can be separated — codeapi has to collect a file for it to
-           * survive the call, and anything it collects used to become an
-           * attachment, so a deck checked visually arrived with ten slide
-           * JPEGs beside it. */
-          if (isSandboxWorkingFile(name)) {
-            return null;
-          }
+    const toolCallId = output.tool_call_id;
+    await enqueueCodeOutputBatch({
+      req,
+      artifact: output.artifact,
+      artifactPromises,
+      codeExecutionContext: metadata.codeExecutionContext,
+      processEntry: async ({ file, sessionId, preparedBuffer, downloadFallback }) => {
+        const result = await processCodeOutput({
+          req,
+          id: file.id,
+          name: file.name,
+          messageId: metadata.run_id,
+          toolCallId,
+          conversationId: metadata.thread_id,
+          session_id: sessionId,
+          codeApiBaseUrl: metadata.codeExecutionContext?.baseUrl,
+          executionProfile: metadata.codeExecutionContext?.executionProfile,
+          executionRouteKey: metadata.codeExecutionContext?.executionRouteKey,
+          bridgeWorkerId: metadata.codeExecutionContext?.bridgeWorkerId,
+          preparedBuffer,
+          downloadFallback,
+        });
+        const fileMetadata = addStatefulWorkspaceChange(
+          result?.file ?? null,
+          output.artifact,
+          metadata.codeExecutionContext?.executionProfile,
+        );
+        const finalize = result?.finalize;
+        if (!fileMetadata) {
+          return null;
+        }
+        /* Working material: the record is kept so `primeFiles` re-injects it
+         * and the next call can read it back, but it is never attached to the
+         * message and never rendered as a preview. This is the one place the
+         * two can be separated — codeapi has to collect a file for it to
+         * survive the call, and anything it collects used to become an
+         * attachment, so a deck checked visually arrived with ten slide
+         * JPEGs beside it. */
+        if (isSandboxWorkingFile(file.name)) {
+          return null;
+        }
 
-          /* Initial emit (Open Responses extension format). The agent's
-           * response no longer blocks on extraction. */
-          if (isStreamWritable(res, null)) {
+        /* Initial emit (Open Responses extension format). The agent's
+         * response no longer blocks on extraction. */
+        if (isStreamWritable(res, null)) {
+          writeResponsesAttachment(
+            res,
+            tracker,
+            buildResponsesAttachment(fileMetadata, toolCallId),
+            metadata,
+          );
+        }
+
+        /* Deferred preview rendering: extract HTML in the background
+         * and emit a follow-up `librechat:attachment` with the same
+         * `file_id` so the client merges the resolved record over the
+         * pending placeholder. Fire-and-forget — survives response
+         * close; polling covers the post-close gap. */
+        runPreviewFinalize({
+          finalize,
+          fileId: fileMetadata.file_id,
+          previewRevision: result?.previewRevision,
+          onResolved: (updated) => {
+            if (!isStreamWritable(res, null)) {
+              return;
+            }
             writeResponsesAttachment(
               res,
               tracker,
-              buildResponsesAttachment(fileMetadata, toolCallId),
+              buildResponsesAttachment(
+                fileMetadata.workspaceChange
+                  ? { ...updated, workspaceChange: fileMetadata.workspaceChange }
+                  : updated,
+                toolCallId,
+              ),
               metadata,
             );
-          }
+          },
+        });
 
-          /* Deferred preview rendering: extract HTML in the background
-           * and emit a follow-up `librechat:attachment` with the same
-           * `file_id` so the client merges the resolved record over the
-           * pending placeholder. Fire-and-forget — survives response
-           * close; polling covers the post-close gap. */
-          runPreviewFinalize({
-            finalize,
-            fileId: fileMetadata.file_id,
-            previewRevision: result?.previewRevision,
-            onResolved: (updated) => {
-              if (!isStreamWritable(res, null)) {
-                return;
-              }
-              writeResponsesAttachment(
-                res,
-                tracker,
-                buildResponsesAttachment(updated, toolCallId),
-                metadata,
-              );
-            },
-          });
-
-          return fileMetadata;
-        })().catch((error) => {
-          logger.error('Error processing code output:', error);
-          return null;
-        }),
-      );
-    }
+        return fileMetadata;
+      },
+    });
   };
 }
 
@@ -1558,6 +1751,7 @@ function buildResponsesAttachment(fileMetadata, toolCallId) {
     textFormat: fileMetadata.textFormat ?? null,
     status: fileMetadata.status,
     previewError: fileMetadata.previewError,
+    workspaceChange: fileMetadata.workspaceChange,
   };
 }
 
@@ -1582,6 +1776,35 @@ function markSummarizationUsage(usage, metadata) {
     return { ...usage, usage_type: 'summarization' };
   }
   return usage;
+}
+
+/**
+ * Stamps provider/model/agent identity onto one model call before billing or
+ * API response aggregation. The graph owns this context; provider payloads do
+ * not consistently include it, and cache normalization depends on it.
+ */
+function contextualizeModelUsage(usage, metadata, agentContext = {}) {
+  const taggedUsage = captureResponseAccountingUsage(usage, metadata, agentContext);
+  const context = agentContext ?? {};
+  const invokedProvider = metadata?.__invoked_provider;
+  const invokedModel = metadata?.__invoked_model;
+  const modelName =
+    metadata?.ls_model_name ||
+    (typeof invokedModel === 'string' && invokedModel !== '' ? invokedModel : undefined) ||
+    context.clientOptions?.model;
+  const provider =
+    (typeof invokedProvider === 'string' && invokedProvider !== '' ? invokedProvider : undefined) ||
+    context.provider;
+  if (modelName) {
+    taggedUsage.model = modelName;
+  }
+  if (provider) {
+    taggedUsage.provider = provider;
+  }
+  if (context.agentId) {
+    taggedUsage.agentId = context.agentId;
+  }
+  return markSummarizationUsage(taggedUsage, metadata);
 }
 
 const agentLogHandlerObj = { handle: agentLogHandler };
@@ -1618,9 +1841,11 @@ module.exports = {
   getDefaultHandlers,
   createToolEndCallback,
   createAttachmentEmitter,
+  createPtcProgressEmitter,
   createBackgroundCodeResultHandler,
   isStreamWritable,
   markSummarizationUsage,
+  contextualizeModelUsage,
   buildSummarizationHandlers,
   createResponsesToolEndCallback,
 };

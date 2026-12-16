@@ -2,10 +2,13 @@ import React, { memo, useCallback, useEffect, useId, useMemo, useRef, useState }
 import { RefreshCw } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { Button, Spinner } from '@librechat/client';
+import { NAV_CLEARANCE } from '@librechat/chat/components';
 import { useRecoilValue, useSetRecoilState } from 'recoil';
 import type { ProcessedMermaidSvg } from '~/utils/diagram/export';
+import { isStrictlyNewer } from '~/components/Chat/Messages/Content/Parts/claim';
+import ArtifactRow from '~/components/Chat/Messages/Content/Parts/ArtifactRow';
 import { MERMAID_ARTIFACT_TYPE, type Artifact } from '~/common/artifacts';
-import MermaidArtifactCard from './MermaidArtifactCard';
+import { artifactRowKind } from '~/utils/artifacts';
 import useSvgProcessing from './useSvgProcessing';
 import { useMessageContext } from '~/Providers';
 import useMermaidZoom from './useMermaidZoom';
@@ -22,9 +25,27 @@ interface MermaidProps {
   id?: string;
   theme?: string;
   artifact?: Artifact;
+  /**
+   * Saves the file a code-execution diagram came from. Once the diagram
+   * collapses into its trigger row, the row owns this action the way every
+   * other file-backed artifact row does, so the caller's own header can
+   * step aside instead of repeating the filename beside it.
+   */
+  onDownload?: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  /** Reports whether the diagram is currently rendered as its trigger row. */
+  onRowModeChange?: (isRow: boolean) => void;
+  /**
+   * Name to show on the trigger row, when the caller holds a friendlier one
+   * than the artifact's raw title — a sandbox-generated `_.flow-abcdef.mmd`
+   * reads as `.flow.mmd` through `displayFilename`, and the row (plus its
+   * download button's accessible name) must not regress to the internal
+   * filename the way it would by falling back to `artifact.title`.
+   */
+  rowTitle?: string;
 }
 
-interface MermaidRendererProps extends Omit<MermaidProps, 'artifact'> {
+interface MermaidRendererProps
+  extends Omit<MermaidProps, 'artifact' | 'onDownload' | 'onRowModeChange' | 'rowTitle'> {
   fillContainer?: boolean;
   onExpand?: () => void;
   onExportReady?: (data: ProcessedMermaidSvg | null) => void;
@@ -33,7 +54,16 @@ interface MermaidRendererProps extends Omit<MermaidProps, 'artifact'> {
   showHeader?: boolean;
 }
 
-const Mermaid: React.FC<MermaidProps> = memo(({ children, id, theme, artifact: artifactProp }) => {
+const Mermaid: React.FC<MermaidProps> = memo((props) => {
+  const {
+    children,
+    id,
+    theme,
+    artifact: artifactProp,
+    onDownload,
+    onRowModeChange,
+    rowTitle,
+  } = props;
   const localize = useLocalize();
   const location = useLocation();
   const instanceId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -53,11 +83,16 @@ const Mermaid: React.FC<MermaidProps> = memo(({ children, id, theme, artifact: a
   const artifactId = `mermaid-artifact-${artifactScope}-${id || instanceId}`;
   const artifact = useMemo<Artifact>(() => {
     if (artifactProp != null) {
+      /* Unlike the no-`artifactProp` branch below, `content` preserves
+       * `artifactProp.content` when provided: `ToolMermaidArtifact` may pass
+       * a newer sibling's artifact (via `newestToolArtifactsAtom`) so opening
+       * this card registers that newer version while `children` keeps
+       * rendering this message's own inline diagram. */
       return {
         ...artifactProp,
         type: artifactProp.type ?? MERMAID_ARTIFACT_TYPE,
         title: artifactProp.title ?? defaultTitle,
-        content: children,
+        content: artifactProp.content ?? children,
         messageId: artifactProp.messageId ?? messageId,
       };
     }
@@ -82,8 +117,15 @@ const Mermaid: React.FC<MermaidProps> = memo(({ children, id, theme, artifact: a
         existingArtifact != null &&
         existingArtifact.content === artifact.content &&
         existingArtifact.type === artifact.type &&
-        existingArtifact.title === artifact.title
+        existingArtifact.title === artifact.title &&
+        !isStrictlyNewer(artifact, existingArtifact)
       ) {
+        return previousArtifacts;
+      }
+      // Never downgrade an already-registered version that is strictly newer
+      // than what this instance is about to write, protecting against a stale
+      // self-heal re-fire racing a sibling card's newer write.
+      if (existingArtifact != null && isStrictlyNewer(existingArtifact, artifact)) {
         return previousArtifacts;
       }
 
@@ -136,14 +178,21 @@ const Mermaid: React.FC<MermaidProps> = memo(({ children, id, theme, artifact: a
     shouldFocusArtifactCardRef.current = false;
   }, [isArtifactCard]);
 
-  if (canOpenArtifact && isArtifactCard) {
+  const isRowMode = canOpenArtifact && isArtifactCard;
+  useEffect(() => {
+    onRowModeChange?.(isRowMode);
+  }, [isRowMode, onRowModeChange]);
+
+  if (isRowMode) {
     return (
-      <MermaidArtifactCard
+      <ArtifactRow
         ref={artifactButtonRef}
         artifactId={artifact.id}
-        title={artifact.title ?? defaultTitle}
+        title={rowTitle ?? artifact.title ?? defaultTitle}
+        kind={artifactRowKind(artifact)}
         isSelected={isSelected}
-        onClick={handleArtifactClick}
+        onOpen={handleArtifactClick}
+        onDownload={onDownload}
       />
     );
   }
@@ -180,7 +229,8 @@ export const MermaidRenderer = memo(function MermaidRenderer({
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   const [showMobileControls, setShowMobileControls] = useState(false);
   const expandButtonRef = useRef<HTMLButtonElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const panLayerRef = useRef<HTMLDivElement>(null);
   const streamingCodeRef = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
@@ -210,8 +260,32 @@ export const MermaidRenderer = memo(function MermaidRenderer({
    * and no longer matching an edited source. */
   useEffect(() => () => exportReadyRef.current?.(null), []);
 
-  const { zoom, pan, isPanning, handleZoomIn, handleZoomOut, handleResetZoom, handleMouseDown } =
-    useMermaidZoom({ containerRef, wheelDep: blobUrl });
+  const {
+    zoom,
+    pan,
+    isPanning,
+    setContainerRef,
+    handleZoomIn,
+    handleZoomOut,
+    handleResetZoom,
+    handleMouseDown,
+    handlePointerDown,
+    handleKeyDown,
+    consumeDidDrag,
+  } = useMermaidZoom({
+    containerRef,
+    panLayerRef,
+    touchPanMode: fillContainer ? 'always' : 'zoomed',
+    wheelDep: `${blobUrl}:${isLoading}`,
+  });
+
+  const bindContainerRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      containerRef.current = node;
+      setContainerRef?.(node);
+    },
+    [setContainerRef],
+  );
 
   useEffect(() => {
     if (isLoading && streamingCodeRef.current) {
@@ -231,6 +305,9 @@ export const MermaidRenderer = memo(function MermaidRenderer({
 
   const handleContainerClick = useCallback(
     (e: React.MouseEvent | React.TouchEvent) => {
+      if (consumeDidDrag?.()) {
+        return;
+      }
       if (!isTouchDevice) {
         return;
       }
@@ -239,7 +316,7 @@ export const MermaidRenderer = memo(function MermaidRenderer({
         setShowMobileControls((prev) => !prev);
       }
     },
-    [isTouchDevice],
+    [consumeDidDrag, isTouchDevice],
   );
 
   const showControls = isTouchDevice
@@ -280,7 +357,7 @@ export const MermaidRenderer = memo(function MermaidRenderer({
           )}
           <div
             className={cn(
-              'relative w-full overflow-hidden rounded-lg border transition-all duration-200',
+              'relative w-full overflow-hidden rounded-lg border transition-colors duration-200 motion-reduce:transition-none',
               fillContainer && 'h-full rounded-xl',
               showControls ? 'border-border-light' : 'border-transparent',
             )}
@@ -291,8 +368,8 @@ export const MermaidRenderer = memo(function MermaidRenderer({
               <MermaidHeader
                 className={cn(
                   showCode
-                    ? 'relative z-20 border-b border-border-light bg-surface-secondary'
-                    : 'absolute left-0 right-0 top-0 z-20',
+                    ? 'border-border-light bg-surface-secondary relative z-20 border-b'
+                    : 'absolute top-0 right-0 left-0 z-20',
                   showControls ? 'opacity-100' : 'pointer-events-none opacity-0',
                 )}
                 codeContent={children}
@@ -308,39 +385,51 @@ export const MermaidRenderer = memo(function MermaidRenderer({
               />
             )}
             {showCode && (
-              <div className="min-h-[150px] bg-surface-primary-alt p-4">
-                <pre className="overflow-auto whitespace-pre-wrap font-mono text-xs text-text-secondary">
+              <div className="bg-surface-primary-alt min-h-[9.375rem] p-4">
+                <pre className="text-text-secondary overflow-auto font-mono text-xs whitespace-pre-wrap">
                   {children}
                 </pre>
               </div>
             )}
             <div
-              ref={containerRef}
+              ref={bindContainerRef}
               hidden={showCode}
+              role="group"
+              tabIndex={0}
+              aria-label={localize('com_ui_mermaid_diagram')}
               className={cn(
-                'relative overflow-hidden rounded-md p-4 transition-colors duration-200',
+                'relative overflow-hidden rounded-md p-4 transition-colors duration-200 motion-reduce:transition-none',
+                'focus-visible:ring-text-primary focus-visible:ring-2 focus-visible:outline-hidden',
                 fillContainer && 'h-full rounded-lg',
+                fillContainer || zoom > 1 ? 'touch-none' : 'touch-pan-y',
                 'bg-surface-primary-alt',
                 isPanning ? 'cursor-grabbing' : 'cursor-grab',
               )}
               style={fillContainer ? undefined : { height: `${calculatedHeight}px` }}
               data-testid={fillContainer ? 'mermaid-artifact-canvas' : undefined}
+              onPointerDown={handlePointerDown}
               onMouseDown={handleMouseDown}
+              onKeyDown={handleKeyDown}
             >
-              <div className="absolute left-2 top-2 z-10 flex items-center gap-1 rounded border border-border-light bg-surface-secondary px-2 py-1 text-xs text-text-secondary">
+              <div className="border-border-light bg-surface-secondary text-text-secondary absolute inset-s-2 top-2 z-10 flex items-center gap-1 rounded border px-2 py-1 text-xs">
                 <Spinner className="h-3 w-3" />
               </div>
               <div
-                className="absolute inset-0 flex items-center justify-center"
+                ref={panLayerRef}
+                className={cn(
+                  'absolute inset-0 flex items-center justify-center',
+                  isPanning
+                    ? 'transition-none'
+                    : 'transition-transform duration-100 ease-out motion-reduce:transition-none',
+                )}
                 style={{
                   transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-                  transition: isPanning ? 'none' : 'transform 0.1s ease-out',
                 }}
               >
                 <img
                   src={blobUrl}
                   alt={localize('com_ui_mermaid_diagram')}
-                  className="select-none opacity-70"
+                  className="opacity-70 select-none"
                   style={diagramStyle}
                   draggable={false}
                 />
@@ -353,7 +442,8 @@ export const MermaidRenderer = memo(function MermaidRenderer({
                 onZoomOut={handleZoomOut}
                 onReset={handleResetZoom}
                 className={cn(
-                  'absolute bottom-2 right-2 z-10 transition-opacity duration-200',
+                  'absolute inset-e-2 bottom-2 z-10 transition-opacity duration-200 motion-reduce:transition-none',
+                  NAV_CLEARANCE.edge,
                   showControls ? 'opacity-100' : 'pointer-events-none opacity-0',
                 )}
               />
@@ -367,7 +457,7 @@ export const MermaidRenderer = memo(function MermaidRenderer({
       return (
         <div
           className={cn(
-            'flex min-h-[200px] w-full items-center justify-center rounded-lg border border-border-light bg-surface-primary-alt text-text-secondary',
+            'border-border-light bg-surface-primary-alt text-text-secondary flex min-h-[12.5rem] w-full items-center justify-center rounded-lg border',
             fillContainer && 'h-full rounded-xl',
           )}
           role="status"
@@ -381,17 +471,17 @@ export const MermaidRenderer = memo(function MermaidRenderer({
     return (
       <div
         className={cn(
-          'w-full overflow-hidden rounded-lg border border-border-light',
+          'border-border-light w-full overflow-hidden rounded-lg border',
           fillContainer && 'h-full rounded-xl',
         )}
       >
-        <div className="flex items-center gap-2 border-b border-border-light bg-surface-secondary px-4 py-2 font-sans text-xs text-text-secondary">
+        <div className="border-border-light bg-surface-secondary text-text-secondary flex items-center gap-2 border-b px-4 py-2 font-sans text-xs">
           <Spinner className="h-3 w-3" />
           <span className="font-medium">{localize('com_ui_mermaid')}</span>
         </div>
         <pre
           ref={streamingCodeRef}
-          className="max-h-[350px] min-h-[150px] overflow-auto whitespace-pre-wrap bg-surface-primary-alt p-4 font-mono text-xs text-text-secondary"
+          className="bg-surface-primary-alt text-text-secondary max-h-[21.875rem] min-h-[9.375rem] overflow-auto p-4 font-mono text-xs whitespace-pre-wrap"
         >
           {children}
         </pre>
@@ -401,7 +491,7 @@ export const MermaidRenderer = memo(function MermaidRenderer({
 
   if (error) {
     return (
-      <div className="w-full overflow-hidden rounded-lg border border-border-light">
+      <div className="border-border-light w-full overflow-hidden rounded-lg border">
         {showHeader && (
           <MermaidHeader
             codeContent={children}
@@ -410,28 +500,28 @@ export const MermaidRenderer = memo(function MermaidRenderer({
           />
         )}
         {showCode ? (
-          <div className="border-t border-border-light bg-surface-primary-alt p-4">
-            <pre className="overflow-auto whitespace-pre-wrap text-xs text-text-secondary">
+          <div className="border-border-light bg-surface-primary-alt border-t p-4">
+            <pre className="text-text-secondary overflow-auto text-xs whitespace-pre-wrap">
               {children}
             </pre>
           </div>
         ) : (
-          <div className="border-t border-border-light bg-surface-tertiary p-4">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="font-semibold text-text-destructive">
+          <div className="border-border-light bg-surface-tertiary border-t p-4">
+            <div className={cn('mb-2 flex items-center justify-between', NAV_CLEARANCE.pad)}>
+              <span className="text-text-destructive font-semibold">
                 {localize('com_ui_mermaid_failed')}
               </span>
               <Button
-                variant="ghost"
+                variant="quiet"
                 size="sm"
                 onClick={handleRetry}
-                className="h-auto gap-1 rounded px-2 py-1 text-xs text-text-secondary hover:bg-surface-hover"
+                className="h-auto gap-1 rounded px-2 py-1 text-xs"
               >
                 <RefreshCw className="h-3 w-3" aria-hidden="true" />
                 {localize('com_ui_retry')}
               </Button>
             </div>
-            <pre className="overflow-auto text-xs text-text-destructive">{error.message}</pre>
+            <pre className="text-text-destructive overflow-auto text-xs">{error.message}</pre>
           </div>
         )}
       </div>
@@ -458,7 +548,7 @@ export const MermaidRenderer = memo(function MermaidRenderer({
       )}
       <div
         className={cn(
-          'relative w-full overflow-hidden rounded-lg border border-border-light transition-all duration-200',
+          'border-border-light relative w-full overflow-hidden rounded-lg border transition-colors duration-200 motion-reduce:transition-none',
           fillContainer && 'h-full rounded-xl',
         )}
         {...hoverHandlers}
@@ -466,8 +556,8 @@ export const MermaidRenderer = memo(function MermaidRenderer({
       >
         {showHeader && (
           <MermaidHeader
-            className="border-b border-border-light bg-surface-secondary"
-            actionsClassName="transition-opacity duration-200"
+            className="border-border-light bg-surface-secondary border-b"
+            actionsClassName="transition-opacity duration-200 motion-reduce:transition-none"
             codeContent={children}
             showCode={showCode}
             showExpandButton={showExpandButton}
@@ -482,29 +572,41 @@ export const MermaidRenderer = memo(function MermaidRenderer({
         )}
         {showCode && (
           <div className="bg-surface-primary-alt p-4">
-            <pre className="overflow-auto whitespace-pre-wrap text-xs text-text-secondary">
+            <pre className="text-text-secondary overflow-auto text-xs whitespace-pre-wrap">
               {children}
             </pre>
           </div>
         )}
         <div
-          ref={containerRef}
+          ref={bindContainerRef}
           hidden={showCode}
+          role="group"
+          tabIndex={0}
+          aria-label={localize('com_ui_mermaid_diagram')}
           className={cn(
-            'relative overflow-hidden p-4 transition-colors duration-200',
+            'relative overflow-hidden p-4 transition-colors duration-200 motion-reduce:transition-none',
+            'focus-visible:ring-text-primary focus-visible:ring-2 focus-visible:outline-hidden',
             fillContainer && 'h-full rounded-lg',
+            fillContainer || zoom > 1 ? 'touch-none' : 'touch-pan-y',
             'bg-surface-primary-alt',
             isPanning ? 'cursor-grabbing' : 'cursor-grab',
           )}
           style={fillContainer ? undefined : { height: `${calculatedHeight}px` }}
           data-testid={fillContainer ? 'mermaid-artifact-canvas' : undefined}
+          onPointerDown={handlePointerDown}
           onMouseDown={handleMouseDown}
+          onKeyDown={handleKeyDown}
         >
           <div
-            className="absolute inset-0 flex items-center justify-center"
+            ref={panLayerRef}
+            className={cn(
+              'absolute inset-0 flex items-center justify-center',
+              isPanning
+                ? 'transition-none'
+                : 'transition-transform duration-100 ease-out motion-reduce:transition-none',
+            )}
             style={{
               transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-              transition: isPanning ? 'none' : 'transform 0.1s ease-out',
             }}
           >
             <img
@@ -523,7 +625,8 @@ export const MermaidRenderer = memo(function MermaidRenderer({
             onZoomOut={handleZoomOut}
             onReset={handleResetZoom}
             className={cn(
-              'absolute bottom-2 right-2 z-10 transition-opacity duration-200',
+              'absolute inset-e-2 bottom-2 z-10 transition-opacity duration-200 motion-reduce:transition-none',
+              NAV_CLEARANCE.edge,
               showControls ? 'opacity-100' : 'pointer-events-none opacity-0',
             )}
           />

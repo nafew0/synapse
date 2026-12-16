@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { runAsSystem } from '@librechat/data-schemas';
-import type { IUsageBucket, IUsageReservation } from '@librechat/data-schemas';
+import type { IUsageBucket, IUsageReservation, UsageBucketScope } from '@librechat/data-schemas';
 import type { Model } from 'mongoose';
 import type { AllowanceSubject, AllowanceWindow } from './types';
 import { bucketRanges } from './windows';
@@ -44,7 +44,8 @@ async function seed(
   key: string,
   window: 'month' | 'week',
 ): Promise<number> {
-  const scope = { tenantId: who.account, scopeType: 'member_credits', scopeKey: who.userId };
+  const scopeType: UsageBucketScope = 'member_credits';
+  const scope = { tenantId: who.account, scopeType, scopeKey: who.userId };
   const previous = await runAsSystem(() =>
     bucket()
       .findOne({ ...scope, periodStart: from.start })

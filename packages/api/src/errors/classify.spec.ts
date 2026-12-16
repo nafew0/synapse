@@ -4,7 +4,7 @@ import axios, { AxiosError } from 'axios';
 import Anthropic from '@anthropic-ai/sdk';
 import { GraphRecursionError } from '@langchain/langgraph';
 import { ErrorTypes, ViolationTypes, PublicErrorCodes } from 'librechat-data-provider';
-import { classifyError, isAbortError, isStepLimitError, extractTypedError } from './classify';
+import { classifyError, isRequestAborted, isStepLimitReached, extractTypedError } from './classify';
 
 const PROVIDER_MESSAGE = 'Rate limit reached for gpt-x in organization org-abc on tokens per min';
 
@@ -122,7 +122,7 @@ describe('classifyError', () => {
 
   it('maps an AbortError to connection_lost', () => {
     const error = new DOMException('This operation was aborted', 'AbortError');
-    expect(isAbortError(error)).toBe(true);
+    expect(isRequestAborted(error)).toBe(true);
     expect(classifyError(error)).toBe(PublicErrorCodes.CONNECTION_LOST);
   });
 
@@ -148,12 +148,12 @@ describe('classifyError', () => {
       'Recursion limit of 58 reached without hitting a stop condition. You can increase the limit by setting the "recursionLimit" config key.',
       { lc_error_code: 'GRAPH_RECURSION_LIMIT' },
     );
-    expect(isStepLimitError(error)).toBe(true);
+    expect(isStepLimitReached(error)).toBe(true);
     expect(classifyError(error)).toBe(PublicErrorCodes.STEP_LIMIT);
     expect(classifyError(new Error('GraphRecursionError: Recursion limit of 50 reached'))).toBe(
       PublicErrorCodes.STEP_LIMIT,
     );
-    expect(isStepLimitError(new Error('boom'))).toBe(false);
+    expect(isStepLimitReached(new Error('boom'))).toBe(false);
   });
 
   it.each([undefined, null, 42, 'boom', new Error('boom'), {}])(
@@ -208,5 +208,33 @@ describe('extractTypedError', () => {
   it('ignores JSON whose type is not a known error type', () => {
     expect(extractTypedError(new Error('{"type":"whatever","detail":"x"}'))).toBeUndefined();
     expect(extractTypedError(new Error(PROVIDER_MESSAGE))).toBeUndefined();
+  });
+});
+
+describe('errors whose getters throw', () => {
+  const hostile = (): object =>
+    new Proxy(
+      {},
+      {
+        get: () => {
+          throw new Error('getter exploded');
+        },
+      },
+    );
+
+  it('classifies them as unknown instead of throwing', () => {
+    expect(classifyError(hostile())).toBe(PublicErrorCodes.UNKNOWN);
+    expect(extractTypedError(hostile())).toBeUndefined();
+    expect(isRequestAborted(hostile())).toBe(false);
+    expect(isStepLimitReached(hostile())).toBe(false);
+  });
+
+  it('still reads the fields that do not throw', () => {
+    const error = Object.defineProperty({ status: 429 }, 'message', {
+      get: () => {
+        throw new Error('getter exploded');
+      },
+    });
+    expect(classifyError(error)).toBe(PublicErrorCodes.SERVICE_BUSY);
   });
 });

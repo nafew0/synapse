@@ -11,6 +11,7 @@ const axiosError = (status: number, data: object | string) => ({
 
 describe('getMCPServerErrorMessage', () => {
   it.each([
+    ['MCP_API_KEY_REENTRY_REQUIRED', 'com_ui_mcp_api_key_reentry_required'],
     ['MCP_INSPECTION_FAILED', 'com_ui_mcp_server_connection_failed'],
     ['MCP_DOMAIN_NOT_ALLOWED', 'com_ui_mcp_domain_not_allowed'],
     ['MCP_OAUTH_SECRET_REENTRY_REQUIRED', 'com_ui_mcp_oauth_secret_reentry_required'],

@@ -18,16 +18,13 @@ const { createAgent, createFile } = require('~/models');
 jest.mock('~/server/services/Files/process', () => ({
   processDeleteRequest: jest.fn().mockResolvedValue({ deletedFileIds: [], failedFileIds: [] }),
   filterFile: jest.fn(),
-  processFileUpload: jest.fn(),
   processAgentFileUpload: jest.fn(),
 }));
 
+jest.mock('~/server/services/Files/OpenAI', () => ({ getOpenAIFileStream: jest.fn() }));
+
 jest.mock('~/server/services/Files/strategies', () => ({
   getStrategyFunctions: jest.fn(() => ({})),
-}));
-
-jest.mock('~/server/controllers/assistants/helpers', () => ({
-  getOpenAIClient: jest.fn(),
 }));
 
 jest.mock('~/server/services/Tools/credentials', () => ({
@@ -45,11 +42,15 @@ jest.mock('sharp', () =>
 jest.mock('@librechat/api', () => ({
   ...jest.requireActual('@librechat/api'),
   refreshS3FileUrls: jest.fn(),
-  getCodeExecutionBaseUrl: jest.fn((profile) =>
-    profile === 'stateful'
-      ? process.env.LIBRECHAT_CODE_BASEURL_STATEFUL
-      : 'https://code-default.example.com/v1',
-  ),
+  getCodeExecutionBaseUrl: jest.fn((profile, environment) => {
+    if (environment?.baseURL) {
+      return environment.baseURL;
+    }
+    if (profile === 'stateful') {
+      return process.env.LIBRECHAT_CODE_BASEURL_STATEFUL;
+    }
+    return 'https://code-default.example.com/v1';
+  }),
 }));
 
 jest.mock('~/cache', () => ({
@@ -69,6 +70,8 @@ jest.mock('~/config', () => ({
 
 const { processDeleteRequest } = require('~/server/services/Files/process');
 const { getStrategyFunctions } = require('~/server/services/Files/strategies');
+const { getOpenAIFileStream } = require('~/server/services/Files/OpenAI');
+const { ArchivedFileUnavailableError, createCodeExecutionRouteKey } = require('@librechat/api');
 
 // Import the router after mocks
 const router = require('./files');
@@ -84,6 +87,7 @@ describe('File Routes - Delete with Agent Access', () => {
   let AclEntry;
   let User;
   let methods;
+  let requestConfig;
   let modelsToCleanup = [];
 
   beforeAll(async () => {
@@ -121,6 +125,7 @@ describe('File Routes - Delete with Agent Access', () => {
         id: otherUserId?.toString() || 'default-user',
         role: SystemRoles.USER,
       };
+      req.config = requestConfig;
       req.app.locals = {};
       next();
     });
@@ -143,11 +148,12 @@ describe('File Routes - Delete with Agent Access', () => {
     }
 
     await mongoose.disconnect();
-    await mongoServer.stop();
+    await mongoServer?.stop();
   });
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    requestConfig = {};
 
     // Clear database - clean up all test data
     await File.deleteMany({});
@@ -317,6 +323,245 @@ describe('File Routes - Delete with Agent Access', () => {
 
       const updatedAgent = await Agent.findOne({ id: agent.id }).lean();
       expect(updatedAgent.tool_resources.file_search.file_ids).toEqual([]);
+    });
+
+    it('deletes storage and embeddings for an attached file the caller owns', async () => {
+      const ownedFileId = uuidv4();
+      await createFile({
+        user: otherUserId,
+        file_id: ownedFileId,
+        filename: 'owned-knowledge.txt',
+        filepath: '/uploads/owned-knowledge.txt',
+        bytes: 100,
+        type: 'text/plain',
+        source: FileSources.vectordb,
+        embedded: true,
+      });
+
+      const agent = await createAgent({
+        id: uuidv4(),
+        name: 'Test Agent',
+        provider: 'openai',
+        model: 'gpt-4',
+        author: otherUserId,
+        tool_resources: {
+          file_search: {
+            file_ids: [ownedFileId],
+          },
+        },
+      });
+
+      const response = await request(app)
+        .delete('/files')
+        .send({
+          agent_id: agent.id,
+          tool_resource: 'file_search',
+          files: [{ file_id: ownedFileId, filepath: '/uploads/owned-knowledge.txt' }],
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.message).toBe('Files deleted successfully');
+      expect(processDeleteRequest).toHaveBeenCalledTimes(1);
+
+      const [{ req, files: deletedFiles }] = processDeleteRequest.mock.calls[0];
+      expect(deletedFiles.map((file) => file.file_id)).toEqual([ownedFileId]);
+      expect(deletedFiles[0].source).toBe(FileSources.vectordb);
+      expect(req.body.agent_id).toBe(agent.id);
+      expect(req.body.tool_resource).toBe('file_search');
+    });
+
+    it('unlinks another user’s attached file while deleting the caller’s own', async () => {
+      const ownedFileId = uuidv4();
+      await createFile({
+        user: otherUserId,
+        file_id: ownedFileId,
+        filename: 'owned-knowledge.txt',
+        filepath: '/uploads/owned-knowledge.txt',
+        bytes: 100,
+        type: 'text/plain',
+        source: FileSources.vectordb,
+        embedded: true,
+      });
+
+      const agent = await createAgent({
+        id: uuidv4(),
+        name: 'Test Agent',
+        provider: 'openai',
+        model: 'gpt-4',
+        author: otherUserId,
+        tool_resources: {
+          file_search: {
+            file_ids: [ownedFileId, fileId],
+          },
+        },
+      });
+
+      const response = await request(app)
+        .delete('/files')
+        .send({
+          agent_id: agent.id,
+          tool_resource: 'file_search',
+          files: [
+            { file_id: ownedFileId, filepath: '/uploads/owned-knowledge.txt' },
+            { file_id: fileId, filepath: '/uploads/test.txt' },
+          ],
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.message).toBe('Files deleted successfully');
+
+      const [{ files: deletedFiles }] = processDeleteRequest.mock.calls[0];
+      expect(deletedFiles.map((file) => file.file_id)).toEqual([ownedFileId]);
+
+      const updatedAgent = await Agent.findOne({ id: agent.id }).lean();
+      expect(updatedAgent.tool_resources.file_search.file_ids).toEqual([ownedFileId]);
+
+      const retainedFile = await File.findOne({ file_id: fileId }).lean();
+      expect(retainedFile).toBeTruthy();
+    });
+
+    it('keeps a file the same agent holds under another tool resource', async () => {
+      const sharedFileId = uuidv4();
+      await createFile({
+        user: otherUserId,
+        file_id: sharedFileId,
+        filename: 'dual-purpose.txt',
+        filepath: '/uploads/dual-purpose.txt',
+        bytes: 100,
+        type: 'text/plain',
+        source: FileSources.vectordb,
+        embedded: true,
+      });
+
+      /* One agent can hold the same file under two resources, so the reference being removed is the
+         `(agent, tool_resource)` pair rather than the agent. */
+      const agent = await createAgent({
+        id: uuidv4(),
+        name: 'Test Agent',
+        provider: 'openai',
+        model: 'gpt-4',
+        author: otherUserId,
+        tool_resources: {
+          file_search: { file_ids: [sharedFileId] },
+          context: { file_ids: [sharedFileId] },
+        },
+      });
+
+      const response = await request(app)
+        .delete('/files')
+        .send({
+          agent_id: agent.id,
+          tool_resource: 'file_search',
+          files: [{ file_id: sharedFileId, filepath: '/uploads/dual-purpose.txt' }],
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.message).toBe('File associations removed successfully from agent');
+      expect(processDeleteRequest).not.toHaveBeenCalled();
+
+      const updatedAgent = await Agent.findOne({ id: agent.id }).lean();
+      expect(updatedAgent.tool_resources.file_search.file_ids).toEqual([]);
+      expect(updatedAgent.tool_resources.context.file_ids).toEqual([sharedFileId]);
+
+      const retainedFile = await File.findOne({ file_id: sharedFileId }).lean();
+      expect(retainedFile).toBeTruthy();
+    });
+
+    it('keeps a file a duplicated agent still references, unlinking it here only', async () => {
+      const sharedFileId = uuidv4();
+      await createFile({
+        user: otherUserId,
+        file_id: sharedFileId,
+        filename: 'shared-knowledge.txt',
+        filepath: '/uploads/shared-knowledge.txt',
+        bytes: 100,
+        type: 'text/plain',
+        source: FileSources.vectordb,
+        embedded: true,
+      });
+
+      const agent = await createAgent({
+        id: uuidv4(),
+        name: 'Test Agent',
+        provider: 'openai',
+        model: 'gpt-4',
+        author: otherUserId,
+        tool_resources: { file_search: { file_ids: [sharedFileId] } },
+      });
+
+      /* Duplicating an agent copies file_ids rather than the files behind them, and lands them
+         under `context`, so the second holder is found across tool resources. */
+      const duplicate = await createAgent({
+        id: uuidv4(),
+        name: 'Test Agent (copy)',
+        provider: 'openai',
+        model: 'gpt-4',
+        author: otherUserId,
+        tool_resources: { context: { file_ids: [sharedFileId] } },
+      });
+
+      const response = await request(app)
+        .delete('/files')
+        .send({
+          agent_id: agent.id,
+          tool_resource: 'file_search',
+          files: [{ file_id: sharedFileId, filepath: '/uploads/shared-knowledge.txt' }],
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.message).toBe('File associations removed successfully from agent');
+      expect(processDeleteRequest).not.toHaveBeenCalled();
+
+      const updatedAgent = await Agent.findOne({ id: agent.id }).lean();
+      expect(updatedAgent.tool_resources.file_search.file_ids).toEqual([]);
+
+      const untouchedDuplicate = await Agent.findOne({ id: duplicate.id }).lean();
+      expect(untouchedDuplicate.tool_resources.context.file_ids).toEqual([sharedFileId]);
+
+      const retainedFile = await File.findOne({ file_id: sharedFileId }).lean();
+      expect(retainedFile).toBeTruthy();
+    });
+
+    it('leaves an owned file alone when the tool resource does not hold it', async () => {
+      const ownedFileId = uuidv4();
+      await createFile({
+        user: otherUserId,
+        file_id: ownedFileId,
+        filename: 'detached-knowledge.txt',
+        filepath: '/uploads/detached-knowledge.txt',
+        bytes: 100,
+        type: 'text/plain',
+        source: FileSources.vectordb,
+        embedded: true,
+      });
+
+      const agent = await createAgent({
+        id: uuidv4(),
+        name: 'Test Agent',
+        provider: 'openai',
+        model: 'gpt-4',
+        author: otherUserId,
+        tool_resources: {
+          file_search: {
+            file_ids: [fileId],
+          },
+        },
+      });
+
+      const response = await request(app)
+        .delete('/files')
+        .send({
+          agent_id: agent.id,
+          tool_resource: 'file_search',
+          files: [{ file_id: ownedFileId, filepath: '/uploads/detached-knowledge.txt' }],
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.message).toBe('File associations removed successfully from agent');
+      expect(processDeleteRequest).not.toHaveBeenCalled();
+
+      const updatedAgent = await Agent.findOne({ id: agent.id }).lean();
+      expect(updatedAgent.tool_resources.file_search.file_ids).toEqual([fileId]);
     });
 
     it('rejects invalid agent tool_resource values before unlinking', async () => {
@@ -686,6 +931,10 @@ describe('File Routes - Delete with Agent Access', () => {
     });
   });
 
+  /* Mirrors api/db/connect.js, which sets strictQuery for the running server. Under it
+     Mongoose DROPS filter keys absent from the schema, so a lookup on a misspelled path
+     degrades to findOne({}) — the first document in the collection, whoever owns it. */
+
   describe('GET /files/download-url/:userId/:file_id', () => {
     it('returns a direct signed download URL when the strategy supports it', async () => {
       const userFileId = uuidv4();
@@ -804,6 +1053,70 @@ describe('File Routes - Delete with Agent Access', () => {
   });
 
   describe('GET /files/download/:userId/:file_id', () => {
+    const archiveFile = async (source = FileSources.openai) => {
+      const file_id = uuidv4();
+      await createFile({
+        user: otherUserId,
+        file_id,
+        filename: 'archive.txt',
+        filepath: '/images/user/archive.txt',
+        bytes: 12,
+        type: 'text/plain',
+        source,
+      });
+      return file_id;
+    };
+
+    it.each([FileSources.openai, FileSources.azure])(
+      'streams a %s archive without resolving a new strategy',
+      async (source) => {
+        const id = await archiveFile(source);
+        getOpenAIFileStream.mockResolvedValueOnce(Readable.from(['archive text']));
+        const response = await request(app).get(`/files/download/${otherUserId}/${id}?direct=true`);
+        expect(response.status).toBe(200);
+        expect(response.body.toString()).toBe('archive text');
+        expect(response.headers['content-disposition']).toContain('archive.txt');
+        expect(JSON.parse(decodeURIComponent(response.headers['x-file-metadata']))).toMatchObject({
+          file_id: id,
+          source,
+        });
+        expect(getStrategyFunctions).not.toHaveBeenCalled();
+        const direct = await request(app).get(`/files/download-url/${otherUserId}/${id}`);
+        expect(direct.status).toBe(501);
+        expect(getOpenAIFileStream).toHaveBeenCalledTimes(1);
+        expect(getStrategyFunctions).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      [null, 502, 'File storage returned no content'],
+      [new ArchivedFileUnavailableError(), 503, 'Archived file storage is unavailable'],
+      [new Error('private provider response'), 500, 'Error downloading file'],
+    ])('maps archive lookup result %s to a safe %s response', async (result, status, body) => {
+      const id = await archiveFile();
+      if (result instanceof Error) getOpenAIFileStream.mockRejectedValueOnce(result);
+      else getOpenAIFileStream.mockResolvedValueOnce(result);
+      const response = await request(app).get(`/files/download/${otherUserId}/${id}`);
+      expect(response.status).toBe(status);
+      expect(response.text).toBe(body);
+      expect(response.headers['x-file-metadata']).toBeUndefined();
+    });
+
+    it('aborts the archive download when the source stream breaks', async () => {
+      const id = await archiveFile();
+      const stream = Readable.from(
+        (async function* () {
+          yield 'partial';
+          throw new Error('private provider stream failure');
+        })(),
+      );
+      getOpenAIFileStream.mockResolvedValueOnce(stream);
+      await expect(request(app).get(`/files/download/${otherUserId}/${id}`)).rejects.toThrow(
+        /aborted|socket hang up|ECONNRESET/i,
+      );
+      expect(stream.destroyed).toBe(true);
+    });
+
     it('streams proxied downloads by default when a direct URL is available', async () => {
       const userFileId = uuidv4();
       const getDownloadURL = jest.fn().mockResolvedValue('https://cdn.example.com/file.pdf?signed');
@@ -939,6 +1252,160 @@ describe('File Routes - Delete with Agent Access', () => {
           contentType: 'text/plain',
         }),
       );
+    });
+
+    it('serves stored text for text-source files instead of streaming', async () => {
+      const userFileId = uuidv4();
+      const getDownloadStream = jest.fn();
+      getStrategyFunctions.mockReturnValue({ getDownloadStream });
+
+      await createFile({
+        user: otherUserId,
+        file_id: userFileId,
+        filename: 'screenshot.png',
+        filepath: FileSources.mistral_ocr,
+        bytes: 70,
+        type: 'text/plain',
+        source: FileSources.text,
+        text: 'Extracted OCR text',
+      });
+
+      const response = await request(app).get(`/files/download/${otherUserId}/${userFileId}`);
+
+      expect(response.status).toBe(200);
+      expect(response.headers['content-type']).toContain('text/plain');
+      expect(response.headers['content-disposition']).toContain('screenshot.png.txt');
+      expect(response.text).toBe('Extracted OCR text');
+      const metadata = JSON.parse(decodeURIComponent(response.headers['x-file-metadata']));
+      expect(metadata).toMatchObject({ file_id: userFileId, source: FileSources.text });
+      expect(metadata).not.toHaveProperty('text');
+      expect(getDownloadStream).not.toHaveBeenCalled();
+    });
+
+    it('does not append .txt when the text-source filename already ends in .txt', async () => {
+      const userFileId = uuidv4();
+      getStrategyFunctions.mockReturnValue({});
+
+      await createFile({
+        user: otherUserId,
+        file_id: userFileId,
+        filename: 'NOTES.TXT',
+        filepath: FileSources.mistral_ocr,
+        bytes: 20,
+        type: 'text/plain',
+        source: FileSources.text,
+        text: 'plain text notes',
+      });
+
+      const response = await request(app).get(`/files/download/${otherUserId}/${userFileId}`);
+
+      expect(response.status).toBe(200);
+      expect(response.headers['content-disposition']).toContain('filename="NOTES.TXT"');
+      expect(response.headers['content-disposition']).not.toContain('NOTES.TXT.txt');
+      expect(response.text).toBe('plain text notes');
+    });
+
+    it('returns 404 for text-source files without stored text', async () => {
+      const userFileId = uuidv4();
+      const getDownloadStream = jest.fn();
+      getStrategyFunctions.mockReturnValue({ getDownloadStream });
+
+      await createFile({
+        user: otherUserId,
+        file_id: userFileId,
+        filename: 'empty.png',
+        filepath: FileSources.mistral_ocr,
+        bytes: 0,
+        type: 'text/plain',
+        source: FileSources.text,
+      });
+
+      const response = await request(app).get(`/files/download/${otherUserId}/${userFileId}`);
+
+      expect(response.status).toBe(404);
+      expect(response.text).toBe('No file content found');
+      expect(getDownloadStream).not.toHaveBeenCalled();
+    });
+
+    it('serves a valid empty stored-text result', async () => {
+      const userFileId = uuidv4();
+      const getDownloadStream = jest.fn();
+      getStrategyFunctions.mockReturnValue({ getDownloadStream });
+
+      await createFile({
+        user: otherUserId,
+        file_id: userFileId,
+        filename: 'empty.txt',
+        filepath: '/uploads/empty.txt',
+        bytes: 0,
+        type: 'text/plain',
+        source: FileSources.text,
+        text: '',
+      });
+
+      const response = await request(app).get(`/files/download/${otherUserId}/${userFileId}`);
+
+      expect(response.status).toBe(200);
+      expect(response.headers['content-type']).toContain('text/plain');
+      expect(response.text).toBe('');
+      expect(getDownloadStream).not.toHaveBeenCalled();
+    });
+
+    it('responds with 500 when the download stream errors before data is sent', async () => {
+      const userFileId = uuidv4();
+      const erroringStream = new Readable({
+        read() {
+          this.destroy(new Error('ENOENT: no such file or directory'));
+        },
+      });
+      const getDownloadStream = jest.fn().mockResolvedValue(erroringStream);
+      getStrategyFunctions.mockReturnValue({ getDownloadStream });
+
+      await createFile({
+        user: otherUserId,
+        file_id: userFileId,
+        filename: 'gone.bin',
+        filepath: '/uploads/user/gone.bin',
+        bytes: 5,
+        type: 'application/octet-stream',
+        source: FileSources.local,
+      });
+
+      const response = await request(app).get(`/files/download/${otherUserId}/${userFileId}`);
+
+      expect(response.status).toBe(500);
+      expect(response.text).toBe('Error downloading file');
+    });
+
+    it('aborts the response when the download stream errors mid-transfer', async () => {
+      const userFileId = uuidv4();
+      let pushed = false;
+      const erroringStream = new Readable({
+        read() {
+          if (!pushed) {
+            pushed = true;
+            this.push('partial content');
+            return;
+          }
+          this.destroy(new Error('read failed mid-stream'));
+        },
+      });
+      const getDownloadStream = jest.fn().mockResolvedValue(erroringStream);
+      getStrategyFunctions.mockReturnValue({ getDownloadStream });
+
+      await createFile({
+        user: otherUserId,
+        file_id: userFileId,
+        filename: 'truncated.bin',
+        filepath: '/uploads/user/truncated.bin',
+        bytes: 100,
+        type: 'application/octet-stream',
+        source: FileSources.local,
+      });
+
+      await expect(
+        request(app).get(`/files/download/${otherUserId}/${userFileId}`),
+      ).rejects.toThrow(/aborted|socket hang up|ECONNRESET/i);
     });
   });
 
@@ -1095,9 +1562,54 @@ describe('File Routes - Delete with Agent Access', () => {
   });
 
   describe('GET /files/code/download/:session_id/:fileId', () => {
+    it('resolves a configured environment route for a persisted fallback', async () => {
+      const environment = {
+        id: 'managed-vm',
+        name: 'Managed VM',
+        type: 'managed',
+        baseURL: 'https://managed-code.example.com/v1',
+        workerId: 'personal-worker-1',
+        default: true,
+        owner: 'deployment',
+      };
+      requestConfig = {
+        endpoints: {
+          agents: {
+            statefulCodeSessions: { environments: [environment] },
+          },
+        },
+      };
+      const executionRouteKey = createCodeExecutionRouteKey('stateful', environment);
+      const getDownloadStream = jest.fn().mockResolvedValue({
+        data: Readable.from(['configured output']),
+      });
+      getStrategyFunctions.mockReturnValue({ getDownloadStream });
+      const sessionId = 's'.repeat(21);
+      const codeFileId = 'f'.repeat(21);
+
+      const response = await request(app).get(
+        `/files/code/download/${sessionId}/${codeFileId}?execution_profile=stateful&execution_route_key=${encodeURIComponent(executionRouteKey)}`,
+      );
+
+      expect(response.status).toBe(200);
+      expect(getDownloadStream).toHaveBeenCalledWith(
+        `${sessionId}/${codeFileId}`,
+        { kind: 'user', id: otherUserId.toString() },
+        expect.any(Object),
+        {
+          baseUrl: environment.baseURL,
+          executionProfile: 'stateful',
+          bridgeWorkerId: 'personal-worker-1',
+        },
+      );
+    });
+
     it('routes a persisted stateful fallback through the stateful Code API', async () => {
       const getDownloadStream = jest.fn().mockResolvedValue({
-        headers: { 'content-type': 'text/plain' },
+        headers: {
+          'content-type': 'text/html',
+          'set-cookie': 'internal-service-cookie=secret',
+        },
         data: Readable.from(['stateful output']),
       });
       getStrategyFunctions.mockReturnValue({ getDownloadStream });
@@ -1111,7 +1623,12 @@ describe('File Routes - Delete with Agent Access', () => {
         );
 
         expect(response.status).toBe(200);
-        expect(response.text).toBe('stateful output');
+        expect(response.body.toString()).toBe('stateful output');
+        expect(response.headers['content-disposition']).toBe('attachment');
+        expect(response.headers['content-type']).toBe('application/octet-stream');
+        expect(response.headers['x-content-type-options']).toBe('nosniff');
+        expect(response.headers['cache-control']).toBe('private, no-store');
+        expect(response.headers['set-cookie']).toBeUndefined();
         expect(getDownloadStream).toHaveBeenCalledWith(
           `${sessionId}/${codeFileId}`,
           { kind: 'user', id: otherUserId.toString() },
@@ -1121,6 +1638,15 @@ describe('File Routes - Delete with Agent Access', () => {
       } finally {
         delete process.env.LIBRECHAT_CODE_BASEURL_STATEFUL;
       }
+    });
+
+    it('rejects an unmapped configured-environment route before contacting Code API', async () => {
+      const response = await request(app).get(
+        `/files/code/download/${'s'.repeat(21)}/${'f'.repeat(21)}?execution_profile=stateful&execution_route_key=stateful:${'a'.repeat(32)}`,
+      );
+
+      expect(response.status).toBe(404);
+      expect(getStrategyFunctions).not.toHaveBeenCalled();
     });
 
     it('rejects an unknown execution profile', async () => {

@@ -1,7 +1,8 @@
 import { Tools, FileSources } from 'librechat-data-provider';
 import type { TConversation, TEphemeralAgent, TModelSpec } from 'librechat-data-provider';
 import type { LoadAgentDeps } from './load';
-import { scopeEphemeralAgent } from './toggles';
+import { scopeEphemeralAgent, synthesizeToggleToolOptions } from './toggles';
+import { TOOL_SELECTION_WILDCARD } from './selection';
 import { loadEphemeralAgent } from './load';
 import { loadAddedAgent } from './added';
 
@@ -87,6 +88,10 @@ describe('scopeEphemeralAgent', () => {
     expect(scopeEphemeralAgent(everything, chatSpec)).toEqual({ artifacts: 'default' });
   });
 
+  test('keeps a request turning the sandbox off', () => {
+    expect(scopeEphemeralAgent({ execute_code: false }, toggleSpec)?.execute_code).toBe(false);
+  });
+
   test('does not mutate the request body', () => {
     const body = { ...everything };
     scopeEphemeralAgent(body, chatSpec);
@@ -143,5 +148,29 @@ describe('loadAddedAgent tool switches', () => {
       deps,
     );
     expect(agent?.tools).toEqual([Tools.file_search]);
+  });
+});
+
+const spec = (overrides: Partial<TModelSpec>): TModelSpec =>
+  ({
+    name: 'spec',
+    label: 'Spec',
+    preset: { endpoint: 'openai', model: 'gpt-4' },
+    ...overrides,
+  }) as TModelSpec;
+
+describe('synthesizeToggleToolOptions', () => {
+  it('composes the deferral selection with background and intent selections', () => {
+    const toolOptions = synthesizeToggleToolOptions({
+      modelSpec: spec({ deferLoading: ['web_search'], runInBackground: true }),
+    });
+    expect(toolOptions).toEqual({
+      [TOOL_SELECTION_WILDCARD]: { run_in_background: true, defer_loading: false },
+      web_search: { defer_loading: true },
+    });
+  });
+
+  it('returns nothing when no selection applies', () => {
+    expect(synthesizeToggleToolOptions({ modelSpec: spec({}) })).toBeUndefined();
   });
 });

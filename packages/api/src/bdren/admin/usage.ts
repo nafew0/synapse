@@ -62,7 +62,11 @@ export function createUsageHandlers(): UsageHandlers {
     );
     const truncated = rows.length > MAX_ROWS;
     const shown = rows.slice(0, MAX_ROWS);
-    const userIds = [...new Set(shown.map((r) => r._id.user?.toString()).filter(Boolean))];
+    const userIds = [
+      ...new Set(
+        shown.map((r) => r._id.user?.toString()).filter((id): id is string => Boolean(id)),
+      ),
+    ];
     const users = userIds.length
       ? await runAsSystem(() =>
           (mongoose.models.User as Model<IUser>)

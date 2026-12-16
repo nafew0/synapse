@@ -1,7 +1,8 @@
 import React from 'react';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { MCPServersListResponse } from 'librechat-data-provider';
+import { activateCatalog, resetCatalogWarmup } from '../../useCatalogWarmup';
 import { useMCPIconMap, useMCPServerNames } from '../useMCPIconMap';
 
 const mockGetMCPServers = jest.fn();
@@ -33,10 +34,12 @@ function createWrapper() {
 describe('useMCPIconMap / useMCPServerNames', () => {
   beforeEach(() => {
     mockGetMCPServers.mockReset().mockResolvedValue(servers);
+    resetCatalogWarmup();
   });
 
   it('does not request MCP servers for a user without MCP access', async () => {
     mockCanUseMcp = false;
+    activateCatalog('mcpServers');
 
     const { result } = renderHook(() => [useMCPIconMap(), useMCPServerNames()] as const, {
       wrapper: createWrapper(),
@@ -53,6 +56,9 @@ describe('useMCPIconMap / useMCPServerNames', () => {
 
     const { result } = renderHook(() => [useMCPIconMap(), useMCPServerNames()] as const, {
       wrapper: createWrapper(),
+    });
+    act(() => {
+      activateCatalog('mcpServers');
     });
 
     await waitFor(() => expect(result.current[1]).toHaveLength(1));

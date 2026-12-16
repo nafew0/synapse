@@ -1,31 +1,43 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Button } from '@librechat/client';
-import { alternateName, getEndpointField } from 'librechat-data-provider';
-import type { TEndpointsConfig } from 'librechat-data-provider';
+import { EModelEndpoint, alternateName, getEndpointField } from 'librechat-data-provider';
+import type { ArchiveFileKey, TEndpointsConfig } from 'librechat-data-provider';
+import { ResolvedProviderIcon } from '~/components/Endpoints/ResolvedProviderIcon';
 import { formatKeyExpiryLabel } from '~/components/Input/SetKeyDialog/utils';
+import { useUserKey, useLocalize, useClockFormat } from '~/hooks';
 import { SetKeyDialog } from '~/components/Input/SetKeyDialog';
-import { useUserKey, useLocalize } from '~/hooks';
-import { icons } from '~/hooks/Endpoint/Icons';
-import { getIconKey } from '~/utils';
+import { useProviderIcon } from '~/hooks/Endpoint';
 
 interface ProviderKeyRowProps {
   endpoint: string;
-  endpointsConfig: TEndpointsConfig;
+  endpointsConfig?: TEndpointsConfig;
+  archive?: ArchiveFileKey;
 }
 
-export default function ProviderKeyRow({ endpoint, endpointsConfig }: ProviderKeyRowProps) {
+export default function ProviderKeyRow({
+  endpoint,
+  endpointsConfig,
+  archive,
+}: ProviderKeyRowProps) {
   const localize = useLocalize();
   const [dialogOpen, setDialogOpen] = useState(false);
   const { getExpiry, checkExpiry } = useUserKey(endpoint);
 
   const endpointType = getEndpointField(endpointsConfig, endpoint, 'type');
-  const iconURL = getEndpointField(endpointsConfig, endpoint, 'iconURL');
-  const iconKey = getIconKey({ endpoint, endpointsConfig, endpointType });
-  const Icon = icons[iconKey];
-
-  const label = useMemo(() => alternateName[endpoint] || endpoint, [endpoint]);
+  const archiveProvider =
+    archive?.name === 'assistants' ? EModelEndpoint.openAI : EModelEndpoint.azureOpenAI;
+  const { provider, imageURL } = useProviderIcon({
+    endpoint: archive ? archiveProvider : endpoint,
+    endpointsConfig,
+  });
+  const label = archive
+    ? localize(
+        archive.name === 'assistants' ? 'com_ui_openai_archive_key' : 'com_ui_azure_archive_key',
+      )
+    : (alternateName[endpoint] ?? endpoint);
   const expiry = getExpiry();
   const hasKey = !!expiry && checkExpiry();
+  const hour12 = useClockFormat();
   const expiryLabel = useMemo(() => {
     if (!expiry) {
       return localize('com_ui_provider_api_keys_not_set');
@@ -33,26 +45,24 @@ export default function ProviderKeyRow({ endpoint, endpointsConfig }: ProviderKe
     if (expiry === 'never') {
       return localize('com_endpoint_config_key_never_expires');
     }
-    return formatKeyExpiryLabel(localize, expiry);
-  }, [expiry, localize]);
+    return formatKeyExpiryLabel(localize, expiry, hour12);
+  }, [expiry, localize, hour12]);
 
   return (
     <>
       <div className="flex items-center justify-between gap-3 py-2">
         <div className="flex min-w-0 items-center gap-3">
-          {Icon && (
-            <div className="flex shrink-0 items-center justify-center" aria-hidden="true">
-              {React.createElement(Icon, {
-                size: 20,
-                className: 'text-text-primary shrink-0 icon-md',
-                iconURL,
-                endpoint,
-              })}
-            </div>
-          )}
+          <div className="flex shrink-0 items-center justify-center" aria-hidden="true">
+            <ResolvedProviderIcon
+              provider={provider}
+              imageURL={imageURL}
+              size={20}
+              className="icon-md shrink-0"
+            />
+          </div>
           <div className="min-w-0">
-            <div className="truncate font-medium text-text-primary">{label}</div>
-            <div className="truncate text-xs text-text-secondary">{expiryLabel}</div>
+            <div className="text-text-primary truncate font-medium">{label}</div>
+            <div className="text-text-secondary truncate text-xs">{expiryLabel}</div>
           </div>
         </div>
         <Button variant="outline" onClick={() => setDialogOpen(true)}>
@@ -65,7 +75,10 @@ export default function ProviderKeyRow({ endpoint, endpointsConfig }: ProviderKe
           onOpenChange={setDialogOpen}
           endpoint={endpoint}
           endpointType={endpointType}
-          userProvideURL={getEndpointField(endpointsConfig, endpoint, 'userProvideURL')}
+          archiveLabel={archive ? label : undefined}
+          userProvideURL={
+            archive?.userProvideURL ?? getEndpointField(endpointsConfig, endpoint, 'userProvideURL')
+          }
           userProvideAccessKeyId={getEndpointField(
             endpointsConfig,
             endpoint,

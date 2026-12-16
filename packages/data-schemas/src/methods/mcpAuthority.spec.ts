@@ -228,7 +228,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await mongoose.disconnect();
-  await mongoServer.stop();
+  await mongoServer?.stop();
 });
 
 beforeEach(async () => {
@@ -236,6 +236,141 @@ beforeEach(async () => {
 });
 
 describe('MCP authority proofs', () => {
+  test('materializes every snapshot namespace before opening the transaction', async () => {
+    /** Amazon DocumentDB rejects in-transaction statements against collections
+     * that do not exist, and `asMCPError` reports that as `proof_unavailable`
+     * — so a deployment that has never written a PluginAuth or Token row
+     * cannot resolve any authority proof. Dropping those namespaces here
+     * reproduces that state; the resolve must recreate them and succeed. */
+    const optionalNamespaces = ['PluginAuth', 'Token'] as const;
+    for (const modelName of optionalNamespaces) {
+      await models[modelName].collection.drop().catch(() => undefined);
+    }
+    const existing = await mongoose.connection.db!.listCollections().toArray();
+    const names = new Set(existing.map((collection) => collection.name));
+    for (const modelName of optionalNamespaces) {
+      expect(names.has(models[modelName].collection.collectionName)).toBe(false);
+    }
+
+    /** Dropping the credential namespaces also empties the credential state,
+     * so the target must expect the post-drop revision — the point under test
+     * is that the transaction OPENS against missing namespaces, not that the
+     * credential is unchanged. */
+    const proof = await resolve([
+      target(
+        SERVER_NAME,
+        serverId.toHexString(),
+        serverSourceRevision,
+        null,
+        createMCPAuthorityCredentialRevision(['API_KEY'], []),
+      ),
+    ]);
+
+    expect(proof.servers).toHaveLength(1);
+    const after = await mongoose.connection.db!.listCollections().toArray();
+    const afterNames = new Set(after.map((collection) => collection.name));
+    for (const modelName of optionalNamespaces) {
+      expect(afterNames.has(models[modelName].collection.collectionName)).toBe(true);
+    }
+  });
+
+  test('retries namespace creation after a transient failure instead of caching it', async () => {
+    /** A swallowed transient failure would settle the once-per-process memo,
+     * skip creation for every later request, and strand authority proofs on
+     * `proof_unavailable` long after the condition cleared. */
+    /** Zero cooldown: this test covers the retry-after-transient-failure side
+     * of the boundary; the storm-suppression side is covered below. */
+    const retryMethods = createMCPAuthorityMethods(mongoose, {
+      snapshotNamespaceRetryCooldownMs: 0,
+    });
+    const target = () => ({
+      serverName: SERVER_NAME,
+      source: 'database' as const,
+      databaseId: serverId.toHexString(),
+      sourceRevision: serverSourceRevision,
+      expectedCredentialRevision: credentialSourceRevision,
+      expectedOAuthGrantGeneration: 'oauth-generation-1',
+      resolvedConfig: {
+        type: 'sse' as const,
+        url: `https://${SERVER_NAME}.example/mcp`,
+        customUserVars: { API_KEY: { title: 'API key', description: 'Credential' } },
+      },
+      requiresOAuth: true,
+    });
+    const resolveWith = () =>
+      inTenant(() =>
+        retryMethods.resolveMCPAuthorityProof({
+          userId: userId.toHexString(),
+          tenantId: TENANT_ID,
+          boot,
+          targets: [target()],
+        }),
+      );
+
+    const createSpy = jest
+      .spyOn(models.PluginAuth, 'createCollection')
+      .mockRejectedValueOnce(Object.assign(new Error('transient cluster failure'), { code: 91 }));
+    try {
+      await expect(resolveWith()).rejects.toBeInstanceOf(MCPAuthorityProofError);
+    } finally {
+      createSpy.mockRestore();
+    }
+
+    /** The memo must have been cleared: the next call retries creation and
+     * succeeds now that the transient condition is gone. */
+    await expect(resolveWith()).resolves.toEqual(
+      expect.objectContaining({ servers: expect.any(Array) }),
+    );
+  });
+
+  test('throttles namespace preflight retries while a failure persists', async () => {
+    /** A persistent failure must not turn every authority request into another
+     * serial DDL preflight — that is a retry storm precisely while the database
+     * is unhealthy. */
+    const throttledMethods = createMCPAuthorityMethods(mongoose, {
+      snapshotNamespaceRetryCooldownMs: 60_000,
+    });
+    const resolveOnce = () =>
+      inTenant(() =>
+        throttledMethods.resolveMCPAuthorityProof({
+          userId: userId.toHexString(),
+          tenantId: TENANT_ID,
+          boot,
+          targets: [
+            {
+              serverName: SERVER_NAME,
+              source: 'database' as const,
+              databaseId: serverId.toHexString(),
+              sourceRevision: serverSourceRevision,
+              expectedCredentialRevision: credentialSourceRevision,
+              expectedOAuthGrantGeneration: 'oauth-generation-1',
+              resolvedConfig: {
+                type: 'sse' as const,
+                url: `https://${SERVER_NAME}.example/mcp`,
+                customUserVars: { API_KEY: { title: 'API key', description: 'Credential' } },
+              },
+              requiresOAuth: true,
+            },
+          ],
+        }),
+      );
+
+    const createSpy = jest
+      .spyOn(models.PluginAuth, 'createCollection')
+      .mockRejectedValue(Object.assign(new Error('not authorized'), { code: 13 }));
+    try {
+      await expect(resolveOnce()).rejects.toBeInstanceOf(MCPAuthorityProofError);
+      const afterFirst = createSpy.mock.calls.length;
+      await expect(resolveOnce()).rejects.toBeInstanceOf(MCPAuthorityProofError);
+      await expect(resolveOnce()).rejects.toBeInstanceOf(MCPAuthorityProofError);
+      /** The two requests inside the cooldown replayed the recorded failure
+       * without issuing another creation. */
+      expect(createSpy.mock.calls.length).toBe(afterFirst);
+    } finally {
+      createSpy.mockRestore();
+    }
+  });
+
   test('creates one immutable shared snapshot and current per-server revisions', async () => {
     const proof = await resolve();
 
@@ -506,9 +641,12 @@ describe('MCP authority proofs', () => {
       }
     });
 
-    const proof = await resolve(targets);
-
-    mongoose.set('debug', false);
+    let proof: Awaited<ReturnType<typeof resolve>>;
+    try {
+      proof = await resolve(targets);
+    } finally {
+      mongoose.set('debug', false);
+    }
     expect(proof.servers).toHaveLength(25);
     expect(operations).toHaveLength(14);
     expect(new Set(operations)).toEqual(
@@ -1105,12 +1243,142 @@ describe('MCP authority proofs', () => {
     await expect(assertCurrent(proof)).rejects.toEqual(expectReason(reason));
   });
 
-  test('rejects targeted Agent linkage revocation when Agent access was the only path', async () => {
-    const agentObjectId = new mongoose.Types.ObjectId();
+  test('accepts a server grant on the caller role when the base role is also present', async () => {
     await inTenant(async () => {
       await models.AclEntry.deleteMany({
         resourceType: ResourceType.MCPSERVER,
         resourceId: serverId,
+      });
+      await models.AclEntry.create({
+        principalType: PrincipalType.ROLE,
+        principalId: USER_ROLE,
+        principalModel: PrincipalModel.ROLE,
+        resourceType: ResourceType.MCPSERVER,
+        resourceId: serverId,
+        permBits: PermissionBits.VIEW,
+        grantedBy: userId,
+      });
+    });
+    const proof = await resolve();
+    expect(proof.servers[0]).toMatchObject({ directAccess: true });
+    await expect(assertCurrent(proof)).resolves.toBeUndefined();
+  });
+
+  test('accepts a group server grant when the caller belongs to multiple groups', async () => {
+    await inTenant(async () => {
+      await models.AclEntry.deleteMany({
+        resourceType: ResourceType.MCPSERVER,
+        resourceId: serverId,
+      });
+      await models.Group.create({
+        name: 'Second MCP group',
+        source: 'entra',
+        idOnTheSource: 'source-group-2',
+        memberIds: ['source-user-1'],
+      });
+      await models.AclEntry.create({
+        principalType: PrincipalType.GROUP,
+        principalId: groupId,
+        principalModel: PrincipalModel.GROUP,
+        resourceType: ResourceType.MCPSERVER,
+        resourceId: serverId,
+        permBits: PermissionBits.VIEW,
+        grantedBy: userId,
+      });
+    });
+    const proof = await resolve();
+    expect(proof.servers[0]).toMatchObject({ directAccess: true });
+    await expect(assertCurrent(proof)).resolves.toBeUndefined();
+  });
+
+  test('accepts a public-only server grant', async () => {
+    await inTenant(async () => {
+      await models.AclEntry.deleteMany({
+        resourceType: ResourceType.MCPSERVER,
+        resourceId: serverId,
+      });
+      await models.AclEntry.create({
+        principalType: PrincipalType.PUBLIC,
+        resourceType: ResourceType.MCPSERVER,
+        resourceId: serverId,
+        permBits: PermissionBits.VIEW,
+        grantedBy: userId,
+      });
+    });
+    const proof = await resolve();
+    expect(proof.servers[0]).toMatchObject({ directAccess: true });
+    await expect(assertCurrent(proof)).resolves.toBeUndefined();
+  });
+
+  test('accepts a public agent whose author still has server access', async () => {
+    const author = new mongoose.Types.ObjectId();
+    const agent = new mongoose.Types.ObjectId();
+    await inTenant(async () => {
+      await models.AclEntry.deleteMany({
+        resourceType: ResourceType.MCPSERVER,
+        resourceId: serverId,
+      });
+      await models.User.create({
+        _id: author,
+        email: 'public-agent-author@example.com',
+        role: USER_ROLE,
+        provider: 'local',
+      });
+      await models.AclEntry.create([
+        {
+          principalType: PrincipalType.USER,
+          principalId: author,
+          principalModel: PrincipalModel.USER,
+          resourceType: ResourceType.MCPSERVER,
+          resourceId: serverId,
+          permBits: PermissionBits.VIEW,
+          grantedBy: userId,
+        },
+        {
+          principalType: PrincipalType.PUBLIC,
+          resourceType: ResourceType.AGENT,
+          resourceId: agent,
+          permBits: PermissionBits.VIEW,
+          grantedBy: userId,
+        },
+      ]);
+      await models.Agent.create({
+        _id: agent,
+        id: 'public-proof-agent',
+        provider: 'openAI',
+        model: 'test-model',
+        author,
+        mcpServerNames: [SERVER_NAME],
+        mcpServerGrants: [{ name: SERVER_NAME, source: 'user', dbId: serverId.toHexString() }],
+      });
+    });
+    const proof = await resolve();
+    expect(proof.servers[0]).toMatchObject({ directAccess: false, agentAccess: true });
+    await expect(assertCurrent(proof)).resolves.toBeUndefined();
+  });
+
+  test('rejects targeted Agent linkage revocation when Agent access was the only path', async () => {
+    const agentObjectId = new mongoose.Types.ObjectId();
+    const authorId = new mongoose.Types.ObjectId();
+    await inTenant(async () => {
+      await models.AclEntry.deleteMany({
+        resourceType: ResourceType.MCPSERVER,
+        resourceId: serverId,
+      });
+      await models.User.create({
+        _id: authorId,
+        email: 'agent-author@example.com',
+        role: USER_ROLE,
+        provider: 'local',
+      });
+      await models.AclEntry.create({
+        principalType: PrincipalType.USER,
+        principalId: authorId,
+        principalModel: PrincipalModel.USER,
+        resourceType: ResourceType.MCPSERVER,
+        resourceId: serverId,
+        permBits: PermissionBits.VIEW,
+        grantedBy: userId,
       });
       await models.Agent.create({
         _id: agentObjectId,
@@ -1118,8 +1386,9 @@ describe('MCP authority proofs', () => {
         name: 'MCP agent',
         provider: 'openAI',
         model: 'test-model',
-        author: userId,
+        author: authorId,
         mcpServerNames: [SERVER_NAME],
+        mcpServerGrants: [{ name: SERVER_NAME, source: 'user', dbId: serverId.toHexString() }],
       });
       await models.AclEntry.create({
         principalType: PrincipalType.USER,
@@ -1140,6 +1409,62 @@ describe('MCP authority proofs', () => {
       ),
     );
 
+    await expect(assertCurrent(proof)).rejects.toEqual(expectReason('access_revoked'));
+  });
+
+  test('rejects agent access when its author loses server VIEW', async () => {
+    const author = new mongoose.Types.ObjectId();
+    const agent = new mongoose.Types.ObjectId();
+    await inTenant(async () => {
+      await models.AclEntry.deleteMany({
+        resourceType: ResourceType.MCPSERVER,
+        resourceId: serverId,
+      });
+      await models.User.create({
+        _id: author,
+        email: 'revoked-author@example.com',
+        role: USER_ROLE,
+        provider: 'local',
+      });
+      await models.AclEntry.create([
+        {
+          principalType: PrincipalType.USER,
+          principalModel: PrincipalModel.USER,
+          principalId: author,
+          resourceType: ResourceType.MCPSERVER,
+          resourceId: serverId,
+          permBits: PermissionBits.VIEW,
+          grantedBy: userId,
+        },
+        {
+          principalType: PrincipalType.USER,
+          principalModel: PrincipalModel.USER,
+          principalId: userId,
+          resourceType: ResourceType.AGENT,
+          resourceId: agent,
+          permBits: PermissionBits.VIEW,
+          grantedBy: userId,
+        },
+      ]);
+      await models.Agent.create({
+        _id: agent,
+        id: 'revocable-proof-agent',
+        provider: 'openAI',
+        model: 'test-model',
+        author,
+        mcpServerNames: [SERVER_NAME],
+        mcpServerGrants: [{ name: SERVER_NAME, source: 'user', dbId: serverId.toHexString() }],
+      });
+    });
+    const proof = await resolve();
+    expect(proof.servers[0]).toMatchObject({ directAccess: false, agentAccess: true });
+    await inTenant(() =>
+      models.AclEntry.deleteMany({
+        resourceType: ResourceType.MCPSERVER,
+        resourceId: serverId,
+        principalId: author,
+      }).then(() => undefined),
+    );
     await expect(assertCurrent(proof)).rejects.toEqual(expectReason('access_revoked'));
   });
 

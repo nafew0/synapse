@@ -8,7 +8,7 @@ jest.mock('~/hooks', () => ({
   useLocalize: () => (key: string) => key,
 }));
 
-jest.mock('~/hooks/Chat/useTemporaryChat', () => ({
+jest.mock('~/hooks/Conversations/useTemporaryChat', () => ({
   __esModule: true,
   default: () => mockState,
 }));

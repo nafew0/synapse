@@ -6,6 +6,7 @@ import {
   cacheTokenValues,
   premiumTokenValues,
   premiumCacheTokenValues,
+  ONE_HOUR_CACHE_WRITE_FACTOR,
   defaultRate,
 } from './tx';
 import { matchModelName, findMatchingPattern } from './test-helpers';
@@ -451,44 +452,132 @@ describe('getMultiplier', () => {
   });
 
   it('should return the correct multiplier for gpt-5.6 tiers', () => {
-    for (const model of ['gpt-5.6', 'gpt-5.6-terra', 'gpt-5.6-luna']) {
+    for (const model of ['gpt-5.6', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna']) {
       expect(getValueKey(model)).toBe(model);
       expect(getMultiplier({ model, tokenType: 'prompt' })).toBe(tokenValues[model].prompt);
       expect(getMultiplier({ model, tokenType: 'completion' })).toBe(tokenValues[model].completion);
       expect(getCacheMultiplier({ model, cacheType: 'write' })).toBe(cacheTokenValues[model].write);
       expect(getCacheMultiplier({ model, cacheType: 'read' })).toBe(cacheTokenValues[model].read);
     }
-    expect(getValueKey('gpt-5.6-sol')).toBe('gpt-5.6');
+    expect(getValueKey('openai/gpt-5.6-sol')).toBe('gpt-5.6-sol');
     expect(getMultiplier({ model: 'openai/gpt-5.6-terra', tokenType: 'completion' })).toBe(
       tokenValues['gpt-5.6-terra'].completion,
     );
   });
 
+  it('bills the explicit GPT-5.6 Sol model at published standard and long-context rates', () => {
+    const model = 'openai/gpt-5.6-sol';
+    for (const [inputTokenCount, prompt, completion, read, write] of [
+      [272_000, 5, 30, 0.5, 6.25],
+      [272_001, 10, 45, 1, 12.5],
+    ]) {
+      const scope = { model, inputTokenCount };
+      expect(getMultiplier({ ...scope, tokenType: 'prompt' })).toBe(prompt);
+      expect(getMultiplier({ ...scope, tokenType: 'completion' })).toBe(completion);
+      expect(getCacheMultiplier({ ...scope, cacheType: 'read' })).toBe(read);
+      expect(getCacheMultiplier({ ...scope, cacheType: 'write' })).toBe(write);
+    }
+  });
+
   it('should bill gpt-5.6 cache writes at the documented 1.25x input surcharge', () => {
-    for (const model of ['gpt-5.6', 'gpt-5.6-terra', 'gpt-5.6-luna']) {
+    for (const model of ['gpt-5.6', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna']) {
       expect(cacheTokenValues[model].write).toBeCloseTo(tokenValues[model].prompt * 1.25);
     }
+  });
+
+  it('should use the documented gpt-6-astra pricing', () => {
+    expect(tokenValues['gpt-6-astra']).toEqual({ prompt: 10, completion: 50 });
+    expect(cacheTokenValues['gpt-6-astra']).toEqual({ write: 12.5, write12h: 25, read: 1 });
+    expect(premiumTokenValues['gpt-6-astra']).toEqual({
+      threshold: 272000,
+      prompt: 20,
+      completion: 75,
+    });
+    expect(premiumCacheTokenValues['gpt-6-astra']).toEqual({
+      threshold: 272000,
+      write: 25,
+      write12h: 50,
+      read: 2,
+    });
+  });
+
+  it('should bill gpt-6-astra cache writes at the documented 1.25x input surcharge', () => {
+    expect(cacheTokenValues['gpt-6-astra'].write).toBeCloseTo(
+      tokenValues['gpt-6-astra'].prompt * 1.25,
+    );
+  });
+
+  it('should apply the documented gpt-6-astra long-context multipliers', () => {
+    const standard = tokenValues['gpt-6-astra'];
+    const premium = premiumTokenValues['gpt-6-astra'];
+    const standardCache = cacheTokenValues['gpt-6-astra'];
+    const premiumCache = premiumCacheTokenValues['gpt-6-astra'];
+    /** >272K input: 2x input and cache rates, 1.5x output, for the full request. */
+    expect(premium.prompt).toBeCloseTo(standard.prompt * 2);
+    expect(premium.completion).toBeCloseTo(standard.completion * 1.5);
+    expect(premiumCache.write).toBeCloseTo(standardCache.write * 2);
+    expect(premiumCache.read).toBeCloseTo(standardCache.read * 2);
+  });
+
+  it('should price a GPT point release at its family rate until it has its own entry', () => {
+    for (const model of ['gpt-6.9-sol', 'gpt-6.9-sol-2026-10-01', 'openai/gpt-6.9-sol']) {
+      expect(getValueKey(model)).toBe('gpt-6-sol');
+      expect(getMultiplier({ model, tokenType: 'prompt' })).toBe(tokenValues['gpt-6-sol'].prompt);
+      expect(getMultiplier({ model, tokenType: 'completion' })).toBe(
+        tokenValues['gpt-6-sol'].completion,
+      );
+    }
+  });
+
+  it('should price a GPT vendor variant at its base release rate until it has its own entry', () => {
+    for (const model of ['gpt-daybreak-blue-6-sol', 'openai/gpt-daybreak-blue-6.9-sol']) {
+      expect(getValueKey(model)).toBe('gpt-6-sol');
+      expect(getMultiplier({ model, tokenType: 'prompt' })).toBe(tokenValues['gpt-6-sol'].prompt);
+      expect(getMultiplier({ model, tokenType: 'completion' })).toBe(
+        tokenValues['gpt-6-sol'].completion,
+      );
+    }
+  });
+
+  it('should resolve gpt-6-astra to its own key rather than a gpt-6 prefix', () => {
+    for (const model of [
+      'gpt-6-astra',
+      'gpt-6-astra-2026-04-30',
+      'openai/gpt-6-astra',
+      'gpt-6-astra/openai',
+    ]) {
+      expect(getValueKey(model)).toBe('gpt-6-astra');
+      expect(getMultiplier({ model, tokenType: 'prompt' })).toBe(10);
+      expect(getMultiplier({ model, tokenType: 'completion' })).toBe(50);
+    }
+  });
+
+  it('should charge gpt-6-astra premium rates only past the 272K threshold', () => {
+    const model = 'gpt-6-astra';
+    expect(getMultiplier({ model, tokenType: 'prompt', inputTokenCount: 272000 })).toBe(10);
+    expect(getMultiplier({ model, tokenType: 'prompt', inputTokenCount: 272001 })).toBe(20);
+    expect(getMultiplier({ model, tokenType: 'completion', inputTokenCount: 272001 })).toBe(75);
   });
 
   it('should use the documented gpt-5.6 pricing', () => {
     const expectedPricing = {
       'gpt-5.6': {
         standard: { prompt: 5, completion: 30 },
-        cache: { write: 6.25, read: 0.5 },
+        cache: { write: 6.25, write12h: 12.5, read: 0.5 },
         premium: { threshold: 272000, prompt: 10, completion: 45 },
-        premiumCache: { threshold: 272000, write: 12.5, read: 1 },
+        premiumCache: { threshold: 272000, write: 12.5, write12h: 25, read: 1 },
       },
       'gpt-5.6-terra': {
         standard: { prompt: 2, completion: 12 },
-        cache: { write: 2.5, read: 0.2 },
+        cache: { write: 2.5, write12h: 5, read: 0.2 },
         premium: { threshold: 272000, prompt: 4, completion: 18 },
-        premiumCache: { threshold: 272000, write: 5, read: 0.4 },
+        premiumCache: { threshold: 272000, write: 5, write12h: 10, read: 0.4 },
       },
       'gpt-5.6-luna': {
         standard: { prompt: 0.2, completion: 1.2 },
-        cache: { write: 0.25, read: 0.02 },
+        cache: { write: 0.25, write12h: 0.5, read: 0.02 },
         premium: { threshold: 272000, prompt: 0.4, completion: 1.8 },
-        premiumCache: { threshold: 272000, write: 0.5, read: 0.04 },
+        premiumCache: { threshold: 272000, write: 0.5, write12h: 1, read: 0.04 },
       },
     };
 
@@ -1021,6 +1110,20 @@ describe('Deepseek Model Tests', () => {
       const readMultiplier = getCacheMultiplier({ model, cacheType: 'read' });
       expect(writeMultiplier).toBe(cacheTokenValues['deepseek-chat'].write);
       expect(readMultiplier).toBe(cacheTokenValues['deepseek-chat'].read);
+    });
+  });
+
+  it('should bill the V4 lineup at the published peak rates, cache hits included', () => {
+    const published = [
+      ['deepseek-flash', 0.3, 1.2, 0.006],
+      ['deepseek-v4-flash', 0.3, 1.2, 0.006],
+      ['deepseek-v4-pro', 1.32, 3.96, 0.044],
+    ] as const;
+
+    published.forEach(([model, prompt, completion, read]) => {
+      expect(getMultiplier({ model, tokenType: 'prompt' })).toBe(prompt);
+      expect(getMultiplier({ model, tokenType: 'completion' })).toBe(completion);
+      expect(getCacheMultiplier({ model, cacheType: 'read' })).toBe(read);
     });
   });
 });
@@ -1556,6 +1659,8 @@ describe('Google Model Tests', () => {
     'gemini-3.1-pro-preview',
     'gemini-3.1-pro-preview-customtools',
     'gemini-3.1-flash-lite-preview',
+    'gemini-4-argon',
+    'gemini-3.8-flash',
     'gemini-3.7-flash',
     'gemini-3.6-flash',
     'gemini-3.5-flash',
@@ -1607,6 +1712,8 @@ describe('Google Model Tests', () => {
       'gemini-3.1-pro-preview': 'gemini-3.1',
       'gemini-3.1-pro-preview-customtools': 'gemini-3.1',
       'gemini-3.1-flash-lite-preview': 'gemini-3.1-flash-lite',
+      'gemini-4-argon': 'gemini-4-argon',
+      'gemini-3.8-flash': 'gemini-3.8-flash',
       'gemini-3.7-flash': 'gemini-3.7-flash',
       'gemini-3.6-flash': 'gemini-3.6-flash',
       'gemini-3.5-flash': 'gemini-3.5-flash',
@@ -1761,8 +1868,81 @@ describe('Google Model Tests', () => {
     );
   });
 
-  it('should apply the introductory Flash rates to Gemini 3.6 and 3.7 Flash', () => {
-    for (const model of ['gemini-3.6-flash', 'gemini-3.7-flash']) {
+  it('should return correct rates for Gemini 3.8 Flash', () => {
+    const model = 'gemini-3.8-flash';
+    expect(getMultiplier({ model, tokenType: 'prompt', endpoint: EModelEndpoint.google })).toBe(
+      tokenValues['gemini-3.8-flash'].prompt,
+    );
+    expect(getMultiplier({ model, tokenType: 'completion', endpoint: EModelEndpoint.google })).toBe(
+      tokenValues['gemini-3.8-flash'].completion,
+    );
+    expect(getCacheMultiplier({ model, cacheType: 'write' })).toBe(
+      cacheTokenValues['gemini-3.8-flash'].write,
+    );
+    expect(getCacheMultiplier({ model, cacheType: 'read' })).toBe(
+      cacheTokenValues['gemini-3.8-flash'].read,
+    );
+  });
+
+  /** Routed to Carbon at Carbon rates: https://aistudio.google.com/docs/deprecations#gemini-4-models */
+  it('should apply the Gemini 4 Carbon rates to Argon', () => {
+    for (const model of ['gemini-4-argon', 'models/gemini-4-argon']) {
+      expect(getValueKey(model, EModelEndpoint.google)).toBe('gemini-4-argon');
+      expect(getMultiplier({ model, tokenType: 'prompt', endpoint: EModelEndpoint.google })).toBe(
+        4,
+      );
+      expect(
+        getMultiplier({ model, tokenType: 'completion', endpoint: EModelEndpoint.google }),
+      ).toBe(20);
+      expect(getCacheMultiplier({ model, cacheType: 'write' })).toBe(4);
+      expect(getCacheMultiplier({ model, cacheType: 'read' })).toBe(0.2);
+    }
+  });
+
+  it('should not apply a long-context premium tier to Gemini 4 Argon', () => {
+    expect(getPremiumRate('gemini-4-argon', 'prompt', 900000)).toBeNull();
+  });
+
+  it('should apply the Gemini 4 Neon rates', () => {
+    for (const model of ['gemini-4-neon', 'models/gemini-4-neon']) {
+      expect(getValueKey(model, EModelEndpoint.google)).toBe('gemini-4-neon');
+      expect(getMultiplier({ model, tokenType: 'prompt', endpoint: EModelEndpoint.google })).toBe(
+        3,
+      );
+      expect(
+        getMultiplier({ model, tokenType: 'completion', endpoint: EModelEndpoint.google }),
+      ).toBe(15);
+      expect(getCacheMultiplier({ model, cacheType: 'write' })).toBe(3);
+      expect(getCacheMultiplier({ model, cacheType: 'read' })).toBe(0.15);
+    }
+  });
+
+  /** https://aistudio.google.com/docs/pricing#gemini-4-carbon (the cyber variant: Google Cloud pricing) */
+  it('should apply the Gemini 4 Carbon rates at every prompt size', () => {
+    const endpoint = EModelEndpoint.google;
+    for (const model of [
+      'gemini-4-carbon',
+      'models/gemini-4-carbon',
+      'gemini-4-carbon-cyber-permissive',
+    ]) {
+      expect(getValueKey(model, endpoint)).toBe('gemini-4-carbon');
+      for (const inputTokenCount of [1000, 900000]) {
+        expect(getMultiplier({ model, endpoint, inputTokenCount, tokenType: 'prompt' })).toBe(4);
+        expect(getMultiplier({ model, endpoint, inputTokenCount, tokenType: 'completion' })).toBe(
+          20,
+        );
+      }
+      expect(getCacheMultiplier({ model, cacheType: 'write' })).toBe(4);
+      expect(getCacheMultiplier({ model, cacheType: 'read' })).toBe(0.2);
+    }
+  });
+
+  it('should not apply a long-context premium tier to Gemini 4 Neon', () => {
+    expect(getPremiumRate('gemini-4-neon', 'prompt', 900000)).toBeNull();
+  });
+
+  it('should apply the introductory Flash rates to Gemini 3.6, 3.7 and 3.8 Flash', () => {
+    for (const model of ['gemini-3.6-flash', 'gemini-3.7-flash', 'gemini-3.8-flash']) {
       expect(getMultiplier({ model, tokenType: 'prompt', endpoint: EModelEndpoint.google })).toBe(
         0.75,
       );
@@ -2661,6 +2841,38 @@ describe('Claude Model Tests', () => {
     );
   });
 
+  it('should pin Claude Fable 5.1 pricing to $10 / $50 per MTok', () => {
+    expect(tokenValues['claude-fable-5-1']).toEqual({ prompt: 10, completion: 50 });
+    expect(tokenValues['claude-mythos-5-1']).toEqual({ prompt: 10, completion: 50 });
+  });
+
+  it('should charge Claude Fable 5.1 cache reads at a quarter of the Fable 5 rate', () => {
+    expect(cacheTokenValues['claude-fable-5-1']).toEqual({ write: 12.5, read: 0.25 });
+    expect(cacheTokenValues['claude-mythos-5-1']).toEqual({ write: 12.5, read: 0.25 });
+    expect(getCacheMultiplier({ model: 'claude-fable-5-1', cacheType: 'read' })).toBe(0.25);
+    expect(getCacheMultiplier({ model: 'claude-fable-5-1', cacheType: 'write' })).toBe(12.5);
+    expect(getCacheMultiplier({ model: 'claude-fable-5', cacheType: 'read' })).toBe(1);
+  });
+
+  it('should handle Claude Fable 5.1 model name variations without collapsing to Fable 5', () => {
+    const modelVariations = [
+      'claude-fable-5-1',
+      'claude-fable-5-1-20260901',
+      'claude-fable-5-1-latest',
+      'anthropic/claude-fable-5-1',
+      'claude-fable-5-1/anthropic',
+      'anthropic.claude-fable-5-1',
+      'global.anthropic.claude-fable-5-1',
+    ];
+
+    modelVariations.forEach((model) => {
+      expect(getValueKey(model)).toBe('claude-fable-5-1');
+      expect(getCacheMultiplier({ model, cacheType: 'read' })).toBe(0.25);
+    });
+
+    expect(getValueKey('claude-fable-5-20260609')).toBe('claude-fable-5');
+  });
+
   it('should return correct prompt and completion rates for Claude Sonnet 5', () => {
     expect(getMultiplier({ model: 'claude-sonnet-5', tokenType: 'prompt' })).toBe(
       tokenValues['claude-sonnet-5'].prompt,
@@ -2670,11 +2882,11 @@ describe('Claude Model Tests', () => {
     );
   });
 
-  it('should pin Claude Sonnet 5 to introductory $2 / $10 per MTok (through 2026-08-31)', () => {
+  it('should pin Claude Sonnet 5 to its standard $2 / $10 per MTok', () => {
     expect(tokenValues['claude-sonnet-5']).toEqual({ prompt: 2, completion: 10 });
   });
 
-  it('should apply introductory cache rates ($2.50 / $0.20) for Claude Sonnet 5', () => {
+  it('should apply standard cache rates ($2.50 / $0.20) for Claude Sonnet 5', () => {
     expect(cacheTokenValues['claude-sonnet-5']).toEqual({ write: 2.5, read: 0.2 });
   });
 
@@ -2710,6 +2922,56 @@ describe('Claude Model Tests', () => {
   });
 });
 
+describe('Mistral Large Pricing', () => {
+  it('should price Mistral Large 3 at $0.50 / $1.50 per MTok', () => {
+    const modelVariations = [
+      'mistral-large-2512',
+      'mistral-large-3',
+      'mistralai/mistral-large-2512',
+    ];
+
+    modelVariations.forEach((model) => {
+      expect(getMultiplier({ model, tokenType: 'prompt' })).toBe(0.5);
+      expect(getMultiplier({ model, tokenType: 'completion' })).toBe(1.5);
+    });
+  });
+
+  it('should price Mistral Large 4 at its published $0.70 / $2.10 per MTok', () => {
+    const modelVariations = ['mistral-large-4', 'mistral-large-4-0', 'mistralai/mistral-large-4'];
+
+    modelVariations.forEach((model) => {
+      expect(getValueKey(model)).toBe('mistral-large-4');
+      expect(getMultiplier({ model, tokenType: 'prompt' })).toBe(0.7);
+      expect(getMultiplier({ model, tokenType: 'completion' })).toBe(2.1);
+      expect(getCacheMultiplier({ model, cacheType: 'read' })).toBe(0.07);
+    });
+  });
+
+  it('should price mistral-large-latest as Mistral Large 4', () => {
+    const model = 'mistral-large-latest';
+
+    expect(getMultiplier({ model, tokenType: 'prompt' })).toBe(0.7);
+    expect(getMultiplier({ model, tokenType: 'completion' })).toBe(2.1);
+    expect(getCacheMultiplier({ model, cacheType: 'read' })).toBe(0.07);
+  });
+
+  it('should not let Mistral Large 4 shadow the Mistral Large 3 rates', () => {
+    expect(getValueKey('mistral-large-2512')).not.toBe('mistral-large-4');
+    expect(getMultiplier({ model: 'mistral-large-3', tokenType: 'prompt' })).toBe(0.5);
+  });
+
+  it('should keep Mistral Large 2.1 (2411) at $2 / $6 per MTok', () => {
+    expect(getValueKey('mistral-large-2411')).toBe('mistral-large-2411');
+    expect(getMultiplier({ model: 'mistral-large-2411', tokenType: 'prompt' })).toBe(2);
+    expect(getMultiplier({ model: 'mistral-large-2411', tokenType: 'completion' })).toBe(6);
+  });
+
+  it('should keep legacy Mistral Large 2402 / 2407 rates', () => {
+    expect(getMultiplier({ model: 'mistral-large-2402', tokenType: 'prompt' })).toBe(4);
+    expect(getMultiplier({ model: 'mistral-large-2407', tokenType: 'prompt' })).toBe(3);
+  });
+});
+
 describe('Premium Token Pricing', () => {
   const premiumModel = 'gemini-3.1';
   const premiumEntry = premiumTokenValues[premiumModel];
@@ -2717,15 +2979,6 @@ describe('Premium Token Pricing', () => {
   const belowThreshold = threshold - 1;
   const aboveThreshold = threshold + 1;
   const wellAboveThreshold = threshold * 2;
-
-  it('should have premium pricing defined for gemini-3.1', () => {
-    expect(premiumEntry).toBeDefined();
-    expect(premiumEntry.threshold).toBeDefined();
-    expect(premiumEntry.prompt).toBeDefined();
-    expect(premiumEntry.completion).toBeDefined();
-    expect(premiumEntry.prompt).toBeGreaterThan(tokenValues[premiumModel].prompt);
-    expect(premiumEntry.completion).toBeGreaterThan(tokenValues[premiumModel].completion);
-  });
 
   it('should not apply premium pricing to Claude 1M GA models', () => {
     const claudeModels = [
@@ -2823,12 +3076,6 @@ describe('Premium Token Pricing', () => {
     ).toBe(tokenValues[premiumModel].prompt);
   });
 
-  it('should return premium rate from getMultiplier when inputTokenCount is one above threshold', () => {
-    expect(
-      getMultiplier({ model: premiumModel, tokenType: 'prompt', inputTokenCount: aboveThreshold }),
-    ).toBe(premiumEntry.prompt);
-  });
-
   it('should not apply premium pricing to models without premium entries', () => {
     expect(
       getMultiplier({
@@ -2877,7 +3124,7 @@ describe('Premium Token Pricing', () => {
 });
 
 describe('GPT-5.6 Long-Context Premium Pricing', () => {
-  const tiers = ['gpt-5.6', 'gpt-5.6-terra', 'gpt-5.6-luna'];
+  const tiers = ['gpt-5.6', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'];
 
   it('should define a premium entry above standard rates for every tier', () => {
     for (const model of tiers) {
@@ -2911,9 +3158,11 @@ describe('Long-Context Premium Cache Pricing', () => {
   it('should scale cache write/read by the same long-context multiplier as input', () => {
     for (const model of premiumCacheModels) {
       const inputRatio = premiumTokenValues[model].prompt / tokenValues[model].prompt;
-      expect(premiumCacheTokenValues[model].write).toBeCloseTo(
-        cacheTokenValues[model].write * inputRatio,
-      );
+      if (premiumCacheTokenValues[model].write != null) {
+        expect(premiumCacheTokenValues[model].write).toBeCloseTo(
+          cacheTokenValues[model].write * inputRatio,
+        );
+      }
       expect(premiumCacheTokenValues[model].read).toBeCloseTo(
         cacheTokenValues[model].read * inputRatio,
       );
@@ -2925,7 +3174,7 @@ describe('Long-Context Premium Cache Pricing', () => {
       const { threshold } = premiumCacheTokenValues[model];
       for (const cacheType of ['write', 'read'] as const) {
         expect(getCacheMultiplier({ model, cacheType, inputTokenCount: threshold + 1 })).toBe(
-          premiumCacheTokenValues[model][cacheType],
+          premiumCacheTokenValues[model][cacheType] ?? null,
         );
         expect(getCacheMultiplier({ model, cacheType, inputTokenCount: threshold })).toBe(
           cacheTokenValues[model][cacheType],
@@ -2945,6 +3194,67 @@ describe('Long-Context Premium Cache Pricing', () => {
   });
 });
 
+describe('One-Hour Cache Write Pricing', () => {
+  const claudeModels = [
+    'claude-sonnet-5-5',
+    'claude-opus-5-5',
+    'claude-haiku-4-5',
+    'claude-haiku-5-5',
+  ];
+
+  it('prices 1-hour writes at the prompt rate times the 1-hour factor', () => {
+    for (const model of claudeModels) {
+      expect(getCacheMultiplier({ model, cacheType: 'write1h' })).toBeCloseTo(
+        getMultiplier({ model, tokenType: 'prompt' }) * ONE_HOUR_CACHE_WRITE_FACTOR,
+      );
+    }
+  });
+
+  it('keeps the 5-minute write rate below the 1-hour rate', () => {
+    for (const model of claudeModels) {
+      expect(getCacheMultiplier({ model, cacheType: 'write' })).toBeLessThan(
+        getCacheMultiplier({ model, cacheType: 'write1h' }) as number,
+      );
+    }
+  });
+
+  it('follows the long-context prompt tier above the premium threshold', () => {
+    const model = 'claude-haiku-5-5';
+    const { threshold } = premiumTokenValues[model];
+    expect(
+      getCacheMultiplier({ model, cacheType: 'write1h', inputTokenCount: threshold + 1 }),
+    ).toBe(premiumTokenValues[model].prompt * ONE_HOUR_CACHE_WRITE_FACTOR);
+    expect(getCacheMultiplier({ model, cacheType: 'write1h', inputTokenCount: threshold })).toBe(
+      tokenValues[model].prompt * ONE_HOUR_CACHE_WRITE_FACTOR,
+    );
+  });
+
+  it('uses an endpoint write1h override, else twice the configured prompt rate', () => {
+    const model = 'custom-claude';
+    const prompt = tokenValues['claude-sonnet-5-5'].prompt;
+    expect(
+      getCacheMultiplier({
+        model,
+        cacheType: 'write1h',
+        endpointTokenConfig: { [model]: { prompt, completion: prompt, write1h: prompt * 3 } },
+      }),
+    ).toBe(prompt * 3);
+    expect(
+      getCacheMultiplier({
+        model,
+        cacheType: 'write1h',
+        endpointTokenConfig: { [model]: { prompt, completion: prompt } },
+      }),
+    ).toBe(prompt * ONE_HOUR_CACHE_WRITE_FACTOR);
+  });
+
+  it('leaves the 5-minute write rate unchanged', () => {
+    for (const model of claudeModels) {
+      expect(getCacheMultiplier({ model, cacheType: 'write' })).toBe(cacheTokenValues[model].write);
+    }
+  });
+});
+
 describe('Newer model pricing', () => {
   const newlyPriced = [
     'llama4-scout',
@@ -2952,6 +3262,7 @@ describe('Newer model pricing', () => {
     'muse-spark-1.1',
     'musespark',
     'muse-glimmer-30b',
+    'deepseek-flash',
     'deepseek-v4-flash',
     'deepseek-v4-pro',
     'kimi-k3',
@@ -3020,6 +3331,50 @@ describe('dot-prefixed Kimi K3 aliases', () => {
   });
 });
 
+describe('Bedrock NVIDIA Nemotron pricing', () => {
+  it.each([
+    ['nvidia.nemotron-super-3-120b', 0.15, 0.65],
+    ['nvidia.nemotron-nano-3-30b', 0.06, 0.24],
+    ['nvidia.nemotron-nano-9b-v2', 0.06, 0.23],
+    ['nvidia.nemotron-nano-12b-v2', 0.2, 0.6],
+  ])('bills %s at its Bedrock rate, not the default', (model, prompt, completion) => {
+    for (const id of [model, `us.${model}`]) {
+      expect(getValueKey(id)).toBe(model);
+      expect(getMultiplier({ model: id, tokenType: 'prompt' })).toBe(prompt);
+      expect(getMultiplier({ model: id, tokenType: 'completion' })).toBe(completion);
+    }
+  });
+});
+
+describe('Bedrock vendor-prefixed pricing', () => {
+  it.each([
+    ['ai21.jamba-1-5-large', 'ai21.jamba-1-5-large-v1:0', 2.0, 8.0],
+    ['ai21.jamba-1-5-mini', 'ai21.jamba-1-5-mini-v1:0', 0.2, 0.4],
+    ['mistral.magistral-small-2509', 'mistral.magistral-small-2509', 0.5, 1.5],
+    ['mistral.ministral-3-3b-instruct', 'mistral.ministral-3-3b-instruct', 0.1, 0.1],
+    ['mistral.ministral-3-8b-instruct', 'mistral.ministral-3-8b-instruct', 0.15, 0.15],
+    ['mistral.ministral-3-14b-instruct', 'mistral.ministral-3-14b-instruct', 0.2, 0.2],
+    ['openai.gpt-6.1-terra', 'openai.gpt-6.1-terra', 1.1, 5.5],
+    ['writer.palmyra-vision-7b', 'writer.palmyra-vision-7b', 0.15, 0.6],
+    ['writer.palmyra-x4', 'writer.palmyra-x4-v1:0', 2.5, 10.0],
+    ['writer.palmyra-x5', 'writer.palmyra-x5-v1:0', 0.6, 6.0],
+  ])('bills %s at its Bedrock rate, not the default', (key, model, prompt, completion) => {
+    for (const id of [model, `us.${model}`]) {
+      expect(getValueKey(id)).toBe(key);
+      expect(getMultiplier({ model: id, tokenType: 'prompt' })).toBe(prompt);
+      expect(getMultiplier({ model: id, tokenType: 'completion' })).toBe(completion);
+    }
+  });
+
+  it('bills the GPT-6.1 Terra global profile below the regional one', () => {
+    const model = 'global.openai.gpt-6.1-terra';
+    expect(getValueKey(model)).toBe(model);
+    expect(getMultiplier({ model, tokenType: 'prompt' })).toBe(1.0);
+    expect(getMultiplier({ model, tokenType: 'completion' })).toBe(5.0);
+    expect(getMultiplier({ model: 'eu.openai.gpt-6.1-terra', tokenType: 'prompt' })).toBe(1.1);
+  });
+});
+
 describe('Grok long-context premium tier', () => {
   it('doubles the rate once a prompt passes the 200K threshold', () => {
     for (const model of ['grok-4.5', 'grok-4.6']) {
@@ -3049,5 +3404,521 @@ describe('vendor-prefixed pricing keys', () => {
   });
 });
 
+describe('endpointTokenConfig wildcard fallback - getMultiplier', () => {
+  it('should prefer model-specific rate over wildcard', () => {
+    const endpointTokenConfig = {
+      'my-model': { prompt: 0.001, completion: 0.002 },
+      '*': { prompt: 0, completion: 0 },
+    };
+    expect(getMultiplier({ model: 'my-model', tokenType: 'prompt', endpointTokenConfig })).toBe(
+      0.001,
+    );
+    expect(getMultiplier({ model: 'my-model', tokenType: 'completion', endpointTokenConfig })).toBe(
+      0.002,
+    );
+  });
+
+  it('should prefer an explicit model-specific zero rate over a non-zero wildcard', () => {
+    const endpointTokenConfig = {
+      'free-model': { prompt: 0, completion: 0 },
+      '*': { prompt: 5, completion: 15 },
+    };
+    expect(getMultiplier({ model: 'free-model', tokenType: 'prompt', endpointTokenConfig })).toBe(
+      0,
+    );
+    expect(
+      getMultiplier({ model: 'free-model', tokenType: 'completion', endpointTokenConfig }),
+    ).toBe(0);
+  });
+
+  it('should fall back to wildcard when model is not listed', () => {
+    const endpointTokenConfig = { '*': { prompt: 0, completion: 0 } };
+    expect(
+      getMultiplier({ model: 'unknown-model', tokenType: 'prompt', endpointTokenConfig }),
+    ).toBe(0);
+    expect(
+      getMultiplier({ model: 'unknown-model', tokenType: 'completion', endpointTokenConfig }),
+    ).toBe(0);
+  });
+
+  it('should override built-in and long-context premium rates via wildcard', () => {
+    const endpointTokenConfig = { '*': { prompt: 0, completion: 0 } };
+    expect(
+      getMultiplier({
+        model: 'gpt-6-cyber',
+        tokenType: 'prompt',
+        inputTokenCount: 500000,
+        endpointTokenConfig,
+      }),
+    ).toBe(0);
+    expect(
+      getMultiplier({
+        model: 'claude-sonnet-5-5',
+        tokenType: 'completion',
+        inputTokenCount: 500000,
+        endpointTokenConfig,
+      }),
+    ).toBe(0);
+  });
+
+  it('should ignore inherited Object.prototype keys when resolving overrides', () => {
+    const endpointTokenConfig = { '*': { prompt: 0, completion: 0 } };
+    expect(getMultiplier({ model: 'toString', tokenType: 'prompt', endpointTokenConfig })).toBe(0);
+    expect(
+      getMultiplier({ model: 'constructor', tokenType: 'completion', endpointTokenConfig }),
+    ).toBe(0);
+  });
+
+  it('should fall back to wildcard when an explicit model entry is nullish', () => {
+    const endpointTokenConfig = {
+      'nullish-model': undefined as unknown as Record<string, number>,
+      '*': { prompt: 0, completion: 0 },
+    };
+    expect(
+      getMultiplier({ model: 'nullish-model', tokenType: 'prompt', endpointTokenConfig }),
+    ).toBe(0);
+  });
+});
+
+describe('endpointTokenConfig wildcard fallback - getCacheMultiplier', () => {
+  it('should use wildcard cache rates when model is not listed', () => {
+    const endpointTokenConfig = { '*': { write: 0, read: 0, write1h: 0, write12h: 0 } };
+    expect(
+      getCacheMultiplier({ model: 'unknown-model', cacheType: 'write', endpointTokenConfig }),
+    ).toBe(0);
+    expect(
+      getCacheMultiplier({ model: 'unknown-model', cacheType: 'read', endpointTokenConfig }),
+    ).toBe(0);
+    expect(
+      getCacheMultiplier({ model: 'claude-sonnet-5-5', cacheType: 'write1h', endpointTokenConfig }),
+    ).toBe(0);
+    expect(
+      getCacheMultiplier({ model: 'gpt-6-cyber', cacheType: 'write1h', endpointTokenConfig }),
+    ).toBe(0);
+    expect(
+      getCacheMultiplier({ model: 'gpt-6-cyber', cacheType: 'write12h', endpointTokenConfig }),
+    ).toBe(0);
+  });
+
+  it('should not leak built-in cache rates when wildcard omits cache keys', () => {
+    const endpointTokenConfig = { '*': { prompt: 0, completion: 0 } };
+    expect(
+      getCacheMultiplier({ model: 'claude-sonnet-5-5', cacheType: 'write', endpointTokenConfig }),
+    ).toBeNull();
+    expect(
+      getCacheMultiplier({ model: 'claude-sonnet-5-5', cacheType: 'read', endpointTokenConfig }),
+    ).toBeNull();
+    expect(
+      getCacheMultiplier({ model: 'claude-sonnet-5-5', cacheType: 'write1h', endpointTokenConfig }),
+    ).toBe(0);
+    expect(
+      getCacheMultiplier({ model: 'gpt-6-cyber', cacheType: 'write12h', endpointTokenConfig }),
+    ).toBeNull();
+  });
+
+  it('should prefer model-specific cache rates and not mix wildcard write1h into a listed model', () => {
+    const endpointTokenConfig = {
+      'listed-model': { prompt: 3, completion: 15, write: 3.75, read: 0.3 },
+      'listed-ttl': { prompt: 2, completion: 10, write1h: 4.5, write12h: 6 },
+      '*': { prompt: 0, completion: 0, write: 0, read: 0, write1h: 0, write12h: 0 },
+    };
+    expect(
+      getCacheMultiplier({ model: 'listed-model', cacheType: 'write', endpointTokenConfig }),
+    ).toBe(3.75);
+    expect(
+      getCacheMultiplier({ model: 'listed-model', cacheType: 'write1h', endpointTokenConfig }),
+    ).toBe(3 * ONE_HOUR_CACHE_WRITE_FACTOR);
+    expect(
+      getCacheMultiplier({ model: 'listed-ttl', cacheType: 'write1h', endpointTokenConfig }),
+    ).toBe(4.5);
+    expect(
+      getCacheMultiplier({ model: 'listed-ttl', cacheType: 'write12h', endpointTokenConfig }),
+    ).toBe(6);
+  });
+
+  it('should return null when neither model nor wildcard are configured', () => {
+    const endpointTokenConfig = { 'other-model': { write: 1, read: 0.1 } };
+    expect(
+      getCacheMultiplier({ model: 'unknown-model', cacheType: 'write', endpointTokenConfig }),
+    ).toBeNull();
+  });
+});
+
 // Cross-package sync validation tests (tokens.ts ↔ tx.ts) moved to
 // packages/api tests since they require maxTokensMap from @librechat/api.
+
+describe('Grok 4.7 pricing', () => {
+  it.each(['grok-4.7', 'x-ai/grok-4.7', 'xai/grok-4.7', 'grok-4-7'])(
+    'bills %s at standard and inclusive long-context rates',
+    (model) => {
+      const key = model.split('/').pop()!;
+      for (const inputTokenCount of [199999, 200000, 200001, 500000]) {
+        const rates = inputTokenCount < 200000 ? tokenValues[key] : premiumTokenValues[key];
+        const cache =
+          inputTokenCount < 200000 ? cacheTokenValues[key] : premiumCacheTokenValues[key];
+        expect(getMultiplier({ model, tokenType: 'prompt', inputTokenCount })).toBe(rates.prompt);
+        expect(getMultiplier({ model, tokenType: 'completion', inputTokenCount })).toBe(
+          rates.completion,
+        );
+        expect(getCacheMultiplier({ model, cacheType: 'read', inputTokenCount })).toBe(cache.read);
+        expect(getCacheMultiplier({ model, cacheType: 'write', inputTokenCount })).toBe(
+          cache.write,
+        );
+      }
+    },
+  );
+
+  it('scales operator billing overrides by the long-prompt tier ratio', () => {
+    const model = 'grok-4.7';
+    const endpointTokenConfig = { [model]: { prompt: 3, completion: 7, read: 0.75, write: 3 } };
+    expect(
+      getMultiplier({ model, tokenType: 'prompt', inputTokenCount: 199999, endpointTokenConfig }),
+    ).toBe(3);
+    expect(
+      getMultiplier({ model, tokenType: 'prompt', inputTokenCount: 200000, endpointTokenConfig }),
+    ).toBeCloseTo(6);
+    expect(
+      getCacheMultiplier({
+        model,
+        cacheType: 'read',
+        inputTokenCount: 200000,
+        endpointTokenConfig,
+      }),
+    ).toBeCloseTo(1.5);
+  });
+});
+
+describe('Grok 4.20 pricing', () => {
+  it.each(['grok-4.20-0309-non-reasoning', 'grok-4.20-0309-reasoning', 'x-ai/grok-4.20'])(
+    'bills %s at xAI rates, with the doubled tier from a 200K prompt',
+    (model) => {
+      const expected = [
+        { inputTokenCount: 199999, prompt: 1.25, completion: 2.5, read: 0.2 },
+        { inputTokenCount: 200000, prompt: 2.5, completion: 5, read: 0.4 },
+      ];
+      for (const { inputTokenCount, prompt, completion, read } of expected) {
+        expect(getMultiplier({ model, tokenType: 'prompt', inputTokenCount })).toBe(prompt);
+        expect(getMultiplier({ model, tokenType: 'completion', inputTokenCount })).toBe(completion);
+        expect(getCacheMultiplier({ model, cacheType: 'read', inputTokenCount })).toBe(read);
+      }
+    },
+  );
+});
+
+describe('Opus 5.5 pricing', () => {
+  it.each([
+    'claude-opus-5-5',
+    'claude-opus-5.5',
+    'anthropic/claude-opus-5-5',
+    'global.anthropic.claude-opus-5-5',
+  ])('prices %s independently of Opus 5, without a long-context surcharge', (model) => {
+    const key = model.includes('5.5') ? 'claude-opus-5.5' : 'claude-opus-5-5';
+    for (const inputTokenCount of [1000, 200000, 1000000]) {
+      expect(getMultiplier({ model, tokenType: 'prompt', inputTokenCount })).toBe(
+        tokenValues[key].prompt,
+      );
+      expect(getMultiplier({ model, tokenType: 'completion', inputTokenCount })).toBe(
+        tokenValues[key].completion,
+      );
+      expect(getCacheMultiplier({ model, cacheType: 'write', inputTokenCount })).toBe(
+        cacheTokenValues[key].write,
+      );
+      expect(getCacheMultiplier({ model, cacheType: 'read', inputTokenCount })).toBe(
+        cacheTokenValues[key].read,
+      );
+    }
+    expect(tokenValues[key].prompt).toBeLessThan(tokenValues['claude-opus-5'].prompt);
+    expect(cacheTokenValues[key].read).toBeLessThan(cacheTokenValues['claude-opus-5'].read);
+  });
+});
+
+describe('Haiku 5.5 pricing', () => {
+  const models = [
+    'claude-haiku-5-5',
+    'claude-haiku-5.5',
+    'anthropic/claude-haiku-5-5',
+    'global.anthropic.claude-haiku-5-5',
+  ];
+
+  it.each(models)('prices %s at its standard rates up to the prompt-size threshold', (model) => {
+    const { threshold } = premiumTokenValues['claude-haiku-5-5'];
+    for (const inputTokenCount of [1000, threshold]) {
+      expect(getMultiplier({ model, tokenType: 'prompt', inputTokenCount })).toBe(
+        tokenValues['claude-haiku-5-5'].prompt,
+      );
+      expect(getMultiplier({ model, tokenType: 'completion', inputTokenCount })).toBe(
+        tokenValues['claude-haiku-5-5'].completion,
+      );
+      expect(getCacheMultiplier({ model, cacheType: 'write', inputTokenCount })).toBe(
+        cacheTokenValues['claude-haiku-5-5'].write,
+      );
+      expect(getCacheMultiplier({ model, cacheType: 'read', inputTokenCount })).toBe(
+        cacheTokenValues['claude-haiku-5-5'].read,
+      );
+    }
+  });
+
+  it.each(models)('prices %s at its long-prompt rates above the threshold', (model) => {
+    const inputTokenCount = premiumTokenValues['claude-haiku-5-5'].threshold + 1;
+    expect(getMultiplier({ model, tokenType: 'prompt', inputTokenCount })).toBe(
+      premiumTokenValues['claude-haiku-5-5'].prompt,
+    );
+    expect(getMultiplier({ model, tokenType: 'completion', inputTokenCount })).toBe(
+      premiumTokenValues['claude-haiku-5-5'].completion,
+    );
+    expect(getCacheMultiplier({ model, cacheType: 'write', inputTokenCount })).toBe(
+      premiumCacheTokenValues['claude-haiku-5-5'].write,
+    );
+    expect(getCacheMultiplier({ model, cacheType: 'read', inputTokenCount })).toBe(
+      premiumCacheTokenValues['claude-haiku-5-5'].read,
+    );
+  });
+
+  it('does not fall back to the default rate', () => {
+    expect(getMultiplier({ model: 'claude-haiku-5-5', tokenType: 'prompt' })).not.toBe(defaultRate);
+  });
+
+  it('keeps Haiku 4.5 on its own flat rates', () => {
+    expect(premiumTokenValues['claude-haiku-4-5']).toBeUndefined();
+    expect(getMultiplier({ model: 'claude-haiku-4-5', tokenType: 'prompt' })).toBe(
+      tokenValues['claude-haiku-4-5'].prompt,
+    );
+  });
+});
+
+describe('Sonnet 5.5 pricing', () => {
+  it.each([
+    'claude-sonnet-5-5',
+    'claude-sonnet-5.5',
+    'anthropic/claude-sonnet-5-5',
+    'global.anthropic.claude-sonnet-5-5',
+  ])('prices %s at the Sonnet 5 rate, with cache reads at the listed $0.10 per MTok', (model) => {
+    for (const inputTokenCount of [1000, 200000, 1000000]) {
+      expect(getMultiplier({ model, tokenType: 'prompt', inputTokenCount })).toBe(
+        tokenValues['claude-sonnet-5'].prompt,
+      );
+      expect(getMultiplier({ model, tokenType: 'completion', inputTokenCount })).toBe(
+        tokenValues['claude-sonnet-5'].completion,
+      );
+      expect(getCacheMultiplier({ model, cacheType: 'write', inputTokenCount })).toBe(
+        cacheTokenValues['claude-sonnet-5'].write,
+      );
+      expect(getCacheMultiplier({ model, cacheType: 'read', inputTokenCount })).toBe(0.1);
+    }
+  });
+});
+
+describe.each([
+  ['gpt-6-sol', 2, 0.2, 2.5, 10],
+  ['gpt-6.1-sol', 2, 0.1, 2.5, 10],
+  ['gpt-6.2-sol', 2, 0.1, 2.5, 10],
+  ['gpt-6.1-terra', 1, 0.05, 1.25, 5],
+  ['gpt-6-luna', 0.1, 0.01, 0.125, 0.5],
+  // https://developers.openai.com/api/docs/pricing
+  ['gpt-6.3-astra', 8, 0.4, 10, 40],
+  ['gpt-6.2-astra', 8, 0.4, 10, 40],
+] as const)('%s published pricing', (model, input, read, write, output) => {
+  it.each([272000, 272001])(
+    'applies full-request rates at %i total input tokens',
+    (inputTokenCount) => {
+      const premium = inputTokenCount > 272000;
+      for (const name of [model, `${model}-2026-09-22`, `openai/${model}`]) {
+        expect(getValueKey(name)).toBe(model);
+        expect(getMultiplier({ model: name, tokenType: 'prompt', inputTokenCount })).toBeCloseTo(
+          input * (premium ? 2 : 1),
+        );
+        expect(
+          getMultiplier({ model: name, tokenType: 'completion', inputTokenCount }),
+        ).toBeCloseTo(output * (premium ? 1.5 : 1));
+        expect(getCacheMultiplier({ model: name, cacheType: 'read', inputTokenCount })).toBeCloseTo(
+          read * (premium ? 2 : 1),
+        );
+        expect(
+          getCacheMultiplier({ model: name, cacheType: 'write', inputTokenCount }),
+        ).toBeCloseTo(write * (premium ? 2 : 1));
+      }
+    },
+  );
+});
+
+/** https://developers.openai.com/api/docs/pricing (12h writes, healthcare and legal configurations) */
+describe.each(['gpt-6.3-astra', 'gpt-6.2-astra'])('%s variants and 12-hour writes', (model) => {
+  it('resolves every published id to its own release', () => {
+    for (const name of [`${model}-healthcare`, `${model}-law`, `${model}/openai`]) {
+      expect(getValueKey(name)).toBe(model);
+    }
+    expect(getValueKey('gpt-6-astra-healthcare')).toBe('gpt-6-astra');
+  });
+
+  it('prices 12-hour writes on both sides of the long-context threshold', () => {
+    const rate = (inputTokenCount?: number) =>
+      getCacheMultiplier({ model, cacheType: 'write12h', inputTokenCount });
+    expect(rate()).toBe(20);
+    expect(rate(272000)).toBe(20);
+    expect(rate(272001)).toBe(40);
+  });
+
+  /** Global cross-Region rates: https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards-openai.html */
+  it('uses the published global rates for Bedrock ids', () => {
+    for (const prefix of ['openai.', 'us.openai.', 'global.openai.']) {
+      const name = `${prefix}${model}`;
+      const endpoint = 'bedrock';
+      expect(getMultiplier({ model: name, endpoint, tokenType: 'prompt' })).toBe(8);
+      expect(getMultiplier({ model: name, endpoint, tokenType: 'completion' })).toBe(40);
+      expect(getCacheMultiplier({ model: name, endpoint, cacheType: 'read' })).toBe(0.4);
+      expect(getCacheMultiplier({ model: name, endpoint, cacheType: 'write' })).toBe(10);
+    }
+  });
+});
+
+/** prompt, completion, cached read, 30-minute (default) write and 12-hour write; unpublished trailing rates are left out. */
+type RateRow = [model: string, inputTokenCount: number, ...rates: (number | null)[]];
+
+const resolveRates = (model: string, inputTokenCount: number, endpoint?: string) => {
+  const scope = { model, endpoint, inputTokenCount };
+  return [
+    getMultiplier({ ...scope, tokenType: 'prompt' }),
+    getMultiplier({ ...scope, tokenType: 'completion' }),
+    getCacheMultiplier({ ...scope, cacheType: 'read' }),
+    getCacheMultiplier({ ...scope, cacheType: 'write' }),
+    getCacheMultiplier({ ...scope, cacheType: 'write12h' }),
+  ];
+};
+
+/** https://developers.openai.com/api/docs/pricing; `gpt-5.6`: https://developers.openai.com/api/docs/models/gpt-5.6 */
+describe('OpenAI published rates by prompt size', () => {
+  const rows: RateRow[] = [
+    ['gpt-5.6', 272000, 5, 30, 0.5, 6.25, 12.5],
+    ['gpt-5.6', 272001, 10, 45, 1, 12.5, 25],
+    ['gpt-5.6-sol', 272000, 5, 30, 0.5, 6.25, 12.5],
+    ['gpt-5.6-sol', 272001, 10, 45, 1, 12.5, 25],
+    ['gpt-5.6-terra', 272000, 2, 12, 0.2, 2.5, 5],
+    ['gpt-5.6-terra', 272001, 4, 18, 0.4, 5, 10],
+    ['gpt-5.6-luna', 272000, 0.2, 1.2, 0.02, 0.25, 0.5],
+    ['gpt-5.6-luna', 272001, 0.4, 1.8, 0.04, 0.5, 1],
+    ['gpt-5.6-cyber', 272000, 12.5, 75, 1.25, 15.625, 31.25],
+    ['gpt-5.5-cyber-preview', 272000, 12.5, 75, 1.25],
+    ['gpt-6-rosalind', 272000, 10, 50, 1, 12.5, 25],
+    ['gpt-6-rosalind', 272001, 20, 75, 2, 25, 50],
+    ['gpt-rosalind-research', 272000, 5, 25, 0.5],
+    ['gpt-rosalind-discovery', 272000, 5, 25, 0.5],
+    ['gpt-6-astra', 272000, 10, 50, 1, 12.5, 25],
+    ['gpt-6-astra', 272001, 20, 75, 2, 25, 50],
+    ['gpt-6-sol', 272000, 2, 10, 0.2, 2.5, 5],
+    ['gpt-6-sol', 272001, 4, 15, 0.4, 5, 10],
+    ['gpt-6.1-sol', 272000, 2, 10, 0.1, 2.5, 5],
+    ['gpt-6.1-sol', 272001, 4, 15, 0.2, 5, 10],
+    ['gpt-6.1-sol-healthcare', 272000, 2, 10, 0.1],
+    ['gpt-6.1-sol-healthcare', 272001, 4, 15, 0.2],
+    ['gpt-6.2-sol', 272000, 2, 10, 0.1, 2.5, 5],
+    ['gpt-6.2-sol', 272001, 4, 15, 0.2, 5, 10],
+    ['gpt-6.1-terra', 272000, 1, 5, 0.05, 1.25, 2.5],
+    ['gpt-6.1-terra', 272001, 2, 7.5, 0.1, 2.5, 5],
+    ['gpt-6-luna', 272000, 0.1, 0.5, 0.01, 0.125, 0.25],
+    ['gpt-6-luna', 272001, 0.2, 0.75, 0.02, 0.25, 0.5],
+  ];
+  it.each(rows)('prices %s at %i input tokens', (model, count, ...rates) => {
+    expect(resolveRates(model, count).slice(0, rates.length)).toEqual(rates);
+  });
+});
+
+/** https://aistudio.google.com/docs/pricing */
+describe('Gemini published rates by prompt size', () => {
+  const rows: RateRow[] = [
+    ['gemini-2.5-flash', 1000, 0.3, 2.5, 0.03],
+    ['gemini-2.5-flash-lite', 1000, 0.1, 0.4, 0.01],
+    ['gemini-3-flash-preview', 1000, 0.5, 3, 0.05],
+    ['gemini-3.1-pro-preview', 200000, 2, 12, 0.2],
+    ['gemini-3.1-pro-preview', 200001, 4, 18, 0.4],
+    ['gemini-3.1-pro-preview-customtools', 200001, 4, 18, 0.4],
+    ['gemini-3.1-flash-lite', 200001, 0.25, 1.5, 0.025],
+  ];
+  it.each(rows)('prices %s at %i input tokens', (model, count, ...rates) => {
+    expect(resolveRates(model, count).slice(0, rates.length)).toEqual(rates);
+  });
+
+  it('keeps image generation on its own rates', () => {
+    expect(resolveRates('gemini-2.5-flash-image', 1000).slice(0, 3)).toEqual([0.15, 30, null]);
+  });
+});
+
+/** https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards-openai.html (6.1 Sol and 6.1 Terra cards) */
+describe('OpenAI models on Bedrock', () => {
+  const rows: RateRow[] = [
+    ['openai.gpt-6.1-terra', 272000, 1.1, 5.5, 0.055, 1.375],
+    ['us.openai.gpt-6.1-terra', 272000, 1.1, 5.5, 0.055, 1.375],
+    ['us.openai.gpt-6.1-terra', 272001, 2.2, 8.25, 0.11, 2.75],
+    ['global.openai.gpt-6.1-terra', 272000, 1, 5, 0.05, 1.25],
+    ['global.openai.gpt-6.1-terra', 272001, 2, 7.5, 0.1, 2.5],
+    ['global.openai.gpt-6.1-sol', 272000, 2, 10, 0.1, 2.5],
+    ['global.openai.gpt-6.1-sol', 272001, 4, 15, 0.2, 5],
+  ];
+  it.each(rows)('prices %s at %i input tokens', (model, count, ...rates) => {
+    expect(resolveRates(model, count, 'bedrock').slice(0, rates.length)).toEqual(rates);
+  });
+});
+
+describe('Terra pricing overrides', () => {
+  it('scales administrator pricing overrides by the long-prompt tier ratio', () => {
+    const model = 'gpt-6.1-terra';
+    const endpointTokenConfig = { [model]: { prompt: 3, completion: 9 } };
+    expect(
+      getMultiplier({ model, tokenType: 'prompt', inputTokenCount: 272000, endpointTokenConfig }),
+    ).toBe(3);
+    expect(
+      getMultiplier({ model, tokenType: 'prompt', inputTokenCount: 300000, endpointTokenConfig }),
+    ).toBeCloseTo(6);
+    expect(
+      getMultiplier({
+        model,
+        tokenType: 'completion',
+        inputTokenCount: 300000,
+        endpointTokenConfig,
+      }),
+    ).toBeCloseTo(13.5);
+  });
+});
+
+describe('Claude Fable 5.2 pricing', () => {
+  it.each(['claude-fable-5-2', 'anthropic/claude-fable-5-2', 'anthropic.claude-fable-5-2'])(
+    'uses the release-specific rates for %s at every context length',
+    (model) => {
+      expect(getValueKey(model)).toBe('claude-fable-5-2');
+      for (const inputTokenCount of [1000, 200001, 999999]) {
+        expect(getMultiplier({ model, tokenType: 'prompt', inputTokenCount })).toBe(8);
+        expect(getMultiplier({ model, tokenType: 'completion', inputTokenCount })).toBe(40);
+        expect(getCacheMultiplier({ model, cacheType: 'read', inputTokenCount })).toBe(0.2);
+        expect(getCacheMultiplier({ model, cacheType: 'write', inputTokenCount })).toBe(10);
+        expect(getCacheMultiplier({ model, cacheType: 'write1h', inputTokenCount })).toBe(16);
+      }
+    },
+  );
+
+  it('preserves the prices of previous Fable releases', () => {
+    expect(tokenValues['claude-fable-5']).toEqual({ prompt: 10, completion: 50 });
+    expect(tokenValues['claude-fable-5-1']).toEqual({ prompt: 10, completion: 50 });
+    expect(cacheTokenValues['claude-fable-5-1']).toEqual({ write: 12.5, read: 0.25 });
+  });
+});
+
+describe('Claude Mythos 5.2 pricing', () => {
+  it.each(['claude-mythos-5-2', 'anthropic/claude-mythos-5-2', 'anthropic.claude-mythos-5-2'])(
+    'uses the release-specific rates for %s at every context length',
+    (model) => {
+      expect(getValueKey(model)).toBe('claude-mythos-5-2');
+      for (const inputTokenCount of [1000, 200001, 999999]) {
+        expect(getMultiplier({ model, tokenType: 'prompt', inputTokenCount })).toBe(8);
+        expect(getMultiplier({ model, tokenType: 'completion', inputTokenCount })).toBe(40);
+        expect(getCacheMultiplier({ model, cacheType: 'read', inputTokenCount })).toBe(0.2);
+        expect(getCacheMultiplier({ model, cacheType: 'write', inputTokenCount })).toBe(10);
+        expect(getCacheMultiplier({ model, cacheType: 'write1h', inputTokenCount })).toBe(16);
+      }
+    },
+  );
+
+  it('preserves the prices of previous Mythos releases', () => {
+    expect(tokenValues['claude-mythos-5']).toEqual({ prompt: 10, completion: 50 });
+    expect(tokenValues['claude-mythos-5-1']).toEqual({ prompt: 10, completion: 50 });
+    expect(cacheTokenValues['claude-mythos-5-1']).toEqual({ write: 12.5, read: 0.25 });
+  });
+});

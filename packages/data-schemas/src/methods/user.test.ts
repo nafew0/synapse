@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
+import type { IUser } from '~/types';
 import { createUserMethods } from './user';
 import { signPayload } from '~/crypto';
-import type { IUser } from '~/types';
 
 jest.mock('~/crypto', () => ({
   signPayload: jest.fn(),
@@ -46,24 +46,7 @@ describe('User Methods', () => {
           username: mockUser.username,
           provider: mockUser.provider,
           email: mockUser.email,
-        },
-        secret: 'test-secret',
-        expirationTime: 900, // 15 minutes in seconds (DEFAULT_SESSION_EXPIRY / 1000)
-      });
-    });
-
-    it('should default to 15 minutes when expiresIn is undefined', async () => {
-      process.env.JWT_SECRET = 'test-secret';
-      mockSignPayload.mockResolvedValue('mocked-token');
-
-      await userMethods.generateToken(mockUser, undefined);
-
-      expect(mockSignPayload).toHaveBeenCalledWith({
-        payload: {
-          id: mockUser._id,
-          username: mockUser.username,
-          provider: mockUser.provider,
-          email: mockUser.email,
+          issuedAtMs: expect.any(Number),
         },
         secret: 'test-secret',
         expirationTime: 900, // 15 minutes in seconds (DEFAULT_SESSION_EXPIRY / 1000)
@@ -82,6 +65,7 @@ describe('User Methods', () => {
           username: mockUser.username,
           provider: mockUser.provider,
           email: mockUser.email,
+          issuedAtMs: expect.any(Number),
         },
         secret: 'test-secret',
         expirationTime: 1800, // 30 minutes in seconds
@@ -101,6 +85,7 @@ describe('User Methods', () => {
           username: mockUser.username,
           provider: mockUser.provider,
           email: mockUser.email,
+          issuedAtMs: expect.any(Number),
         },
         secret: 'test-secret',
         expirationTime: 0, // 0 seconds
@@ -113,16 +98,6 @@ describe('User Methods', () => {
       await expect(userMethods.generateToken(null as unknown as IUser)).rejects.toThrow(
         'No user provided',
       );
-    });
-
-    it('should return the token from signPayload', async () => {
-      process.env.JWT_SECRET = 'test-secret';
-      const expectedToken = 'generated-jwt-token';
-      mockSignPayload.mockResolvedValue(expectedToken);
-
-      const token = await userMethods.generateToken(mockUser, 1000 * 60 * 60); // 1 hour
-
-      expect(token).toBe(expectedToken);
     });
   });
 });

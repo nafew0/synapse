@@ -22,6 +22,10 @@ describe('Office Assistant manifest model_parameters', () => {
   });
 
   it('keeps LibreChat-only keys out of the model request options', () => {
-    expect(params.modelOptions).toEqual({ reasoning_effort: 'medium' });
+    expect(params.modelOptions).toEqual({
+      thinking: true,
+      effort: 'medium',
+      maxOutputTokens: 32000,
+    });
   });
 });

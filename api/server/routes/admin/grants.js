@@ -1,7 +1,12 @@
 const express = require('express');
-const { createAdminGrantsHandlers, getCachedPrincipals } = require('@librechat/api');
+const {
+  createAdminGrantsHandlers,
+  getCachedPrincipals,
+  isAuditFailClosed,
+} = require('@librechat/api');
 const { SystemCapabilities } = require('@librechat/data-schemas');
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
+const configMiddleware = require('~/server/middleware/config/app');
 const { requireJwtAuth } = require('~/server/middleware');
 const db = require('~/models');
 const { ensurePlatformSuperadminForUser } = require('~/server/services/platformAdmin');
@@ -24,10 +29,14 @@ const handlers = createAdminGrantsHandlers({
   hasCapabilityForPrincipals: db.hasCapabilityForPrincipals,
   getHeldCapabilities: db.getHeldCapabilities,
   getCachedPrincipals,
-  checkRoleExists: async (name) => (await db.getRoleByName(name)) != null,
+  checkRoleExists: async (name) => (await db.getPartitionRole(name)) != null,
   recordAuditEntry: db.recordAuditEntry,
-  /** Opt-in: fail the grant request if its audit entry can't be persisted. */
-  auditFailClosed: process.env.AUDIT_LOG_FAIL_CLOSED === 'true',
+  auditFailClosed: isAuditFailClosed(),
+  lease: {
+    acquireResourceLock: db.acquireResourceLock,
+    renewResourceLock: db.renewResourceLock,
+    releaseResourceLock: db.releaseResourceLock,
+  },
 });
 
 router.use(requireJwtAuth, requireAdminAccess);
@@ -38,7 +47,7 @@ router.get('/effective', async (req, res) => {
     if (platformState.isPlatformSuperadmin) {
       return res.status(200).json({ capabilities: Object.values(SystemCapabilities) });
     }
-  } catch (error) {
+  } catch (_error) {
     return res.status(500).json({ error: 'Failed to get effective capabilities' });
   }
 
@@ -51,12 +60,20 @@ router.get(
   requirePlatformSuperadmin,
   handlers.getPrincipalGrants,
 );
-router.post('/', requireManageRoles, requirePlatformSuperadmin, handlers.assignGrant);
+/** Only the mutations read `permissions.lease*` from the loaded config. */
+router.post(
+  '/',
+  requireManageRoles,
+  requirePlatformSuperadmin,
+  configMiddleware,
+  handlers.assignGrant,
+);
 /** Callers should encodeURIComponent the capability for client compatibility (e.g. manage%3Aconfigs%3Aendpoints). */
 router.delete(
   '/:principalType/:principalId/:capability',
   requireManageRoles,
   requirePlatformSuperadmin,
+  configMiddleware,
   handlers.revokeGrant,
 );
 

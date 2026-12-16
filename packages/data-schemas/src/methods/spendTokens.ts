@@ -18,7 +18,7 @@ export interface SpendTxData {
   tenantId?: string;
   requireTenant?: boolean;
   endpointTokenConfig?: Record<string, Record<string, number>> | null;
-  balance?: { enabled?: boolean };
+  balance?: TxData['balance'];
   transactions?: { enabled?: boolean };
   valueKey?: string;
 }
@@ -37,7 +37,13 @@ export function createSpendTokensMethods(
   spendStructuredTokens: (
     txData: SpendTxData,
     tokenUsage: {
-      promptTokens?: { input?: number; write?: number; read?: number };
+      promptTokens?: {
+        input?: number;
+        write?: number;
+        write1h?: number;
+        write12h?: number;
+        read?: number;
+      };
       completionTokens?: number;
     },
   ) => Promise<{
@@ -104,7 +110,13 @@ export function createSpendTokensMethods(
   async function spendStructuredTokens(
     txData: SpendTxData,
     tokenUsage: {
-      promptTokens?: { input?: number; write?: number; read?: number };
+      promptTokens?: {
+        input?: number;
+        write?: number;
+        write1h?: number;
+        write12h?: number;
+        read?: number;
+      };
       completionTokens?: number;
     },
   ): Promise<{
@@ -123,6 +135,8 @@ export function createSpendTokensMethods(
       if (promptTokens) {
         const input = Math.max(promptTokens.input ?? 0, 0);
         const write = Math.max(promptTokens.write ?? 0, 0);
+        const write1h = Math.min(Math.max(promptTokens.write1h ?? 0, 0), write);
+        const write12h = Math.min(Math.max(promptTokens.write12h ?? 0, 0), write - write1h);
         const read = Math.max(promptTokens.read ?? 0, 0);
         const totalInputTokens = input + write + read;
         prompt = await transactionMethods.createStructuredTransaction({
@@ -130,12 +144,15 @@ export function createSpendTokensMethods(
           tokenType: 'prompt',
           inputTokens: -input,
           writeTokens: -write,
+          ...(write1h > 0 && { write1hTokens: -write1h }),
+          ...(write12h > 0 && { write12hTokens: -write12h }),
           readTokens: -read,
           inputTokenCount: totalInputTokens,
         });
       }
 
-      if (completionTokens) {
+      /** Zero-output calls keep their completion row like `spendTokens`: Insights counts calls from them. */
+      if (completionTokens !== undefined) {
         const totalInputTokens = promptTokens
           ? Math.max(promptTokens.input ?? 0, 0) +
             Math.max(promptTokens.write ?? 0, 0) +
@@ -144,7 +161,7 @@ export function createSpendTokensMethods(
         completion = await transactionMethods.createTransaction({
           ...txData,
           tokenType: 'completion',
-          rawAmount: -Math.max(completionTokens, 0),
+          rawAmount: completionTokens === 0 ? 0 : -Math.max(completionTokens, 0),
           inputTokenCount: totalInputTokens,
         });
       }

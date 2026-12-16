@@ -112,4 +112,22 @@ describe('EndpointIcon', () => {
     expect(screen.getByTestId('model-icon')).toHaveAttribute('data-model', 'openai/gpt-5.6-luna');
     expect(screen.queryByTestId('minimal-icon')).not.toBeInTheDocument();
   });
+
+  it('resolves provider art when invoked as a plain function, as the mention list does', () => {
+    const conversation = { endpoint: EModelEndpoint.google } as TConversation;
+
+    const element = EndpointIcon({
+      conversation,
+      endpointsConfig,
+      context: 'menu-item',
+      size: 20,
+    });
+
+    render(element);
+
+    expect(screen.getByTestId('minimal-icon')).toHaveAttribute(
+      'data-endpoint',
+      EModelEndpoint.google,
+    );
+  });
 });

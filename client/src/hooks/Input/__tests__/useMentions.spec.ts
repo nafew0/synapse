@@ -10,11 +10,8 @@ import type { TModelSpec, TStartupConfig } from 'librechat-data-provider';
 
 const mockStartupConfig: { current: Partial<TStartupConfig> } = { current: {} };
 
-jest.mock('librechat-data-provider/react-query', () => ({
-  useGetModelsQuery: () => ({ data: { openAI: ['gpt-4o', 'gpt-4o-mini'] } }),
-}));
-
 jest.mock('~/data-provider', () => ({
+  useModelCatalog: () => ({ data: { openAI: ['gpt-4o', 'gpt-4o-mini'] }, isLoading: false }),
   useGetStartupConfig: () => ({ data: mockStartupConfig.current, isLoading: false }),
   /** The hook calls this twice: once raw for icons, once with `select: mapEndpoints`
    * for the endpoint list. Honor `select` so the real mapping runs. */
@@ -26,13 +23,13 @@ jest.mock('~/data-provider', () => ({
   useListAgentsQuery: () => ({ data: null, isLoading: false }),
 }));
 
-jest.mock('~/Providers/AgentsMapContext', () => ({
-  useAgentsMapContext: () => ({}),
+jest.mock('~/data-provider/Agents/queries', () => ({
+  ...jest.requireActual('~/data-provider/Agents/queries'),
+  useListAgentsQuery: () => ({ data: undefined, isLoading: false }),
 }));
 
-jest.mock('~/hooks/Assistants/useAssistantListMap', () => ({
-  __esModule: true,
-  default: () => ({}),
+jest.mock('~/Providers/AgentsMapContext', () => ({
+  useAgentsMapContext: () => ({}),
 }));
 
 jest.mock('~/hooks/Roles/useHasAccess', () => ({
@@ -54,7 +51,11 @@ const spec = (name: string, label: string): TModelSpec =>
   }) as TModelSpec;
 
 const startup = (enforce: boolean): Partial<TStartupConfig> => ({
-  interface: { modelSelect: true, presets: true, retentionMode: RetentionMode.ALL },
+  interface: {
+    modelSelect: true,
+    presets: true,
+    retentionMode: RetentionMode.ALL,
+  } as TStartupConfig['interface'],
   modelSpecs: {
     enforce,
     prioritize: true,
@@ -64,9 +65,7 @@ const startup = (enforce: boolean): Partial<TStartupConfig> => ({
 
 const renderOptions = (enforce: boolean) => {
   mockStartupConfig.current = startup(enforce);
-  const { result } = renderHook(() =>
-    useMentions({ assistantMap: {}, includeAssistants: false }),
-  );
+  const { result } = renderHook(() => useMentions());
   return result.current.options;
 };
 

@@ -12,11 +12,12 @@ import {
   TrashIcon,
   OGDialogTrigger,
   useToastContext,
+  TooltipAnchor,
   OGDialogTemplate,
 } from '@librechat/client';
 import type { ActionAuthForm } from '~/common';
-import ActionsAuth from '~/components/SidePanel/Builder/ActionsAuth';
 import { useAgentPanelContext } from '~/Providers/AgentPanelContext';
+import ActionsAuth from '~/components/SidePanel/Agents/ActionsAuth';
 import { useDeleteAgentAction } from '~/data-provider';
 import useErrorToast from '~/hooks/useErrorToast';
 import { isEphemeralAgent } from '~/common';
@@ -44,14 +45,14 @@ export default function ActionEditor({
   const deleteAgentAction = useDeleteAgentAction({
     onSuccess: () => {
       showToast({
-        message: localize('com_assistants_delete_actions_success'),
+        message: localize('com_ui_delete_action_success'),
         status: 'success',
       });
       onDeleted?.();
       onClose();
     },
     onError(error) {
-      showErrorToast(error, 'com_assistants_delete_actions_error');
+      showErrorToast(error, 'com_ui_delete_action_error');
     },
   });
 
@@ -97,23 +98,27 @@ export default function ActionEditor({
   const deleteButton = action ? (
     <OGDialog>
       <OGDialogTrigger asChild>
-        <Button
-          type="button"
-          variant="destructive"
-          size="icon"
-          disabled={isEphemeralAgent(agentId) || !action.action_id}
-          aria-label={localize('com_ui_delete_action')}
-          title={localize('com_ui_delete_action')}
-        >
-          <TrashIcon className="h-4 w-4" />
-        </Button>
+        <TooltipAnchor
+          description={localize('com_ui_delete_action')}
+          render={
+            <Button
+              type="button"
+              variant="destructive-soft"
+              size="icon"
+              disabled={isEphemeralAgent(agentId) || !action.action_id}
+              aria-label={localize('com_ui_delete_action')}
+            >
+              <TrashIcon className="h-4 w-4" />
+            </Button>
+          }
+        />
       </OGDialogTrigger>
       <OGDialogTemplate
         showCloseButton={false}
         title={localize('com_ui_delete_action')}
-        className="max-w-[450px]"
+        className="max-w-[28.125rem]"
         main={
-          <Label className="text-left text-sm font-medium">
+          <Label className="text-start text-sm font-medium">
             {localize('com_ui_delete_action_confirm')}
           </Label>
         }
@@ -131,7 +136,7 @@ export default function ActionEditor({
             });
           },
           selectClasses:
-            'bg-surface-destructive text-white transition-colors duration-200 hover:bg-surface-destructive-hover',
+            'bg-surface-destructive text-text-on-status transition-colors duration-200 hover:bg-surface-destructive-hover',
           selectText: localize('com_ui_delete'),
         }}
       />

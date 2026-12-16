@@ -73,11 +73,12 @@ describe('images read from the sandbox reach the model', () => {
     expect(fitted!.base64.length).toBeLessThanOrEqual(HARD_MAX_TOOL_RESULT_CHARS / 4);
   });
 
-  it('drops every image under the configured tool-result cap (the dev failure)', async () => {
+  /** Agents 4.x gives images their own budget, so the dev failure (every image dropped) is gone. */
+  it('keeps images under the configured tool-result cap (the former dev failure)', async () => {
     const projected = projectArtifactPayload(await readFileTurn(3), CONFIGURED_TOOL_RESULT_CHARS);
     const { images, text } = imagesSentToModel(projected);
-    expect(images).toBe(0);
-    expect(text).toContain('oversized atomic tool-content block');
+    expect(images).toBe(3);
+    expect(text).not.toContain('oversized atomic');
   });
 
   it('keeps four images read in one turn under the patched artifact budget', async () => {
@@ -97,7 +98,8 @@ describe('images read from the sandbox reach the model', () => {
       const dist = main.slice(0, main.lastIndexOf('/dist/') + '/dist/'.length);
       const source = fs.readFileSync(`${dist}${file}`, 'utf8');
       expect(source).toContain('HARD_MAX_TOOL_RESULT_CHARS * 2');
-      expect(source).toContain('projectArtifactPayload(finalMessages, maxArtifactPayloadChars)');
+      expect(source).toContain('Math.max(toolResultChars, ');
+      expect(source).toContain('projectArtifactPayload(candidate, maxChars)');
     },
   );
 });

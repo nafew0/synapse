@@ -1,15 +1,20 @@
 const express = require('express');
 const {
-  Tokenizer,
+  countTokens,
   generateCheckAccess,
   getMemoryAgentIdParam,
   createAgentMemoryPartitionMiddleware,
+  blockFilteredMemoryContent,
+  projectStoredMemories,
+  createMemoryManagementHandlers,
 } = require('@librechat/api');
 const {
   PermissionTypes,
   PermissionBits,
   ResourceType,
   Permissions,
+  isValidMemoryKey,
+  MEMORY_KEY_ERROR_MESSAGE,
 } = require('librechat-data-provider');
 const { checkPermission, findAccessibleResources } = require('~/server/services/PermissionService');
 const { hasCapability } = require('~/server/middleware/roles/capabilities');
@@ -21,6 +26,8 @@ const {
   createMemory,
   deleteMemory,
   setMemory,
+  setMemoryById,
+  deleteMemoryById,
   getAgent,
   getAgents,
 } = require('~/models');
@@ -54,6 +61,12 @@ const checkMemoryOptOut = generateCheckAccess({
   permissionType: PermissionTypes.MEMORIES,
   permissions: [Permissions.USE, Permissions.OPT_OUT],
   getRoleByName,
+});
+const opaqueMemoryHandlers = createMemoryManagementHandlers({
+  setMemoryById,
+  deleteMemoryById,
+  projectStoredMemories,
+  countTokens,
 });
 
 router.use(requireJwtAuth);
@@ -125,8 +138,9 @@ const withAgentNames = async (memories, user) => {
 router.get('/', checkMemoryRead, configMiddleware, async (req, res) => {
   try {
     const memories = await getAllUserMemories(req.user.id);
+    const projectedMemories = projectStoredMemories(memories, req.config?.filters);
 
-    const sortedMemories = (await withAgentNames(memories, req.user)).sort(
+    const sortedMemories = (await withAgentNames(projectedMemories, req.user)).sort(
       (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
     );
 
@@ -153,8 +167,8 @@ router.get('/', checkMemoryRead, configMiddleware, async (req, res) => {
       charLimit,
       usagePercentage,
     });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
+  } catch (_error) {
+    res.status(500).json({ error: 'Failed to retrieve memories.' });
   }
 });
 
@@ -176,6 +190,12 @@ router.post('/', createMemoryMiddleware, async (req, res) => {
     return res.status(400).json({ error: 'Value is required and must be a non-empty string.' });
   }
 
+  if (!isValidMemoryKey(key.trim())) {
+    return res.status(400).json({
+      error: MEMORY_KEY_ERROR_MESSAGE,
+    });
+  }
+
   const appConfig = req.config;
   const memoryConfig = appConfig?.memory;
   const charLimit = memoryConfig?.charLimit || 10000;
@@ -192,8 +212,13 @@ router.post('/', createMemoryMiddleware, async (req, res) => {
     });
   }
 
+  const normalizedMemory = { key: key.trim(), value: value.trim() };
+  if (blockFilteredMemoryContent(req, res, normalizedMemory)) {
+    return;
+  }
+
   try {
-    const tokenCount = Tokenizer.getTokenCount(value, 'o200k_base');
+    const tokenCount = await countTokens(value);
 
     const memories = await getUserMemories({ userId: req.user.id, agentId });
 
@@ -268,6 +293,21 @@ router.patch('/preferences', checkMemoryOptOut, async (req, res) => {
   }
 });
 
+router.patch(
+  '/id/:id',
+  memoryPayloadLimit,
+  checkMemoryUpdate,
+  validateQueryAgentPartition,
+  configMiddleware,
+  opaqueMemoryHandlers.updateById,
+);
+router.delete(
+  '/id/:id',
+  checkMemoryDelete,
+  validateDeletedAgentPartition,
+  opaqueMemoryHandlers.deleteById,
+);
+
 /**
  * PATCH /memories/:key
  * Updates the value of an existing memory entry for the authenticated user.
@@ -283,7 +323,18 @@ router.patch('/:key', updateMemoryMiddleware, async (req, res) => {
     return res.status(400).json({ error: 'Value is required and must be a non-empty string.' });
   }
 
-  const newKey = bodyKey || urlKey;
+  if (bodyKey !== undefined && typeof bodyKey !== 'string') {
+    return res.status(400).json({ error: 'Key must be a string.' });
+  }
+
+  const newKey = bodyKey === undefined ? urlKey : bodyKey.trim();
+
+  if (newKey !== urlKey && !isValidMemoryKey(newKey)) {
+    return res.status(400).json({
+      error: MEMORY_KEY_ERROR_MESSAGE,
+    });
+  }
+
   const appConfig = req.config;
   const memoryConfig = appConfig?.memory;
   const charLimit = memoryConfig?.charLimit || 10000;
@@ -300,8 +351,12 @@ router.patch('/:key', updateMemoryMiddleware, async (req, res) => {
     });
   }
 
+  if (blockFilteredMemoryContent(req, res, { key: newKey, value })) {
+    return;
+  }
+
   try {
-    const tokenCount = Tokenizer.getTokenCount(value, 'o200k_base');
+    const tokenCount = await countTokens(value);
 
     const memories = await getUserMemories({ userId: req.user.id, agentId });
     const existingMemory = memories.find((m) => m.key === urlKey);

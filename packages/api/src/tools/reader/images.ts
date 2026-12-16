@@ -1,6 +1,6 @@
 import sharp from 'sharp';
-import { Types } from 'mongoose';
 import { fetch } from 'undici';
+import { Types } from 'mongoose';
 import { randomUUID } from 'crypto';
 import { logger } from '@librechat/data-schemas';
 import { FileContext } from 'librechat-data-provider';
@@ -256,7 +256,7 @@ function sandboxNote(saved: IMongoFile): string {
 const kilobytes = (bytes: number): string => `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
 /** `name.png`, then `name-2.png`, `name-3.png`: the chat shows one file per name in a reply. */
-export function uniqueName(filename: string, used: Set<string>): string {
+function uniqueName(filename: string, used: Set<string>): string {
   const dot = filename.lastIndexOf('.');
   const stem = dot > 0 ? filename.slice(0, dot) : filename;
   const ext = dot > 0 ? filename.slice(dot) : '';

@@ -121,7 +121,7 @@ const memberKey = (user: UserLean): string => user.idOnTheSource || user._id.toS
 
 const customGroups = (tenantId: string) => ({
   tenantId,
-  source: 'local',
+  source: 'local' as const,
   managedKind: { $exists: false },
 });
 
@@ -333,7 +333,11 @@ export function createGroupHandlers(deps: GroupDeps): GroupHandlers {
           principalId: groupId,
           tenantId,
           resourceType: { $in: [ResourceType.AGENT, ResourceType.REMOTE_AGENT] },
-          roleId: { $in: [agentViewer?._id, remoteViewer?._id].filter(Boolean) },
+          roleId: {
+            $in: [agentViewer?._id, remoteViewer?._id].filter((id): id is Types.ObjectId =>
+              Boolean(id),
+            ),
+          },
         })
         .select('_id resourceType resourceId')
         .lean()

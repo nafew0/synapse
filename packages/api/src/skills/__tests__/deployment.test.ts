@@ -6,7 +6,6 @@ import { logger, getTenantId, tenantStorage } from '@librechat/data-schemas';
 import type { CodeEnvRef } from 'librechat-data-provider';
 import type { DeploymentSkillBaseMethods } from '../deployment';
 import type { ServerRequest } from '~/types';
-import { primeSkillFiles } from '../../agents/skillFiles';
 import {
   DEPLOYMENT_SKILLS_DIR_ENV,
   createDeploymentSkillMethods,
@@ -18,8 +17,27 @@ import {
   mergeDeploymentSkillIds,
   resolveDeploymentSkillDirectory,
 } from '../deployment';
+import { primeSkillFiles } from '../../agents/skillFiles';
+import { createCodeApiUploadRegistry } from '~/utils';
 
 const DESCRIPTION = 'Use this skill when the deployment needs a shared testing fixture.';
+
+const uploadRegistry = createCodeApiUploadRegistry();
+
+/** A signed-in request as priming needs it: a principal and the app's upload registry. */
+const primeRequest = (tenantId?: string): ServerRequest =>
+  ({
+    user: { id: 'user-1', tenantId },
+    app: { locals: { codeApiUploadRegistry: uploadRegistry } },
+  }) as unknown as ServerRequest;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** One clock for file timestamps and DB fixtures, so ordering never follows today's date. */
+const CLOCK_ORIGIN = Date.parse('2026-12-01T00:00:00.000Z');
+
+function atDay(offset: number): Date {
+  return new Date(CLOCK_ORIGIN + offset * DAY_MS);
+}
 
 let tempRoots: string[] = [];
 
@@ -37,16 +55,19 @@ async function writeDeploymentSkill(
     name?: string;
     alwaysApply?: boolean;
     frontmatter?: string;
+    /** Pins the SKILL.md modification time, which becomes the skill's `updatedAt`. */
+    modifiedAt?: Date;
   } = {},
 ): Promise<string> {
   const skillsDir = options.skillsDir ?? 'skill';
   const folder = options.folder ?? options.name ?? 'analysis-kit';
   const name = options.name ?? folder;
   const skillDir = path.join(root, skillsDir, folder);
+  const skillMdPath = path.join(skillDir, 'SKILL.md');
   await fs.promises.mkdir(path.join(skillDir, 'references'), { recursive: true });
   await fs.promises.mkdir(path.join(skillDir, 'assets'), { recursive: true });
   await fs.promises.writeFile(
-    path.join(skillDir, 'SKILL.md'),
+    skillMdPath,
     options.frontmatter ??
       [
         '---',
@@ -66,6 +87,9 @@ async function writeDeploymentSkill(
   );
   await fs.promises.writeFile(path.join(skillDir, 'references', 'guide.txt'), 'reference notes');
   await fs.promises.writeFile(path.join(skillDir, 'assets', 'pixel.bin'), Buffer.from([0, 1, 2]));
+  if (options.modifiedAt) {
+    await fs.promises.utimes(skillMdPath, options.modifiedAt, options.modifiedAt);
+  }
   return skillDir;
 }
 
@@ -103,6 +127,67 @@ describe('resolveDeploymentSkillDirectory', () => {
       directory: path.join(root, 'config', 'skills'),
       explicitlyConfigured: true,
     });
+  });
+});
+
+describe('getDeploymentSkillDownloadStream', () => {
+  async function loadGuide(): Promise<string> {
+    const root = await makeTempRoot();
+    const skillDir = await writeDeploymentSkill(root);
+    await initializeDeploymentSkills({ projectRoot: root, env: {} });
+    return path.join(skillDir, 'references', 'guide.txt');
+  }
+
+  it('streams a registered file that still exists', async () => {
+    const guide = await loadGuide();
+
+    const stream = await getDeploymentSkillDownloadStream(guide);
+
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) {
+      chunks.push(Buffer.from(chunk));
+    }
+    expect(Buffer.concat(chunks).toString('utf8')).toBe('reference notes');
+  });
+
+  it('rejects when a registered file was deleted after the registry loaded', async () => {
+    const guide = await loadGuide();
+    await fs.promises.rm(guide);
+
+    await expect(getDeploymentSkillDownloadStream(guide)).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
+  });
+
+  it('rejects a path the registry does not know', async () => {
+    const guide = await loadGuide();
+
+    await expect(getDeploymentSkillDownloadStream(`${guide}.unregistered`)).rejects.toThrow(
+      'Deployment skill file is not registered',
+    );
+  });
+
+  it('keeps serving a file deleted after its stream was opened', async () => {
+    const guide = await loadGuide();
+
+    const stream = await getDeploymentSkillDownloadStream(guide);
+    await fs.promises.rm(guide);
+
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) {
+      chunks.push(Buffer.from(chunk));
+    }
+    expect(Buffer.concat(chunks).toString('utf8')).toBe('reference notes');
+  });
+
+  it('closes the file when the stream is destroyed before it is read', async () => {
+    const guide = await loadGuide();
+
+    const stream = (await getDeploymentSkillDownloadStream(guide)) as fs.ReadStream;
+    const closed = new Promise<void>((resolve) => stream.once('close', () => resolve()));
+    stream.destroy();
+
+    await expect(closed).resolves.toBeUndefined();
   });
 });
 
@@ -422,6 +507,18 @@ describe('createDeploymentSkillMethods', () => {
     const updatedFile = await methods.getSkillFileByPath?.(deploymentId, 'references/guide.txt');
     expect(updatedFile?.content).toBe('updated content');
     expect(base.updateSkillFileContent).not.toHaveBeenCalled();
+    await methods.updateSkillFileContent?.(
+      dbId,
+      'references/db.txt',
+      { content: 'db text' },
+      'db-revision',
+    );
+    expect(base.updateSkillFileContent).toHaveBeenCalledWith(
+      dbId,
+      'references/db.txt',
+      { content: 'db text' },
+      'db-revision',
+    );
 
     const codeEnvRef: CodeEnvRef = {
       kind: 'skill',
@@ -647,6 +744,7 @@ describe('createDeploymentSkillMethods', () => {
       skillsDir: 'config/skills',
       name: 'analysis-kit',
       alwaysApply: false,
+      modifiedAt: atDay(-1),
     });
     await initializeDeploymentSkills({
       projectRoot: root,
@@ -664,7 +762,7 @@ describe('createDeploymentSkillMethods', () => {
       author: dbAuthor,
       version: 1,
       fileCount: 0,
-      updatedAt: new Date('2026-12-03T00:00:00.000Z'),
+      updatedAt: atDay(2),
     };
     const visibleSkill = {
       _id: visibleId,
@@ -673,7 +771,7 @@ describe('createDeploymentSkillMethods', () => {
       author: dbAuthor,
       version: 1,
       fileCount: 0,
-      updatedAt: new Date('2026-12-02T00:00:00.000Z'),
+      updatedAt: atDay(1),
     };
     const nextSkill = {
       _id: nextId,
@@ -682,7 +780,7 @@ describe('createDeploymentSkillMethods', () => {
       author: dbAuthor,
       version: 1,
       fileCount: 0,
-      updatedAt: new Date('2026-12-01T00:00:00.000Z'),
+      updatedAt: atDay(0),
     };
     const visibleCursor = encodeTestCursor({
       _id: visibleId,
@@ -723,6 +821,7 @@ describe('createDeploymentSkillMethods', () => {
       cursor: first?.after,
     });
     expect(second?.skills.map((skill) => skill.name)).toEqual(['db-next', 'analysis-kit']);
+    expect(second?.skills.map((skill) => skill.updatedAt)).toEqual([atDay(0), atDay(-1)]);
     expect(second?.has_more).toBe(false);
     warnSpy.mockRestore();
   });
@@ -755,7 +854,7 @@ describe('priming a deployment skill', () => {
       primeSkillFiles({
         skill: { _id: skill._id, name: skill.name, body: skill.body, version: skill.version },
         skillFiles: (await methods.listSkillFiles?.(skillId)) ?? [],
-        req: {} as ServerRequest,
+        req: primeRequest(),
         getStrategyFunctions: () => ({
           getDownloadStream: async (_req: ServerRequest, filepath: string) =>
             getDeploymentSkillDownloadStream(filepath),
@@ -821,7 +920,7 @@ describe('priming a deployment skill from two tenants', () => {
         primeSkillFiles({
           skill: { _id: skill._id, name: skill.name, body: skill.body, version: skill.version },
           skillFiles: (await methods.listSkillFiles?.(skillId)) ?? [],
-          req: {} as ServerRequest,
+          req: primeRequest(tenantId),
           getStrategyFunctions: () => ({
             getDownloadStream: async (_req: ServerRequest, filepath: string) =>
               getDeploymentSkillDownloadStream(filepath),

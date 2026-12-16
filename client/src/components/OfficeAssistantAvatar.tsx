@@ -3,7 +3,7 @@ import type { Agent } from 'librechat-data-provider';
 
 export const officeAssistantAgentId = 'agent_office_assistant';
 
-export const isOfficeAssistant = (agent: Agent | null | undefined): boolean =>
+export const isOfficeAssistant = (agent: Pick<Agent, 'id'> | null | undefined): boolean =>
   agent?.id === officeAssistantAgentId;
 
 export const isOfficeAssistantId = (agentId: string | null | undefined): boolean =>

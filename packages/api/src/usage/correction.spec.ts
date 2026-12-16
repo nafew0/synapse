@@ -8,6 +8,7 @@ import { createModels, createTxMethods } from '@librechat/data-schemas';
 import type {
   ITransaction,
   IUsageBucket,
+  UsageBucketScope,
   IUsageDaily,
   TransactionData,
 } from '@librechat/data-schemas';
@@ -314,7 +315,7 @@ describe('correctHaikuTierCosts', () => {
 
     await run();
 
-    const used = async (scopeType: string, scopeKey: string, start: string) =>
+    const used = async (scopeType: UsageBucketScope, scopeKey: string, start: string) =>
       (await UsageBucket.findOne({ scopeType, scopeKey, periodStart: new Date(start) }).lean())
         ?.usedTokens;
     expect(await used('institution_credits', 'a', '2026-10-31T18:00:00Z')).toBe(

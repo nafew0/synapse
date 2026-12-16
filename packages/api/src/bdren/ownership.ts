@@ -17,7 +17,6 @@ const OWNED_RECORDS: ReadonlyArray<readonly [string, string]> = [
   ['Preset', 'user'],
   ['Key', 'userId'],
   ['SharedLink', 'user'],
-  ['Assistant', 'user'],
   ['ToolCall', 'user'],
   ['ChatProject', 'user'],
   ['Skill', 'author'],

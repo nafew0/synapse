@@ -1,8 +1,7 @@
 import React, { useCallback } from 'react';
+import { useSetAtom } from 'jotai';
 import { Trans } from 'react-i18next';
-import { QueryKeys } from 'librechat-data-provider';
-import { useQueryClient } from '@tanstack/react-query';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   Button,
   Spinner,
@@ -13,7 +12,8 @@ import {
   OGDialogContent,
   useToastContext,
 } from '@librechat/client';
-import type { TMessage } from 'librechat-data-provider';
+import useOpenConversationId from '~/hooks/Conversations/useOpenConversationId';
+import { runPlaygroundAction } from '~/components/Chat/Playground/state';
 import { useDeleteConversationMutation } from '~/data-provider';
 import { useLocalize, useNewConvo } from '~/hooks';
 import { NotificationSeverity } from '~/common';
@@ -26,13 +26,14 @@ type DeleteButtonProps = {
   setShowDeleteDialog?: (value: boolean) => void;
   triggerRef?: React.RefObject<HTMLButtonElement>;
   setMenuOpen?: (open: boolean) => void;
-  currentConversationId?: string;
+  /** Read when the delete settles, for callers whose dialog can close before it does. */
+  getCurrentConversationId?: () => string | undefined;
 };
 
 export function DeleteConversationDialog({
   setShowDeleteDialog,
   conversationId,
-  currentConversationId,
+  getCurrentConversationId,
   setMenuOpen,
   retainView,
   title,
@@ -40,22 +41,23 @@ export function DeleteConversationDialog({
   setMenuOpen?: (open: boolean) => void;
   setShowDeleteDialog: (value: boolean) => void;
   conversationId: string;
-  currentConversationId?: string;
+  getCurrentConversationId?: () => string | undefined;
   retainView: () => void;
   title: string;
 }) {
   const localize = useLocalize();
+  const run = useSetAtom(runPlaygroundAction);
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const { showToast } = useToastContext();
   const { newConversation } = useNewConvo();
-  const { conversationId: routeConversationId } = useParams();
-  const currentConvoId = currentConversationId ?? routeConversationId;
+  const getOpenConversationId = useOpenConversationId();
 
   const deleteMutation = useDeleteConversationMutation({
     onSuccess: () => {
       setShowDeleteDialog(false);
-      if (currentConvoId === conversationId || currentConvoId === 'new') {
+      /** Only the chat on screen is replaced; an unsent one is never the chat deleted. */
+      const openConvoId = (getCurrentConversationId ?? getOpenConversationId)();
+      if (openConvoId === conversationId) {
         newConversation();
         navigate('/c/new', { replace: true });
       }
@@ -77,15 +79,16 @@ export function DeleteConversationDialog({
   });
 
   const confirmDelete = useCallback(() => {
-    const messages = queryClient.getQueryData<TMessage[]>([QueryKeys.messages, conversationId]);
-    const thread_id = messages?.[messages.length - 1]?.thread_id;
-    const endpoint = messages?.[messages.length - 1]?.endpoint;
-
-    deleteMutation.mutate({ conversationId, thread_id, endpoint, source: 'button' });
-  }, [conversationId, deleteMutation, queryClient]);
+    const deferred = run(
+      () => deleteMutation.mutate({ conversationId, source: 'button' }),
+      conversationId,
+    );
+    if (deferred) setShowDeleteDialog(false);
+  }, [conversationId, deleteMutation, run, setShowDeleteDialog]);
 
   return (
     <OGDialogContent
+      id="delete-conversation-dialog"
       className="w-11/12 max-w-md"
       showCloseButton={false}
       aria-describedby="delete-conversation-description"
@@ -102,9 +105,7 @@ export function DeleteConversationDialog({
       </div>
       <div className="flex justify-end gap-4 pt-4">
         <OGDialogClose asChild>
-          <Button aria-label="cancel" variant="outline">
-            {localize('com_ui_cancel')}
-          </Button>
+          <Button variant="outline">{localize('com_ui_cancel')}</Button>
         </OGDialogClose>
         <Button variant="destructive" onClick={confirmDelete} disabled={deleteMutation.isLoading}>
           {deleteMutation.isLoading ? <Spinner /> : localize('com_ui_delete')}
@@ -116,7 +117,7 @@ export function DeleteConversationDialog({
 
 export default function DeleteButton({
   conversationId,
-  currentConversationId,
+  getCurrentConversationId,
   retainView,
   title,
   setMenuOpen,
@@ -137,7 +138,7 @@ export default function DeleteButton({
       <DeleteConversationDialog
         setShowDeleteDialog={setShowDeleteDialog}
         conversationId={conversationId}
-        currentConversationId={currentConversationId}
+        getCurrentConversationId={getCurrentConversationId}
         setMenuOpen={setMenuOpen}
         retainView={retainView}
         title={title}

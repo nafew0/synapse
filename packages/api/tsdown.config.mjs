@@ -7,7 +7,18 @@ export default defineConfig({
   // by source basename, so two `index.ts` entries would collide (index.d.cts +
   // index2.d.cts). Distinct basenames yield stable `index.*` / `telemetry.*` output.
   // `pdfWorker` is loaded by path as a worker thread (see `files/scan/read.ts`).
-  entry: ['src/index.ts', 'src/telemetry.ts', 'src/credentials.ts', 'src/pdfWorker.ts'],
+  entry: [
+    'src/index.ts',
+    'src/telemetry.ts',
+    'src/credentials.ts',
+    'src/sdk.ts',
+    'src/agents/files/edit-worker.ts',
+    'src/auth/hash-worker.ts',
+    'src/files/documents/spreadsheet-worker.ts',
+    'src/files/documents/emf-worker.ts',
+    'src/files/pdf-parser.cts',
+    'src/pdfWorker.ts',
+  ],
   format: ['cjs'],
   platform: 'node',
   dts: { oxc: true },

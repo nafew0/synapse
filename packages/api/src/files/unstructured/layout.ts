@@ -2,11 +2,10 @@ import { z } from 'zod';
 import { logger } from '@librechat/data-schemas';
 import { extractEnvVariable } from 'librechat-data-provider';
 import type { TDocumentOcrLayoutConfig } from 'librechat-data-provider';
+import type { UnstructuredElement, DocumentFile } from './types';
 import type { RenderPage } from './structure';
-import type { UnstructuredElement } from './types';
-import type { DocumentFile } from './tool';
-import { createAxiosInstance } from '~/utils/axios';
 import { imageRenderer, pdfRenderer } from './structure';
+import { createAxiosInstance } from '~/utils/axios';
 
 const axios = createAxiosInstance();
 

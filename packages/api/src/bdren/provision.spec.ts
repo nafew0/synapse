@@ -2,19 +2,19 @@ import http from 'http';
 import express from 'express';
 import mongoose from 'mongoose';
 import { createHmac } from 'crypto';
-import { createModels, createMethods, runAsSystem } from '@librechat/data-schemas';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createModels, createMethods, runAsSystem } from '@librechat/data-schemas';
 import type { IInstitution, IAuditLog, BdrenAllowancePayload } from '@librechat/data-schemas';
 import type { AddressInfo } from 'net';
 import type { BdrenConfig } from './types';
 import { getAlertModel, resolveAlert } from '~/admin/alerts/store';
-import { createMemberPlacer } from './place';
-import { createMemberMover } from './move';
 import { createProvisioner, tenantIdFromSlug } from './provision';
-import { withOrganizationScope } from './config';
 import { createAllowanceService } from './allowance';
+import { withOrganizationScope } from './config';
 import { createAllowanceClient } from './client';
 import { createWebhookHandler } from './webhook';
+import { createMemberPlacer } from './place';
+import { createMemberMover } from './move';
 import { readBdrenConfig } from './config';
 
 const PRODUCT_KEY = 'bdren_prod_synapse_provision';
@@ -69,9 +69,14 @@ function startBdren() {
   });
 }
 
+/** A 30-day window around now, so the answers never expire with the calendar. */
+const DAY_MS = 24 * 60 * 60 * 1000;
+const WINDOW_START = new Date(Date.now() - 15 * DAY_MS).toISOString();
+const WINDOW_END = new Date(Date.now() + 15 * DAY_MS).toISOString();
+
 function institutionAnswer(subject: string, org = ORG): BdrenAllowancePayload {
-  const start = '2026-11-15T04:00:00Z';
-  const end = '2026-12-15T04:00:00Z';
+  const start = WINDOW_START;
+  const end = WINDOW_END;
   return {
     product: 'synapse',
     user: { subject },
@@ -434,8 +439,8 @@ describe('reviewExistingMember', () => {
 });
 
 function freeAnswer(subject: string): BdrenAllowancePayload {
-  const start = '2026-11-15T04:00:00Z';
-  const end = '2026-12-15T04:00:00Z';
+  const start = WINDOW_START;
+  const end = WINDOW_END;
   return {
     ...institutionAnswer(subject),
     plan_source: 'free',

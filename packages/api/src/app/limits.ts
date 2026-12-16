@@ -1,6 +1,15 @@
 import { RateLimitPrefix } from 'librechat-data-provider';
 import type { TCustomConfig } from 'librechat-data-provider';
 
+const agentRunEnvVars = [
+  ['userMax', 'AGENT_RUN_USER_MAX'],
+  ['userWindowInMinutes', 'AGENT_RUN_USER_WINDOW'],
+  ['keyMax', 'AGENT_RUN_KEY_MAX'],
+  ['keyWindowInMinutes', 'AGENT_RUN_KEY_WINDOW'],
+  ['concurrentMax', 'AGENT_RUN_CONCURRENT_MAX'],
+  ['concurrentLeaseInSeconds', 'AGENT_RUN_CONCURRENT_LEASE'],
+] as const;
+
 /**
  *
  * @param rateLimits
@@ -11,10 +20,14 @@ export const handleRateLimits = (rateLimits?: TCustomConfig['rateLimits']): void
   }
 
   const rateLimitKeys = {
+    agentEvents: 'AGENT_EVENT',
+    promptResolve: 'PROMPT_RESOLVE',
     fileUploads: RateLimitPrefix.FILE_UPLOAD,
     conversationsImport: RateLimitPrefix.IMPORT,
     tts: RateLimitPrefix.TTS,
     stt: RateLimitPrefix.STT,
+    emailChange: RateLimitPrefix.EMAIL_CHANGE,
+    emailChangeConfirm: RateLimitPrefix.EMAIL_CHANGE_CONFIRM,
   };
 
   Object.entries(rateLimitKeys).forEach(([key, prefix]) => {
@@ -23,6 +36,14 @@ export const handleRateLimits = (rateLimits?: TCustomConfig['rateLimits']): void
       setRateLimitEnvVars(prefix, rateLimit);
     }
   });
+
+  const runs = rateLimits.agentRuns;
+  for (const [field, envVar] of agentRunEnvVars) {
+    const value = runs?.[field];
+    if (value !== undefined) {
+      process.env[envVar] = value.toString();
+    }
+  }
 };
 
 type RateLimitConfig = {

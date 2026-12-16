@@ -25,10 +25,16 @@ jest.mock('~/server/services/Files/strategies', () => ({
 
 jest.mock('~/models', () => {
   const mongoose = require('mongoose');
-  const { createMethods } = require('@librechat/data-schemas');
-  return createMethods(mongoose, {
-    removeAllPermissions: jest.fn().mockResolvedValue(undefined),
-  });
+  const { createModels, createMethods } = require('@librechat/data-schemas');
+  createModels(mongoose);
+  return {
+    ...createMethods(mongoose, {
+      removeAllPermissions: jest.fn().mockResolvedValue(undefined),
+    }),
+    /* `models/index.js` wires these from the Config module; nothing here reads the budget. */
+    initializeMessageBudget: jest.fn(),
+    initializeChannelStorageConfig: jest.fn(),
+  };
 });
 
 require('module-alias/register');

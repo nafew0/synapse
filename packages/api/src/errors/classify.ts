@@ -61,11 +61,50 @@ const typedErrorTypes = new Set<string>([
 const DROPPED_TYPED_KEYS = new Set(['generations', 'stack', 'message', 'error']);
 const DROPPED_INFO_TYPES = new Set<string>([ErrorTypes.REFUSAL, ErrorTypes.GOOGLE_ERROR]);
 
-function asErrorLike(error: unknown): TErrorLike | undefined {
-  if (error == null || typeof error !== 'object') {
+/** Reads one property, treating a throwing getter as absent. */
+function read(source: object, key: string): unknown {
+  try {
+    return (source as { [key: string]: unknown })[key];
+  } catch {
     return undefined;
   }
-  return error as TErrorLike;
+}
+
+const asObject = (value: unknown): object | undefined =>
+  value != null && typeof value === 'object' ? value : undefined;
+
+const asString = (value: unknown): string | undefined =>
+  typeof value === 'string' ? value : undefined;
+
+function readNested(source: object): Exclude<TErrorLike['error'], string> {
+  return {
+    message: read(source, 'message') as string | undefined,
+    type: read(source, 'type') as string | undefined,
+    code: read(source, 'code') as string | number | undefined,
+  };
+}
+
+/** A plain snapshot of the fields classification looks at, so hostile getters cannot throw. */
+function asErrorLike(error: unknown): TErrorLike | undefined {
+  const source = asObject(error);
+  if (!source) {
+    return undefined;
+  }
+  const nested = read(source, 'error');
+  const nestedObject = asObject(nested);
+  const response = asObject(read(source, 'response'));
+  return {
+    name: read(source, 'name') as TErrorLike['name'],
+    lc_error_code: read(source, 'lc_error_code') as TErrorLike['lc_error_code'],
+    message: read(source, 'message') as TErrorLike['message'],
+    code: read(source, 'code') as TErrorLike['code'],
+    status: read(source, 'status') as TErrorLike['status'],
+    statusCode: read(source, 'statusCode') as TErrorLike['statusCode'],
+    type: read(source, 'type') as TErrorLike['type'],
+    error: nestedObject ? readNested(nestedObject) : asString(nested),
+    response: response ? { status: read(response, 'status') as number | undefined } : undefined,
+    cause: read(source, 'cause') as TErrorLike['cause'],
+  };
 }
 
 function getMessage(error: unknown): string {
@@ -77,7 +116,7 @@ function getMessage(error: unknown): string {
     return '';
   }
   const nested = typeof like.error === 'string' ? like.error : (like.error?.message ?? '');
-  return [like.message ?? '', nested].filter(Boolean).join(' ');
+  return [String(like.message ?? ''), String(nested ?? '')].filter(Boolean).join(' ');
 }
 
 function getStatus(like: TErrorLike, message: string): number | undefined {
@@ -91,8 +130,11 @@ function getStatus(like: TErrorLike, message: string): number | undefined {
 
 const STEP_LIMIT_PATTERN = /recursion limit of \d+ reached/i;
 
-/** LangGraph's `GraphRecursionError`: the run used its whole step budget before a stop condition. */
-export function isStepLimitError(error: unknown): boolean {
+/**
+ * LangGraph's `GraphRecursionError`: the run used its whole step budget before a stop condition.
+ * Not part of the package barrel: upstream's `isStepLimitError` (agents/errors) is the public one.
+ */
+export function isStepLimitReached(error: unknown): boolean {
   const like = asErrorLike(error);
   if (!like) {
     return false;
@@ -100,11 +142,12 @@ export function isStepLimitError(error: unknown): boolean {
   return (
     like.name === 'GraphRecursionError' ||
     like.lc_error_code === 'GRAPH_RECURSION_LIMIT' ||
-    STEP_LIMIT_PATTERN.test(like.message ?? '')
+    STEP_LIMIT_PATTERN.test(String(like.message ?? ''))
   );
 }
 
-export function isAbortError(error: unknown): boolean {
+/** Not part of the package barrel: upstream's `isAbortError` (utils/errors) is the public one. */
+export function isRequestAborted(error: unknown): boolean {
   const like = asErrorLike(error);
   if (!like) {
     return false;
@@ -112,7 +155,7 @@ export function isAbortError(error: unknown): boolean {
   if (like.name === 'AbortError') {
     return true;
   }
-  const message = like.message ?? '';
+  const message = String(like.message ?? '');
   return message === 'aborted' || /request was aborted|operation was aborted/i.test(message);
 }
 
@@ -143,7 +186,8 @@ export function extractTypedError(error: unknown): TTypedError | undefined {
   if (like && typeof like.code === 'string' && typedErrorTypes.has(like.code)) {
     return { type: like.code };
   }
-  const parsed = parseJsonObject(like?.message ?? (typeof error === 'string' ? error : ''));
+  const text = like ? like.message : error;
+  const parsed = parseJsonObject(typeof text === 'string' ? text : '');
   const type = parsed?.type;
   if (typeof type !== 'string' || !typedErrorTypes.has(type)) {
     return undefined;
@@ -170,10 +214,10 @@ export function classifyError(error: unknown): PublicErrorCodes {
   const status = getStatus(like, message);
   const code = typeof like.code === 'string' ? like.code : undefined;
 
-  if (isAbortError(error)) {
+  if (isRequestAborted(error)) {
     return PublicErrorCodes.CONNECTION_LOST;
   }
-  if (isStepLimitError(error)) {
+  if (isStepLimitReached(error)) {
     return PublicErrorCodes.STEP_LIMIT;
   }
   if (code && TOOLS_UNAVAILABLE_CODES.has(code)) {
@@ -217,7 +261,7 @@ export function classifyError(error: unknown): PublicErrorCodes {
   if (status !== undefined && status >= 400) {
     return PublicErrorCodes.REQUEST_FAILED;
   }
-  if (like.cause && like.cause !== like) {
+  if (like.cause && like.cause !== error) {
     const causeCode = classifyError(like.cause);
     if (causeCode !== PublicErrorCodes.UNKNOWN) {
       return causeCode;

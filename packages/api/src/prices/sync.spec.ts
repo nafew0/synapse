@@ -7,7 +7,12 @@ import {
   clearPriceTable,
   findPrice,
 } from '@librechat/data-schemas';
-import type { PriceStoreModels, IModelPrice, IModelPriceVersion } from '@librechat/data-schemas';
+import type {
+  PriceStoreModels,
+  IModelPrice,
+  IModelPriceVersion,
+  PriceChangeKind,
+} from '@librechat/data-schemas';
 import type { EModelEndpoint } from 'librechat-data-provider';
 import type { CatalogServer } from './catalog.helper';
 import type { ModelUses } from './models';
@@ -43,7 +48,7 @@ describe('runPriceSync', () => {
   const price = (modelId: string) => models.ModelPrice.findOne({ modelId }).lean<IModelPrice>();
   const versions = (modelId: string) =>
     models.ModelPriceVersion.find({ modelId }).sort({ version: 1 }).lean<IModelPriceVersion[]>();
-  const notices = (kind: string) => models.ModelPriceChange.find({ kind }).lean();
+  const notices = (kind: PriceChangeKind) => models.ModelPriceChange.find({ kind }).lean();
 
   beforeAll(async () => {
     mongo = await MongoMemoryServer.create();
@@ -163,7 +168,9 @@ describe('runPriceSync', () => {
     const changed = await notices('price_changed');
     expect(changed).toHaveLength(1);
     expect(changed[0]).toMatchObject({ modelId: HAIKU, version: 2 });
-    expect(changed[0].summary).toBe(`${HAIKU}: input $0.1 → $0.2 per 1M (+100%)`);
+    expect(changed[0].summary).toBe(
+      'Anthropic: Claude Haiku 5.5: input $0.1 → $0.2 per 1M (+100%)',
+    );
     expect(changed[0].seenAt ?? null).toBeNull();
     expect(await models.ModelPriceChange.countDocuments({})).toBe(1);
 

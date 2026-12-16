@@ -1,5 +1,5 @@
-import { describe, expect, it, jest } from '@jest/globals';
-import { applyAgentSync, previewAgentSync, type CatalogAgent } from './catalog';
+import type { CatalogAgent } from './catalog';
+import { applyAgentSync, previewAgentSync } from './catalog';
 
 const entry = (id: string, name = id): CatalogAgent => ({
   id,
@@ -35,7 +35,10 @@ describe('agent catalog synchronization', () => {
 
   it('applies agents, wires handoffs, audits, and invalidates once', async () => {
     const created = jest.fn(async (agent: CatalogAgent) => agent);
-    const updated = jest.fn(async (id: string, patch: Partial<CatalogAgent>) => ({ ...entry(id), ...patch }));
+    const updated = jest.fn(async (id: string, patch: Partial<CatalogAgent>) => ({
+      ...entry(id),
+      ...patch,
+    }));
     const setEdges = jest.fn(async () => undefined);
     const invalidate = jest.fn(async () => undefined);
     const audit = jest.fn(async () => undefined);
@@ -44,7 +47,9 @@ describe('agent catalog synchronization', () => {
       { list: async () => [], create: created, update: updated, setEdges, invalidate, audit },
     );
     expect(created).toHaveBeenCalledTimes(2);
-    expect(setEdges).toHaveBeenCalledWith('master', [expect.objectContaining({ to: 'specialist' })]);
+    expect(setEdges).toHaveBeenCalledWith('master', [
+      expect.objectContaining({ to: 'specialist' }),
+    ]);
     expect(audit).toHaveBeenCalledTimes(2);
     expect(invalidate).toHaveBeenCalledTimes(1);
   });

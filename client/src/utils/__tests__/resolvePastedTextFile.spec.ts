@@ -3,6 +3,7 @@ import type { FileConfig } from 'librechat-data-provider';
 import {
   getViableUploadOptions,
   resolvePastedTextFile,
+  nextPastedTextFilename,
   PASTE_AS_FILE_MIN_LENGTH,
   PASTED_TEXT_FILENAME,
   type UploadOptionContext,
@@ -39,7 +40,6 @@ const realOptions =
 const baseCtx = (over: Partial<PasteAsFileContext> = {}): PasteAsFileContext => ({
   enabled: true,
   uploadsDisabled: false,
-  isAssistants: false,
   attachedFilenames: new Set<string>(),
   configPending: false,
   getOptions: realOptions(),
@@ -146,15 +146,6 @@ describe('resolvePastedTextFile', () => {
     ).toBeNull();
   });
 
-  it('skips option resolution for assistants, which route their own uploads', () => {
-    const getOptions = jest.fn(() => []);
-    const attachment = resolvePastedTextFile(longText, baseCtx({ isAssistants: true, getOptions }));
-
-    expect(attachment?.file).toBeInstanceOf(File);
-    expect(attachment?.toolResource).toBeUndefined();
-    expect(getOptions).not.toHaveBeenCalled();
-  });
-
   describe('naming successive pastes', () => {
     it('numbers the next paste so a same-length paste is not seen as a duplicate', () => {
       const attachedFilenames = new Set([PASTED_TEXT_FILENAME]);
@@ -198,5 +189,23 @@ describe('resolvePastedTextFile', () => {
     resolvePastedTextFile(shortText, baseCtx({ getOptions }));
 
     expect(getOptions).not.toHaveBeenCalled();
+  });
+});
+
+describe('nextPastedTextFilename', () => {
+  it('starts at the bare name and counts from 2', () => {
+    const attachedFilenames = new Set<string>();
+    const generated = Array.from({ length: 4 }, () => {
+      const name = nextPastedTextFilename(attachedFilenames);
+      attachedFilenames.add(name);
+      return name;
+    });
+
+    expect(generated).toEqual([
+      PASTED_TEXT_FILENAME,
+      'pasted-text-2.txt',
+      'pasted-text-3.txt',
+      'pasted-text-4.txt',
+    ]);
   });
 });

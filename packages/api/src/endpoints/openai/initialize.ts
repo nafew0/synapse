@@ -1,19 +1,94 @@
+import { z } from 'zod';
 import { ErrorTypes, EModelEndpoint, mapModelToAzureConfig } from 'librechat-data-provider';
 import type {
-  BaseInitializeParams,
   InitializeResultBase,
   OpenAIConfigOptions,
+  ProviderInitializeParams,
   UserKeyValues,
 } from '~/types';
 import {
+  isEnabled,
   mergeHeaders,
-  resolveHeaders,
   isUserProvided,
+  constructAzureURL,
   checkUserKeyExpiry,
   getAzureCredentials,
+  sanitizeModelName,
 } from '~/utils';
+import { resolveModelTransportTimeouts } from '~/agents/config';
+import { getOpenAIEndpointParameters } from './parameters';
+import { resolveEndpointRuntime } from '~/types';
 import { validateEndpointURL } from '~/auth';
 import { getOpenAIConfig } from './config';
+
+const userAzureCredentials = z.object({
+  azureOpenAIApiKey: z.string().min(1),
+  azureOpenAIApiInstanceName: z
+    .string()
+    .regex(
+      /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.(?:openai|cognitiveservices|services\.ai)\.azure\.(?:com|us|cn))?$/i,
+    )
+    .optional(),
+  azureOpenAIApiDeploymentName: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z
+      .string()
+      .regex(/^[a-z0-9_-][a-z0-9_.-]*$/i)
+      .optional(),
+  ),
+  azureOpenAIApiVersion: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9-]*$/i)
+    .optional(),
+});
+
+function parseUserAzureCredentials(value: string) {
+  try {
+    return userAzureCredentials.parse(JSON.parse(value));
+  } catch {
+    throw new Error(JSON.stringify({ type: ErrorTypes.INVALID_USER_KEY }));
+  }
+}
+
+/**
+ * Admin-configured base URL for a built-in OpenAI-family endpoint, or `undefined`
+ * when the endpoint is served by OpenAI/Azure directly.
+ *
+ * Read at call time rather than module load so environment changes apply, and
+ * shared with callers that must know the endpoint a built-in provider actually
+ * talks to before claiming its contract. May be the `user_provided` sentinel,
+ * which resolves to a per-user value only after a database read.
+ */
+export function getBuiltInBaseURL(endpoint?: string | null): string | undefined {
+  if (endpoint === EModelEndpoint.openAI) {
+    return process.env.OPENAI_REVERSE_PROXY;
+  }
+  if (endpoint === EModelEndpoint.azureOpenAI) {
+    return process.env.AZURE_OPENAI_BASEURL;
+  }
+  return undefined;
+}
+
+/** With user credentials, shared headers are safe only for a fixed Azure origin. */
+export function isTrustedAzureEnvURL(baseURL: string | undefined): boolean {
+  if (isUserProvided(baseURL)) return false;
+  if (!isUserProvided(process.env.AZURE_API_KEY)) return true;
+  return hasFixedAzureOrigin(baseURL);
+}
+
+export function hasFixedAzureOrigin(baseURL: string | undefined): boolean {
+  if (!baseURL) return false;
+  const slots = /\$\{(?:INSTANCE_NAME|DEPLOYMENT_NAME)\}/g;
+  try {
+    const first = new URL(baseURL.replace(slots, 'azure-origin-probe-a'));
+    const second = new URL(baseURL.replace(slots, 'azure-origin-probe-b'));
+    return (
+      (first.protocol === 'https:' || first.protocol === 'http:') && first.origin === second.origin
+    );
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Initializes OpenAI options for agent usage. This function always returns configuration
@@ -23,19 +98,16 @@ import { getOpenAIConfig } from './config';
  * @returns Promise resolving to OpenAI configuration options
  * @throws Error if API key is missing or user key has expired
  */
-export async function initializeOpenAI({
-  req,
-  endpoint,
-  model_parameters,
-  db,
-}: BaseInitializeParams): Promise<InitializeResultBase> {
-  const appConfig = req.config;
+export async function initializeOpenAI(
+  params: ProviderInitializeParams,
+): Promise<InitializeResultBase> {
+  const { endpoint, model_parameters, db } = params;
+  const { appConfig, user, requestBody } = resolveEndpointRuntime(params);
   const openAIConfig = appConfig?.endpoints?.[EModelEndpoint.openAI];
   const allConfig = appConfig?.endpoints?.all;
-  const { PROXY, OPENAI_API_KEY, AZURE_API_KEY, OPENAI_REVERSE_PROXY, AZURE_OPENAI_BASEURL } =
-    process.env;
+  const { PROXY, OPENAI_API_KEY, AZURE_API_KEY } = process.env;
 
-  const { key: expiresAt } = req.body;
+  const { key: expiresAt } = requestBody;
   const modelName = model_parameters?.model as string | undefined;
 
   const credentials = {
@@ -43,33 +115,43 @@ export async function initializeOpenAI({
     [EModelEndpoint.azureOpenAI]: AZURE_API_KEY,
   };
 
-  const baseURLOptions = {
-    [EModelEndpoint.openAI]: OPENAI_REVERSE_PROXY,
-    [EModelEndpoint.azureOpenAI]: AZURE_OPENAI_BASEURL,
-  };
+  const configuredBaseURL = getBuiltInBaseURL(endpoint);
 
   const userProvidesKey = isUserProvided(credentials[endpoint as keyof typeof credentials]);
-  const userProvidesURL = isUserProvided(baseURLOptions[endpoint as keyof typeof baseURLOptions]);
+  const userProvidesURL = isUserProvided(configuredBaseURL);
+  const isAzureOpenAI = endpoint === EModelEndpoint.azureOpenAI;
+  const azureConfig = isAzureOpenAI && appConfig?.endpoints?.[EModelEndpoint.azureOpenAI];
+  const mappedAzureConfig = azureConfig
+    ? mapModelToAzureConfig({
+        modelName: modelName || '',
+        modelGroupMap: azureConfig.modelGroupMap,
+        groupMap: azureConfig.groupMap,
+      })
+    : null;
+  const needsUserKey = userProvidesKey && !mappedAzureConfig;
+  const needsUserURL = userProvidesURL && !mappedAzureConfig?.baseURL;
 
   let userValues: UserKeyValues | null = null;
-  if (expiresAt && (userProvidesKey || userProvidesURL)) {
+  if (expiresAt && (needsUserKey || needsUserURL)) {
     checkUserKeyExpiry(expiresAt, endpoint);
-    userValues = await db.getUserKeyValues({ userId: req.user?.id ?? '', name: endpoint });
+  }
+  if (needsUserKey || needsUserURL) {
+    userValues = await db.getUserKeyValues({ userId: user?.id ?? '', name: endpoint });
   }
 
   let apiKey = userProvidesKey
     ? userValues?.apiKey
     : credentials[endpoint as keyof typeof credentials];
-  const baseURL = userProvidesURL
-    ? userValues?.baseURL
-    : baseURLOptions[endpoint as keyof typeof baseURLOptions];
+  const baseURL = userProvidesURL ? userValues?.baseURL : configuredBaseURL;
 
   const clientOptions: OpenAIConfigOptions = {
     proxy: PROXY ?? undefined,
     reverseProxyUrl: baseURL || undefined,
     baseURLIsUserProvided: userProvidesURL,
     allowedAddresses: appConfig?.endpoints?.allowedAddresses,
+    transportTimeouts: resolveModelTransportTimeouts(appConfig?.endpoints?.agents),
     streaming: true,
+    ...getOpenAIEndpointParameters(appConfig, endpoint, modelName),
   };
 
   /**
@@ -84,44 +166,21 @@ export async function initializeOpenAI({
     ? mergeHeaders(allConfig?.headers, openAIConfig?.headers)
     : undefined;
 
-  const isAzureOpenAI = endpoint === EModelEndpoint.azureOpenAI;
-  const azureConfig = isAzureOpenAI && appConfig?.endpoints?.[EModelEndpoint.azureOpenAI];
   let isServerless = false;
 
-  if (isAzureOpenAI && azureConfig) {
-    const { modelGroupMap, groupMap } = azureConfig;
-    const {
-      azureOptions,
-      baseURL: configBaseURL,
-      headers = {},
-      serverless,
-    } = mapModelToAzureConfig({
-      modelName: modelName || '',
-      modelGroupMap,
-      groupMap,
-    });
+  if (isAzureOpenAI && azureConfig && mappedAzureConfig) {
+    const { azureOptions, baseURL: configBaseURL, headers = {}, serverless } = mappedAzureConfig;
     isServerless = serverless === true;
 
     clientOptions.reverseProxyUrl = configBaseURL ?? clientOptions.reverseProxyUrl;
     if (configBaseURL) {
       clientOptions.baseURLIsUserProvided = false;
     }
-    clientOptions.headers = resolveHeaders({
-      headers: { ...headers, ...(clientOptions.headers ?? {}) },
-      user: req.user,
-    });
-    /** `endpoints.all` headers apply globally, but stay unresolved here — they are
-     *  resolved once at request time by `resolveConfigHeaders`. Resolving them now
-     *  (in addition) would re-expand already-substituted user values, violating the
-     *  env-before-user invariant. Azure-managed headers stay authoritative. */
+    /** Keep group and global templates unresolved until the request-time pass,
+     *  before user fields are substituted. Azure-managed headers win. */
+    clientOptions.headers = { ...headers, ...(clientOptions.headers ?? {}) };
     if (globalHeaders) {
       clientOptions.headers = mergeHeaders(globalHeaders, clientOptions.headers);
-    }
-
-    const groupName = modelGroupMap[modelName || '']?.group;
-    if (groupName && groupMap[groupName]) {
-      clientOptions.addParams = groupMap[groupName]?.addParams;
-      clientOptions.dropParams = groupMap[groupName]?.dropParams;
     }
 
     apiKey = azureOptions.azureOpenAIApiKey;
@@ -139,10 +198,29 @@ export async function initializeOpenAI({
     }
   } else if (isAzureOpenAI) {
     clientOptions.azure =
-      userProvidesKey && userValues?.apiKey ? JSON.parse(userValues.apiKey) : getAzureCredentials();
+      userProvidesKey && userValues?.apiKey
+        ? parseUserAzureCredentials(userValues.apiKey)
+        : getAzureCredentials();
     apiKey = clientOptions.azure ? clientOptions.azure.azureOpenAIApiKey : undefined;
-    /** Env-var Azure path has no per-model headers; still honor global `all` headers. */
-    if (globalHeaders) {
+    const trustedAzureURL = isTrustedAzureEnvURL(configuredBaseURL);
+    if (userProvidesKey && clientOptions.azure && !trustedAzureURL) {
+      const options = clientOptions.azure;
+      const reverseProxyUrl = clientOptions.reverseProxyUrl;
+      if (reverseProxyUrl) {
+        clientOptions.reverseProxyUrl = constructAzureURL({
+          baseURL: reverseProxyUrl,
+          azureOptions: {
+            ...options,
+            azureOpenAIApiDeploymentName: isEnabled(process.env.AZURE_USE_MODEL_AS_DEPLOYMENT_NAME)
+              ? sanitizeModelName(modelName ?? '')
+              : options.azureOpenAIApiDeploymentName || modelName,
+          },
+        });
+        clientOptions.baseURLIsUserProvided = true;
+      }
+    }
+    // A caller-owned Azure instance must not receive operator headers.
+    if (globalHeaders && trustedAzureURL) {
       clientOptions.headers = { ...globalHeaders };
     }
   } else {
@@ -179,15 +257,27 @@ export async function initializeOpenAI({
   const modelOptions = {
     ...(model_parameters ?? {}),
     model: modelName,
-    user: req.user?.id,
+    user: user?.id,
   };
+
+  /**
+   * Prompt-cache levers.
+   */
+  const cacheConfig = (isAzureOpenAI ? azureConfig || undefined : openAIConfig) ?? {};
 
   const finalClientOptions: OpenAIConfigOptions = {
     ...clientOptions,
+    requestIdentity: { userId: user?.id, tenantId: user?.tenantId },
     modelOptions,
+    promptCacheKeyEnabled: cacheConfig.promptCacheKey ?? allConfig?.promptCacheKey,
+    promptCacheScope: cacheConfig.promptCacheScope ?? allConfig?.promptCacheScope,
+    promptCacheRetention: cacheConfig.promptCacheRetention ?? allConfig?.promptCacheRetention,
   };
 
-  const options = getOpenAIConfig(apiKey, finalClientOptions, endpoint);
+  const options: InitializeResultBase = getOpenAIConfig(apiKey, finalClientOptions, endpoint);
+  if (clientOptions.azure) {
+    options.azureOptions = { ...clientOptions.azure };
+  }
 
   /** Set useLegacyContent for Azure serverless deployments */
   if (isServerless) {

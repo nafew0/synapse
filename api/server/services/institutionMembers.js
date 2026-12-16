@@ -460,7 +460,6 @@ async function deleteUserAccountData(user) {
     models.Action.deleteMany({ user: user._id }).exec(),
     models.Agent.deleteMany({ author: user._id }).exec(),
     models.AgentApiKey.deleteMany({ user: user._id }).exec(),
-    models.Assistant.deleteMany({ user: user._id }).exec(),
     models.Balance.deleteMany({ user: user._id }).exec(),
     models.ConversationTag.deleteMany({ user: user._id }).exec(),
     models.Conversation.deleteMany({ user: user._id }).exec(),
@@ -488,7 +487,7 @@ async function deleteUserAccountData(user) {
   await models.Group.updateMany({ memberIds: user._id }, { $pull: { memberIds: user._id } }).exec();
 }
 
-async function removeMemberWithoutTransaction(tenantId, userId, actorId) {
+async function removeMemberWithoutTransaction(tenantId, userId, _actorId) {
   const user = await models.User.findOne({ _id: userId, tenantId }).lean().exec();
   if (!user) {
     throw new HttpError(404, 'Member not found');
@@ -2081,7 +2080,7 @@ async function leaveLinkedInstitution(tenantId, userId) {
   if (isPlatformRole(user.role)) {
     throw new HttpError(403, 'Platform admins cannot be removed from tenant flows');
   }
-  const { bdrenMover } = require('~/server/services/bdrenAllowance');
+  const { bdrenMover } = require('~/server/services/bdrenMover');
   const outcome = await bdrenMover.move({
     userId: String(userId),
     from: tenantId,

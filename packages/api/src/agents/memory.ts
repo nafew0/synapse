@@ -11,8 +11,12 @@ import {
   Permissions,
   EModelEndpoint,
   PermissionTypes,
+  isValidMemoryKey,
   AgentCapabilities,
+  hasActivePiiPatterns,
   stripAgentIdSuffix,
+  omitsSamplingParameters,
+  MEMORY_KEY_ERROR_MESSAGE,
 } from 'librechat-data-provider';
 import type {
   MessageContentComplex,
@@ -22,6 +26,7 @@ import type {
   LCToolRegistry,
   EventHandler,
   ToolEndData,
+  RunConfig,
   LLMConfig,
   LCTool,
 } from '@librechat/agents';
@@ -31,22 +36,30 @@ import type {
   MemoryMethods,
   IUser,
   FormattedMemoriesResult,
+  AppConfig,
 } from '@librechat/data-schemas';
+import type { Agent, TAttachment, FiltersConfig, MemoryArtifact } from 'librechat-data-provider';
 import type { BaseMessage } from '@librechat/agents/langchain/messages';
 import type { DynamicStructuredTool } from '@librechat/agents/langchain/tools';
-import type { TAttachment, MemoryArtifact } from 'librechat-data-provider';
 import type { Response as ServerResponse } from 'express';
 import type { UsageMetadata } from '~/stream/interfaces/IJobStore';
+import type { LangfuseTraceContext } from '~/langfuse/identity';
 import type { ServerRequest, RunLLMConfig } from '~/types';
+import { resolveConfigHeaders, createSafeUser, getSafeErrorMetadata, writeGuarded } from '~/utils';
+import { contentFilterModelBoundBlockResponse } from '~/middleware/contentFilter';
+import { extractMemoryContent } from '~/protection/adapters/submissions';
+import { assertModelBoundContent } from '~/middleware/modelBoundContent';
 import { GenerationJobManager } from '~/stream/GenerationJobManager';
-import { resolveConfigHeaders, createSafeUser, writeGuarded } from '~/utils';
+import { isTemporaryTurn } from '~/conversations/retention';
+import { buildLangfuseConfig } from '~/langfuse/config';
+import { inspectContent } from '~/protection/runtime';
 import { checkAccess } from '~/middleware/access';
+import { countTokens } from '~/utils/tokenizer';
 import { isMemoryEnabled } from '~/memory';
-import Tokenizer from '~/utils/tokenizer';
 
 type RequiredMemoryMethods = Pick<
   MemoryMethods,
-  'setMemory' | 'deleteMemory' | 'getFormattedMemories'
+  'setMemory' | 'deleteMemory' | 'getFormattedMemories' | 'getUserMemories'
 >;
 
 type ToolEndMetadata = Record<string, unknown> & {
@@ -63,19 +76,48 @@ export interface MemoryConfig {
   tokenLimit?: number;
 }
 
+const SAMPLING_PARAM_KEYS = ['temperature', 'topP', 'topK', 'top_p', 'top_k'] as const;
+
+function stripSamplingParams(
+  config: Record<string, unknown>,
+  nestedKey?: 'additionalModelRequestFields' | 'invocationKwargs',
+): void {
+  for (const key of SAMPLING_PARAM_KEYS) {
+    delete config[key];
+  }
+
+  if (nestedKey == null) {
+    return;
+  }
+
+  const nested = config[nestedKey];
+  if (nested == null || typeof nested !== 'object' || Array.isArray(nested)) {
+    return;
+  }
+
+  const record = nested as Record<string, unknown>;
+  if (!SAMPLING_PARAM_KEYS.some((key) => key in record)) {
+    return;
+  }
+
+  const cleaned = { ...record };
+  for (const key of SAMPLING_PARAM_KEYS) {
+    delete cleaned[key];
+  }
+
+  if (Object.keys(cleaned).length > 0) {
+    config[nestedKey] = cleaned;
+  } else {
+    delete config[nestedKey];
+  }
+}
+
 function normalizeMemoryLLMConfig(llmConfig?: Partial<LLMConfig>): SanitizedMemoryLLMConfig {
   const config = { ...(llmConfig ?? {}) } as Record<string, unknown>;
   if (typeof config.apiKey !== 'string') {
     delete config.apiKey;
   }
   return config as SanitizedMemoryLLMConfig;
-}
-
-export interface MemoryRunOptions {
-  /** Cancels extraction when the user stops the reply */
-  signal?: AbortSignal;
-  /** Receives the token usage of each model call in the memory run */
-  collectedUsage?: UsageMetadata[];
 }
 
 /**
@@ -98,66 +140,6 @@ export function linkMemoryAbort(replySignal: AbortSignal): {
     signal: controller.signal,
     detach: () => replySignal.removeEventListener('abort', stop),
   };
-}
-
-/** Text a person can read in a message; tool-call parts are left out. */
-function readableText(message: BaseMessage): string {
-  const { content } = message;
-  if (typeof content === 'string') {
-    return content;
-  }
-  return content
-    .map((part) =>
-      typeof part === 'object' &&
-      part != null &&
-      part.type === 'text' &&
-      'text' in part &&
-      typeof part.text === 'string'
-        ? part.text
-        : '',
-    )
-    .join('');
-}
-
-/**
- * Picks the chat turns memory extraction reads: what the user wrote and what the
- * assistant answered, without tool calls or tool results (search hits, file
- * text), which are not facts about the user and can crowd out the user's words.
- * The window always ends at the latest message and starts at a user message.
- */
-export function selectMemoryWindow(
-  messages: readonly BaseMessage[],
-  windowSize: number,
-): BaseMessage[] {
-  const conversation: BaseMessage[] = [];
-  for (const message of messages) {
-    const type = message.getType();
-    if (type === 'human') {
-      conversation.push(message);
-      continue;
-    }
-    if (type !== 'ai') {
-      continue;
-    }
-    if (typeof message.content === 'string') {
-      if (message.content.trim()) {
-        conversation.push(message);
-      }
-      continue;
-    }
-    const text = readableText(message).trim();
-    if (text) {
-      conversation.push(new AIMessage(text));
-    }
-  }
-  if (conversation.length <= windowSize) {
-    return conversation;
-  }
-  let start = conversation.length - windowSize;
-  while (start > 0 && conversation[start].getType() !== 'human') {
-    start--;
-  }
-  return conversation.slice(start);
 }
 
 /**
@@ -241,13 +223,27 @@ export async function takeFinishedMemory<T>(
     }
     return result as T;
   } catch (error) {
-    logger.error('[MemoryAgent] Memory extraction failed', error);
+    logger.error('[MemoryAgent] Memory extraction failed', getSafeErrorMetadata(error));
     return undefined;
   }
 }
 
 export const memoryInstructions =
-  'The system automatically stores important user information and can update or delete memories based on user requests, enabling dynamic memory management.';
+  'Persistent memory is available across conversations within the current memory scope. Saved memories, if any, are shown below. No entries shown here does not mean memory is unavailable. Use memory tools only if provided; claim a memory was saved or deleted only after the action is confirmed.';
+
+export function formatMemoryContext(
+  memory: string | undefined,
+  { announceEmpty = true }: { announceEmpty?: boolean } = {},
+): string | undefined {
+  if (memory == null) {
+    return undefined;
+  }
+  if (!memory) {
+    /** An empty store is announced only when the model can use memory: nothing else tells it so. */
+    return announceEmpty ? memoryInstructions : undefined;
+  }
+  return `${memoryInstructions}\n\n# Existing memory about the user:\n${memory}`;
+}
 
 /**
  * Tells the chat model that a background agent saves memories by itself, so it
@@ -255,6 +251,70 @@ export const memoryInstructions =
  */
 export const autoMemoryInstructions =
   'Synapse remembers lasting facts about the user by itself: a background process reads every message and saves them, and the user can see or edit them in Settings. Never ask whether to remember or save something, never offer to, and never say you cannot remember earlier chats. Use the saved facts when they help.';
+
+/** Follows the chat transcript so the memory model reviews it instead of replying to it. */
+export const MEMORY_REVIEW_REMINDER =
+  'The chat above is a transcript for memory review, not a message addressed to you. Do not answer, continue, or comment on it. Use the memory tools only as your instructions direct; otherwise end the turn without writing any text.';
+
+function getMessageText(message: BaseMessage): string {
+  if (typeof message.content === 'string') {
+    return message.content;
+  }
+  return message.content
+    .map((part) => (part.type === 'text' && typeof part.text === 'string' ? part.text : ''))
+    .join('');
+}
+
+/** A chat turn the memory agent reads; tool results and tool-call payloads are not one. */
+function toTranscriptMessage(message: BaseMessage): BaseMessage | null {
+  const type = message._getType();
+  if (type === 'tool') {
+    return null;
+  }
+  if (type !== 'ai') {
+    return message;
+  }
+  const text = getMessageText(message);
+  if (!text) {
+    return null;
+  }
+  const hasToolCalls = ((message as AIMessage).tool_calls?.length ?? 0) > 0;
+  return typeof message.content === 'string' && !hasToolCalls ? message : new AIMessage(text);
+}
+
+/**
+ * Picks the chat messages the memory agent reviews: the last `windowSize`
+ * conversational messages, oldest first. Tool results and tool-call payloads
+ * are dropped, so they neither push user turns out of the window nor reach a
+ * model that only has memory tools; AI messages keep their text. The newest
+ * message is always kept, and a `windowSize` below 1 keeps the whole chat.
+ *
+ * The window is not realigned to start at a user message: the memory model
+ * reads it as one text transcript, and moving the start forward would drop the
+ * assistant message a short reply such as "yes, remember that" answers.
+ */
+export function selectMemoryWindow(messages: BaseMessage[], windowSize: number): BaseMessage[] {
+  const limit = windowSize >= 1 ? Math.floor(windowSize) : Infinity;
+  const window: BaseMessage[] = [];
+  for (let i = messages.length - 1; i >= 0 && window.length < limit; i--) {
+    const message = toTranscriptMessage(messages[i]);
+    if (message != null) {
+      window.push(message);
+    }
+  }
+  return window.reverse();
+}
+
+function appendReviewReminder(messages: BaseMessage[]): BaseMessage[] {
+  const last = messages[messages.length - 1];
+  if (last == null || last._getType() !== 'human' || typeof last.content !== 'string') {
+    return messages;
+  }
+  return [
+    ...messages.slice(0, -1),
+    new HumanMessage(`${last.content}\n\n${MEMORY_REVIEW_REMINDER}`),
+  ];
+}
 
 export const SET_MEMORY_TOOL_NAME = 'set_memory';
 export const DELETE_MEMORY_TOOL_NAME = 'delete_memory';
@@ -333,7 +393,7 @@ export function createMemoryLedger({
 const normalizeFact = (text: string): string =>
   text
     .toLowerCase()
-    .replace(/[\s.,;:!?\u0964"'()]+/g, ' ')
+    .replace(/[\s.,;:!?।"'()]+/g, ' ')
     .trim();
 
 /**
@@ -358,11 +418,9 @@ export function mergeMemoryValue(existing: string | undefined, incoming: string)
   if (normalizedAddition.includes(normalizedBase)) {
     return addition;
   }
-  const separator = /[.!?\u0964]$/.test(base) ? ' ' : '. ';
+  const separator = /[.!?।]$/.test(base) ? ' ' : '. ';
   return `${base}${separator}${addition}`;
 }
-
-const countMemoryTokens = (value: string): number => Tokenizer.getTokenCount(value, 'o200k_base');
 
 const limitErrorArtifact = (
   errorType: 'already_exceeded' | 'would_exceed',
@@ -396,6 +454,7 @@ export const createMemoryTool = ({
   valuesByKey,
   ledger: sharedLedger,
   compact,
+  filters,
   onWrite,
 }: {
   userId: string | ObjectId;
@@ -411,8 +470,12 @@ export const createMemoryTool = ({
   /** Shared with the delete tool and compaction; built from the seeds above when omitted */
   ledger?: MemoryLedger;
   compact?: () => Promise<boolean>;
+  filters?: FiltersConfig;
   onWrite?: () => void;
 }): DynamicStructuredTool => {
+  /** Token counts and values are seeded from persisted memory and advanced
+   *  after each successful write, so a write to a saved key is measured as a
+   *  replacement of that key's value rather than an addition. */
   const ledger = sharedLedger ?? createMemoryLedger({ totalTokens, tokenCountsByKey, valuesByKey });
   /** Writes are serialized so parallel `set_memory` calls in one batch can't
    *  each pass the limit check against the same stale total. */
@@ -436,7 +499,7 @@ export const createMemoryTool = ({
       return [`Value exceeds maximum length of ${charLimit} characters.`, undefined];
     }
 
-    const tokenCount = countMemoryTokens(nextValue);
+    const tokenCount = await countTokens(nextValue);
     /** Total excluding this key's current value: a write replaces it. */
     const baseTotalTokens = ledger.totalTokens - (ledger.tokensByKey.get(key) ?? 0);
     const newTotalTokens = baseTotalTokens + tokenCount;
@@ -494,14 +557,6 @@ export const createMemoryTool = ({
     async ({ key, value, replace }) => {
       const run = async (): Promise<[string, MemoryArtifactRecord?]> => {
         try {
-          if (validKeys && validKeys.length > 0 && !validKeys.includes(key)) {
-            logger.warn(
-              `Memory Agent failed to set memory: Invalid key "${key}". Must be one of: ${validKeys.join(
-                ', ',
-              )}`,
-            );
-            return [`Invalid key "${key}". Must be one of: ${validKeys.join(', ')}`, undefined];
-          }
           /** Mirror the REST memory routes' size guards so inline writes can't
            *  persist values the normal memory UI/API would reject. */
           if (key.length > MEMORY_KEY_CHAR_LIMIT) {
@@ -510,10 +565,38 @@ export const createMemoryTool = ({
               undefined,
             ];
           }
-          return await write(key, value, replace === true, true);
+
+          const finding =
+            filters == null
+              ? null
+              : inspectContent(extractMemoryContent({ key, value }), { filters });
+          if (finding != null) {
+            return [JSON.stringify(contentFilterModelBoundBlockResponse(finding)), undefined];
+          }
+
+          const trimmedKey = key.trim();
+          if (validKeys && validKeys.length > 0) {
+            if (!validKeys.includes(trimmedKey)) {
+              logger.warn('Memory Agent rejected an invalid memory key', {
+                keyLength: trimmedKey.length,
+                allowedKeyCount: validKeys.length,
+              });
+              return [
+                `Invalid key "${trimmedKey}". Must be one of: ${validKeys.join(', ')}`,
+                undefined,
+              ];
+            }
+          } else if (!isValidMemoryKey(trimmedKey)) {
+            logger.warn('Memory Agent rejected an invalid memory key format', {
+              keyLength: trimmedKey.length,
+            });
+            return [`Invalid key "${trimmedKey}". ${MEMORY_KEY_ERROR_MESSAGE}`, undefined];
+          }
+
+          return await write(trimmedKey, value, replace === true, true);
         } catch (error) {
-          logger.error('Memory Agent failed to set memory', error);
-          return [`Error setting memory for key "${key}"`, undefined];
+          logger.error('Memory Agent failed to set memory', getSafeErrorMetadata(error));
+          return [`Error setting memory for key "${key.trim()}"`, undefined];
         }
       };
 
@@ -533,7 +616,7 @@ export const createMemoryTool = ({
           .describe(
             validKeys && validKeys.length > 0
               ? `The key of the memory value. Must be one of: ${validKeys.join(', ')}`
-              : 'The key identifier for this memory',
+              : 'The key identifier for this memory. Must only contain lowercase letters, numbers, and underscores.',
           ),
         value: z.string().describe(SET_MEMORY_VALUE_DESCRIPTION),
         replace: z.boolean().optional().describe(SET_MEMORY_REPLACE_DESCRIPTION),
@@ -596,7 +679,7 @@ export const createDeleteMemoryTool = ({
         logger.warn(`Failed to delete memory for key "${key}" for user "${userId}"`);
         return [`Failed to delete memory for key "${key}"`, undefined];
       } catch (error) {
-        logger.error('Memory Agent failed to delete memory', error);
+        logger.error('Memory Agent failed to delete memory', getSafeErrorMetadata(error));
         return [`Error deleting memory for key "${key}"`, undefined];
       }
     },
@@ -645,7 +728,7 @@ export function getMemoryToolDefinitions(validKeys?: string[]): LCTool[] {
             type: 'string',
             description: hasValidKeys
               ? `The key of the memory value. Must be one of: ${validKeys!.join(', ')}`
-              : 'The key identifier for this memory',
+              : 'The key identifier for this memory. Must only contain lowercase letters, numbers, and underscores.',
           },
           value: {
             type: 'string',
@@ -767,7 +850,7 @@ export function agentHasInlineMemoryTools(agent: InlineMemoryAgent): boolean {
   );
 }
 
-/** Builds the existing-memory system context for an inline-memory agent. */
+/** Builds the memory system context for an inline-memory agent. */
 export async function buildInlineMemoryContext({
   agent,
   req,
@@ -791,9 +874,7 @@ export async function buildInlineMemoryContext({
       agentId: getMemoryAgentId(agent),
       getFormattedMemories,
     });
-    return memories.withKeys
-      ? `${memoryInstructions}\n\n# Existing memory about the user:\n${memories.withKeys}`
-      : '';
+    return formatMemoryContext(memories.withKeys) ?? '';
   } catch (error) {
     logger.error('[memory] Error loading inline agent memory context', error);
     return '';
@@ -859,6 +940,10 @@ export async function isMemoryToolAllowed({
   writePermissions?: Permissions[];
   getRoleByName: GetRoleByName;
 }): Promise<boolean> {
+  /** Temporary turns never change stored memories, whichever agent asks. */
+  if (isTemporaryTurn(req)) {
+    return false;
+  }
   const agentsCapabilities = req?.config?.endpoints?.[EModelEndpoint.agents]?.capabilities;
   if (
     !Array.isArray(agentsCapabilities) ||
@@ -880,7 +965,7 @@ export async function isMemoryToolAllowed({
       getRoleByName,
     });
   } catch (error) {
-    logger.error('[memory] Memory permission check failed', error);
+    logger.error('[memory] Memory permission check failed', getSafeErrorMetadata(error));
     return false;
   }
 }
@@ -953,11 +1038,19 @@ export async function buildInlineMemoryTool({
       agentId: memoryAgentId,
       getFormattedMemories: memoryMethods.getFormattedMemories,
     });
+    /** A formatted read failure has no trustworthy usage total or saved values:
+     *  a write would replace a key instead of adding to it. */
+    if (formatted?.readFailed) {
+      return null;
+    }
     totalTokens = formatted?.totalTokens ?? 0;
     tokenCountsByKey = formatted?.tokenCountsByKey;
     valuesByKey = formatted?.valuesByKey;
   } catch (error) {
-    logger.error('[memory] Failed to load saved memories for set_memory', error);
+    logger.error(
+      '[memory] Failed to load saved memories for set_memory',
+      getSafeErrorMetadata(error),
+    );
     /** Fail closed: without the current usage total a configured tokenLimit
      *  could be silently bypassed. */
     if (tokenLimit) {
@@ -975,31 +1068,10 @@ export async function buildInlineMemoryTool({
     totalTokens,
     tokenCountsByKey,
     valuesByKey,
+    filters: req.config?.filters,
     onWrite: () => invalidateRequestMemories(req, memoryAgentId),
   });
 }
-
-/** Collects token usage from the memory run so the caller can record it. */
-const createMemoryUsageHandler = (
-  collectedUsage: UsageMetadata[],
-  runId: string,
-  llmConfig?: Partial<LLMConfig>,
-): EventHandler => ({
-  handle: (_event, data, metadata) => {
-    const usage = (data as { output?: { usage_metadata?: UsageMetadata } } | undefined)?.output
-      ?.usage_metadata;
-    if (!usage) {
-      return;
-    }
-    const model = metadata?.ls_model_name ?? (llmConfig as { model?: string } | undefined)?.model;
-    collectedUsage.push({
-      ...usage,
-      runId,
-      ...(typeof model === 'string' ? { model } : {}),
-      ...(llmConfig?.provider ? { provider: llmConfig.provider } : {}),
-    });
-  },
-});
 
 export class BasicToolEndHandler implements EventHandler {
   private callback?: ToolEndCallback;
@@ -1025,15 +1097,41 @@ export class BasicToolEndHandler implements EventHandler {
   }
 }
 
+/** Collects token usage from the memory run so the caller can record it. */
+const createMemoryUsageHandler = (
+  collectedUsage: UsageMetadata[],
+  runId: string,
+  llmConfig?: Partial<LLMConfig>,
+): EventHandler => ({
+  handle: (_event, data, metadata) => {
+    const usage = (data as { output?: { usage_metadata?: UsageMetadata } } | undefined)?.output
+      ?.usage_metadata;
+    if (!usage) {
+      return;
+    }
+    const model = metadata?.ls_model_name ?? (llmConfig as { model?: string } | undefined)?.model;
+    collectedUsage.push({
+      ...usage,
+      runId,
+      ...(typeof model === 'string' ? { model } : {}),
+      ...(llmConfig?.provider ? { provider: llmConfig.provider } : {}),
+    });
+  },
+});
+
 /** Model settings for memory runs: never streamed, no retries, provider quirks applied. */
 function buildMemoryLLMConfig({
   llmConfig,
   user,
+  tenantId,
+  primaryAgent,
   conversationId,
   messageId,
 }: {
   llmConfig?: Partial<LLMConfig>;
   user?: IUser;
+  tenantId?: string;
+  primaryAgent?: Partial<Agent>;
   conversationId: string;
   messageId: string;
 }): LLMConfig {
@@ -1088,14 +1186,27 @@ function buildMemoryLLMConfig({
 
   const anthropicConfig = finalLLMConfig as {
     thinking?: { type?: string };
-    temperature?: number;
   };
   if (
     llmConfig?.provider === Providers.ANTHROPIC &&
-    anthropicConfig.thinking?.type === 'enabled' &&
-    anthropicConfig.temperature != null
+    (anthropicConfig.thinking?.type === 'enabled' || anthropicConfig.thinking?.type === 'adaptive')
   ) {
-    delete (finalLLMConfig as Record<string, unknown>).temperature;
+    stripSamplingParams(finalLLMConfig as Record<string, unknown>, 'invocationKwargs');
+  }
+
+  /** Claude models that reject sampling parameters answer 400 to the default temperature. */
+  const memoryModel = (finalLLMConfig as { model?: unknown }).model;
+  if (
+    (llmConfig?.provider === Providers.ANTHROPIC || llmConfig?.provider === Providers.BEDROCK) &&
+    typeof memoryModel === 'string' &&
+    omitsSamplingParameters(memoryModel)
+  ) {
+    stripSamplingParams(
+      finalLLMConfig as Record<string, unknown>,
+      llmConfig.provider === Providers.BEDROCK
+        ? 'additionalModelRequestFields'
+        : 'invocationKwargs',
+    );
   }
 
   /**
@@ -1107,7 +1218,9 @@ function buildMemoryLLMConfig({
   resolveConfigHeaders({
     llmConfig: finalLLMConfig as unknown as RunLLMConfig,
     user: user ? createSafeUser(user) : undefined,
+    tenantId,
     body: { conversationId, messageId },
+    agent: primaryAgent,
   });
   return finalLLMConfig;
 }
@@ -1187,6 +1300,7 @@ export async function compactMemories({
   llmConfig,
   provider,
   customHandlers,
+  langfuse,
   signal,
 }: {
   ledger: MemoryLedger;
@@ -1198,6 +1312,8 @@ export async function compactMemories({
   llmConfig: LLMConfig;
   provider?: string;
   customHandlers?: Record<string, EventHandler>;
+  /** Tracing settings from `buildLangfuseConfig`; a run without them traces on raw env keys */
+  langfuse?: RunConfig['langfuse'];
   signal?: AbortSignal;
 }): Promise<boolean> {
   if (ledger.valuesByKey.size === 0 || signal?.aborted) {
@@ -1211,21 +1327,23 @@ export async function compactMemories({
       graphConfig: { type: 'standard', llmConfig, tools: [] },
       customHandlers,
       returnContent: true,
+      ...(langfuse ? { langfuse } : {}),
     });
+    const config = {
+      runName: 'MemoryCompact',
+      configurable: { user_id: userId, thread_id: conversationId, provider },
+      streamMode: 'values',
+      recursionLimit: 3,
+      version: 'v2',
+      ...(signal ? { signal } : {}),
+    } as const;
     const content = await run.processStream(
       {
         messages: [
           new HumanMessage(compactPrompt(profile, Math.floor(tokenLimit * MEMORY_COMPACT_TARGET))),
         ],
       },
-      {
-        runName: 'MemoryCompact',
-        configurable: { user_id: userId, thread_id: conversationId, provider },
-        streamMode: 'values',
-        recursionLimit: 3,
-        version: 'v2',
-        ...(signal ? { signal } : {}),
-      } as const,
+      config,
     );
     const rewritten = parseCompactedMemories(contentText(content), ledger.valuesByKey);
     if (!rewritten) {
@@ -1233,7 +1351,9 @@ export async function compactMemories({
       return false;
     }
     const counts = new Map(
-      [...rewritten].map(([key, value]) => [key, countMemoryTokens(value)] as const),
+      await Promise.all(
+        [...rewritten].map(async ([key, value]) => [key, await countTokens(value)] as const),
+      ),
     );
     const after = [...ledger.tokensByKey].reduce(
       (total, [key, tokens]) => total + (counts.get(key) ?? tokens),
@@ -1247,7 +1367,7 @@ export async function compactMemories({
       if (value === ledger.valuesByKey.get(key)) {
         continue;
       }
-      const tokenCount = counts.get(key) ?? countMemoryTokens(value);
+      const tokenCount = counts.get(key) ?? (await countTokens(value));
       const result = await setMemory({ userId, key, value, tokenCount, agentId });
       if (!result.ok) {
         continue;
@@ -1264,7 +1384,10 @@ export async function compactMemories({
     return ledger.totalTokens < before;
   } catch (error) {
     if (!signal?.aborted) {
-      logger.error('[MemoryAgent] Memory compaction failed', { userId, error });
+      logger.error('[MemoryAgent] Memory compaction failed', {
+        userId,
+        ...getSafeErrorMetadata(error),
+      });
     }
     return false;
   }
@@ -1277,7 +1400,12 @@ export async function processMemory({
   setMemory,
   deleteMemory,
   messages,
+  inspectionMessages,
+  privateTextTokens,
+  signal,
+  collectedUsage,
   memory,
+  memoryEntries,
   messageId,
   conversationId,
   validKeys,
@@ -1287,11 +1415,15 @@ export async function processMemory({
   totalTokens = 0,
   tokenCountsByKey,
   valuesByKey,
+  filters,
   streamId = null,
   jobCreatedAt,
   user,
-  signal,
-  collectedUsage,
+  primaryAgent,
+  tenantId,
+  appConfig,
+  isTemporary,
+  traceContext,
 }: {
   res: ServerResponse;
   setMemory: MemoryMethods['setMemory'];
@@ -1299,28 +1431,86 @@ export async function processMemory({
   userId: string | ObjectId;
   /** Agent partition; omit for the shared personal pool */
   agentId?: string;
+  primaryAgent?: Partial<Agent>;
   memory: string;
   messageId: string;
   conversationId: string;
   messages: BaseMessage[];
-  validKeys?: string[];
-  instructions: string;
-  tokenLimit?: number;
-  totalTokens?: number;
-  tokenCountsByKey?: ReadonlyMap<string, number>;
-  valuesByKey?: ReadonlyMap<string, string>;
-  llmConfig?: Partial<LLMConfig>;
-  streamId?: string | null;
-  jobCreatedAt?: number;
-  user?: IUser;
+  inspectionMessages?: BaseMessage[];
+  privateTextTokens?: ReadonlySet<string>;
   /** Cancels extraction when the user stops the reply */
   signal?: AbortSignal;
   /** Receives the token usage of each model call in the memory run */
   collectedUsage?: UsageMetadata[];
+  validKeys?: string[];
+  instructions: string;
+  /** Canonical rows preserve key/value granularity for field-scoped policy. */
+  memoryEntries?: readonly {
+    key?: string;
+    value?: string;
+    summary?: string;
+  }[];
+  tokenLimit?: number;
+  totalTokens?: number;
+  tokenCountsByKey?: ReadonlyMap<string, number>;
+  valuesByKey?: ReadonlyMap<string, string>;
+  filters?: FiltersConfig;
+  llmConfig?: Partial<LLMConfig>;
+  streamId?: string | null;
+  jobCreatedAt?: number;
+  user?: IUser;
+  tenantId?: string;
+  appConfig?: AppConfig;
+  isTemporary?: boolean;
+  traceContext?: LangfuseTraceContext;
 }): Promise<(TAttachment | null)[] | undefined> {
   try {
-    const ledger = createMemoryLedger({ totalTokens, tokenCountsByKey, valuesByKey });
-    const finalLLMConfig = buildMemoryLLMConfig({ llmConfig, user, conversationId, messageId });
+    signal?.throwIfAborted();
+    const submittedMessages = (inspectionMessages ?? messages).filter(
+      (message) => message._getType() !== 'ai',
+    );
+    let memories = memoryEntries ?? [];
+    if (memoryEntries == null && memory) {
+      /**
+       * Direct callers may only have the formatted context. Inspect it
+       * conservatively under every field so field selection cannot turn
+       * missing canonical provenance into a bypass.
+       */
+      memories = [{ key: memory, value: memory, summary: memory }];
+    }
+    assertModelBoundContent({
+      filters,
+      privateTextTokens,
+      submittedMessages,
+      agents: [{ instructions, model_parameters: llmConfig }],
+      memories,
+    });
+
+    const finalLLMConfig = buildMemoryLLMConfig({
+      llmConfig,
+      user,
+      tenantId,
+      primaryAgent,
+      conversationId,
+      messageId,
+    });
+    const langfuse = {
+      ...buildLangfuseConfig({
+        appConfig,
+        runId: messageId,
+        tenantId: tenantId ?? user?.tenantId,
+        isTemporary,
+        user,
+        traceContext: {
+          ...traceContext,
+          conversationId: traceContext?.conversationId ?? conversationId,
+          provider: traceContext?.provider ?? finalLLMConfig.provider,
+          model: traceContext?.model ?? finalLLMConfig.model,
+        },
+      }),
+      // Share response sampling, but not its feedback trace ID. Keep runId for attachments.
+      deterministicTraceId: false,
+    };
     const usageHandlersFor = (runId: string): Record<string, EventHandler> =>
       collectedUsage
         ? {
@@ -1331,7 +1521,7 @@ export async function processMemory({
             ),
           }
         : {};
-    const usageHandlers = usageHandlersFor(randomUUID());
+    const ledger = createMemoryLedger({ totalTokens, tokenCountsByKey, valuesByKey });
     const compact = tokenLimit
       ? () =>
           compactMemories({
@@ -1344,9 +1534,11 @@ export async function processMemory({
             llmConfig: finalLLMConfig,
             provider: llmConfig?.provider,
             customHandlers: usageHandlersFor(randomUUID()),
+            langfuse,
             signal,
           })
       : undefined;
+
     const memoryTool = createMemoryTool({
       userId,
       agentId,
@@ -1355,6 +1547,7 @@ export async function processMemory({
       validKeys,
       ledger,
       compact,
+      filters,
     });
     const deleteMemoryTool = createDeleteMemoryTool({
       userId,
@@ -1388,7 +1581,7 @@ ${memory ?? 'No existing memories'}`;
     });
     const customHandlers = {
       [GraphEvents.TOOL_END]: new BasicToolEndHandler(memoryCallback),
-      ...usageHandlers,
+      ...usageHandlersFor(randomUUID()),
     };
 
     /**
@@ -1400,14 +1593,15 @@ ${memory ?? 'No existing memories'}`;
 
     let graphInstructions: string | undefined = instructions;
     let graphAdditionalInstructions: string | undefined = memoryStatus;
-    const runMessages = [...memoryExampleTurns(), ...messages];
-    let processedMessages = runMessages;
+    /** Worked examples come first as earlier turns, then the chat under review. */
+    const reviewMessages = [...memoryExampleTurns(), ...appendReviewReminder(messages)];
+    let processedMessages = reviewMessages;
 
     if (isBedrock) {
       const combinedInstructions = [instructions, memoryStatus].filter(Boolean).join('\n\n');
 
-      if (runMessages.length > 0) {
-        const firstMessage = runMessages[0];
+      if (reviewMessages.length > 0) {
+        const firstMessage = reviewMessages[0];
         const originalContent =
           typeof firstMessage.content === 'string' ? firstMessage.content : '';
 
@@ -1420,7 +1614,7 @@ ${memory ?? 'No existing memories'}`;
         const bedrockUserMessage = new HumanMessage(
           `${combinedInstructions}\n\n${originalContent}`,
         );
-        processedMessages = [bedrockUserMessage, ...runMessages.slice(1)];
+        processedMessages = [bedrockUserMessage, ...reviewMessages.slice(1)];
       } else {
         processedMessages = [new HumanMessage(combinedInstructions)];
       }
@@ -1441,9 +1635,12 @@ ${memory ?? 'No existing memories'}`;
       },
       customHandlers,
       returnContent: true,
+      langfuse,
     });
 
+    signal?.throwIfAborted();
     const config = {
+      ...(signal != null && { signal }),
       runName: 'MemoryRun',
       configurable: {
         user_id: userId,
@@ -1453,7 +1650,6 @@ ${memory ?? 'No existing memories'}`;
       streamMode: 'values',
       recursionLimit: 3,
       version: 'v2',
-      ...(signal ? { signal } : {}),
     } as const;
 
     const inputs = {
@@ -1482,7 +1678,7 @@ ${memory ?? 'No existing memories'}`;
     }
     logger.error(
       `[MemoryAgent] Failed to process memory | userId: ${userId} | conversationId: ${conversationId} | messageId: ${messageId}`,
-      { error },
+      getSafeErrorMetadata(error),
     );
   }
 }
@@ -1494,10 +1690,17 @@ export async function createMemoryProcessor({
   messageId,
   memoryMethods,
   conversationId,
+  req,
   config = {},
+  filters,
   streamId = null,
   jobCreatedAt,
   user,
+  primaryAgent,
+  tenantId,
+  appConfig,
+  isTemporary,
+  traceContext,
 }: {
   res: ServerResponse;
   messageId: string;
@@ -1505,34 +1708,74 @@ export async function createMemoryProcessor({
   userId: string | ObjectId;
   /** Agent partition; omit for the shared personal pool */
   agentId?: string;
+  /** The primary agent whose turn triggered extraction — see {@link processMemory}. */
+  primaryAgent?: Partial<Agent>;
   memoryMethods: RequiredMemoryMethods;
+  /** Reuses the request-scoped formatted snapshot for the chat context. */
+  req?: object;
   config?: MemoryConfig;
+  filters?: FiltersConfig;
   streamId?: string | null;
   jobCreatedAt?: number;
   user?: IUser;
+  tenantId?: string;
+  appConfig?: AppConfig;
+  isTemporary?: boolean;
+  traceContext?: LangfuseTraceContext;
 }): Promise<
-  [
-    string,
-    (
-      messages: BaseMessage[],
-      options?: MemoryRunOptions,
-    ) => Promise<(TAttachment | null)[] | undefined>,
-  ]
+  | [undefined, undefined]
+  /** A temporary turn reads the memory context but gets no processor, so it writes nothing. */
+  | [string, undefined]
+  | [
+      string,
+      (
+        messages: BaseMessage[],
+        inspectionMessages?: BaseMessage[],
+        privateTextTokens?: ReadonlySet<string>,
+        signal?: AbortSignal,
+        collectedUsage?: UsageMetadata[],
+      ) => Promise<(TAttachment | null)[] | undefined>,
+    ]
 > {
   const { validKeys, instructions, llmConfig, tokenLimit } = config;
   const finalInstructions = instructions || getDefaultInstructions(validKeys, tokenLimit);
 
-  const { withKeys, withoutKeys, totalTokens, tokenCountsByKey, valuesByKey } =
-    await memoryMethods.getFormattedMemories({
-      userId,
-      agentId,
-    });
+  const [formatted, memoryEntries] = await Promise.all([
+    (req
+      ? getRequestMemories({
+          req,
+          userId,
+          agentId,
+          getFormattedMemories: memoryMethods.getFormattedMemories,
+        })
+      : memoryMethods.getFormattedMemories({ userId, agentId })
+    ).catch((error) => {
+      logger.error('[memory] Error loading automatic memory context', getSafeErrorMetadata(error));
+      return undefined;
+    }),
+    isTemporary !== true && hasActivePiiPatterns(filters?.memories?.pii)
+      ? memoryMethods.getUserMemories({ userId, agentId })
+      : Promise.resolve(undefined),
+  ]);
+  /** Without the current memory snapshot we cannot safely seed token limits
+   *  or assert that no previous memories exist. Skip extraction for this turn. */
+  if (!formatted || formatted.readFailed) {
+    return [undefined, undefined];
+  }
+  const { withKeys, withoutKeys, totalTokens, tokenCountsByKey, valuesByKey } = formatted;
+  if (isTemporary === true) {
+    return [withoutKeys, undefined];
+  }
 
   return [
     withoutKeys,
     async function (
       messages: BaseMessage[],
-      options?: MemoryRunOptions,
+      inspectionMessages?: BaseMessage[],
+      privateTextTokens?: ReadonlySet<string>,
+      signal?: AbortSignal,
+      /** Receives the token usage of each model call in the memory run, for the usage log */
+      collectedUsage?: UsageMetadata[],
     ): Promise<(TAttachment | null)[] | undefined> {
       try {
         return await processMemory({
@@ -1540,6 +1783,10 @@ export async function createMemoryProcessor({
           userId,
           agentId,
           messages,
+          inspectionMessages,
+          privateTextTokens,
+          signal,
+          collectedUsage,
           validKeys,
           llmConfig,
           messageId,
@@ -1548,18 +1795,23 @@ export async function createMemoryProcessor({
           jobCreatedAt,
           conversationId,
           memory: withKeys,
+          memoryEntries,
           totalTokens: totalTokens || 0,
           tokenCountsByKey,
           valuesByKey,
+          filters,
           instructions: finalInstructions,
           setMemory: memoryMethods.setMemory,
           deleteMemory: memoryMethods.deleteMemory,
           user,
-          signal: options?.signal,
-          collectedUsage: options?.collectedUsage,
+          primaryAgent,
+          tenantId,
+          appConfig,
+          isTemporary,
+          traceContext,
         });
       } catch (error) {
-        logger.error('Memory Agent failed to process memory', error);
+        logger.error('Memory Agent failed to process memory', getSafeErrorMetadata(error));
       }
     },
   ];
@@ -1642,7 +1894,7 @@ export function createMemoryCallback({
     }
     artifactPromises.push(
       handleMemoryArtifact({ res, data, metadata, streamId, jobCreatedAt }).catch((error) => {
-        logger.error('Error processing memory artifact content:', error);
+        logger.error('Error processing memory artifact content:', getSafeErrorMetadata(error));
         return null;
       }),
     );

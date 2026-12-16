@@ -2,10 +2,14 @@ const mockGetMultiplier = jest.fn(() => 1);
 const mockGetCacheMultiplier = jest.fn(() => 1);
 
 jest.mock('~/models', () => ({
+  initializeMessageBudget: jest.fn(),
+  initializeChannelStorageConfig: jest.fn(),
   getMultiplier: (...args) => mockGetMultiplier(...args),
   getCacheMultiplier: (...args) => mockGetCacheMultiplier(...args),
 }));
 
+/* The quota services build the model registry at import; these tests record no credits. */
+jest.mock('~/db/models', () => ({}));
 jest.mock('@librechat/data-schemas', () => ({
   logger: { debug: jest.fn(), error: jest.fn(), warn: jest.fn(), info: jest.fn() },
 }));

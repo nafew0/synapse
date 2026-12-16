@@ -1,4 +1,4 @@
-import { isImageOutputModel, validateVisionModel } from '../src/config';
+import { isImageOutputModel } from '../src/config';
 
 describe('isImageOutputModel', () => {
   it.each([
@@ -20,11 +20,5 @@ describe('isImageOutputModel', () => {
     expect(isImageOutputModel(undefined)).toBe(false);
     expect(isImageOutputModel(null)).toBe(false);
     expect(isImageOutputModel('')).toBe(false);
-  });
-
-  it('is independent of vision input — an image model still reads images', () => {
-    const model = 'google/gemini-3.1-flash-image';
-    expect(isImageOutputModel(model)).toBe(true);
-    expect(validateVisionModel({ model })).toBe(true);
   });
 });

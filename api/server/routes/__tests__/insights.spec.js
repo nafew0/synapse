@@ -3,21 +3,34 @@ const request = require('supertest');
 
 const mockCreateInsightsAccessHandler = jest.fn(() => (_req, res) => res.json({ access: true }));
 const mockCreateInsightsHandler = jest.fn(() => (_req, res) => res.json({ summary: {} }));
-const mockGrantedCapabilities = new Set(['access:admin', 'read:insights']);
-const mockGetInsights = jest.fn();
-let mockUser = { id: 'admin-id', role: 'ADMIN' };
+const mockCreateConversationsHandler = jest.fn(
+  () => (_req, res) => res.json({ conversations: [] }),
+);
+const mockResolveAccess = jest.fn();
+let mockResolverCreateCount = 0;
+let mockAccessHandlerDeps;
+let mockDashboardHandlerDeps;
+let mockConversationsHandlerDeps;
+let mockUser = { id: 'user-id', role: 'USER' };
 
 jest.mock('@librechat/api', () => ({
-  createInsightsAccessHandler: (...args) => mockCreateInsightsAccessHandler(...args),
-  createInsightsHandler: (...args) => mockCreateInsightsHandler(...args),
-  isEnabled: (value) => value === 'true',
-}));
-
-jest.mock('@librechat/data-schemas', () => ({
-  SystemCapabilities: {
-    ACCESS_ADMIN: 'access:admin',
-    READ_INSIGHTS: 'read:insights',
+  createInsightsAccessHandler: (...args) => {
+    [mockAccessHandlerDeps] = args;
+    return mockCreateInsightsAccessHandler(...args);
   },
+  createInsightsAccessResolver: () => {
+    mockResolverCreateCount += 1;
+    return mockResolveAccess;
+  },
+  createInsightsHandler: (...args) => {
+    [mockDashboardHandlerDeps] = args;
+    return mockCreateInsightsHandler(...args);
+  },
+  createInsightsConversationsHandler: (...args) => {
+    [mockConversationsHandlerDeps] = args;
+    return mockCreateConversationsHandler(...args);
+  },
+  isEnabled: (value) => value === 'true',
 }));
 
 jest.mock('~/server/middleware', () => ({
@@ -25,69 +38,59 @@ jest.mock('~/server/middleware', () => ({
     req.user = mockUser;
     next();
   },
-  checkAdmin: (req, res, next) => {
-    if (req.user.role !== 'ADMIN') {
-      return res.status(403).json({ message: 'Forbidden' });
-    }
-    next();
-  },
-}));
-
-jest.mock('~/server/middleware/roles/capabilities', () => ({
-  requireCapability: (capability) => (_req, res, next) => {
-    if (!mockGrantedCapabilities.has(capability)) {
-      return res.status(403).json({ message: 'Forbidden' });
-    }
+  configMiddleware: (req, _res, next) => {
+    req.config = { interfaceConfig: {} };
     next();
   },
 }));
 
 jest.mock('~/models', () => ({
-  getInsights: (...args) => mockGetInsights(...args),
+  findAccessibleResources: jest.fn(),
+  getAgents: jest.fn(),
+  getInsights: jest.fn(),
+  getInsightsConversations: jest.fn(),
+  getUserPrincipals: jest.fn(),
+  hasCapabilityForPrincipals: jest.fn(),
 }));
 
 const insightsRouter = require('../insights');
 
 function createApp() {
   const app = express();
-  app.use('/api/admin/insights', insightsRouter);
+  app.use('/api/insights', insightsRouter);
   return app;
 }
 
 describe('Insights routes', () => {
   beforeEach(() => {
-    mockUser = { id: 'admin-id', role: 'ADMIN' };
-    mockGrantedCapabilities.clear();
-    mockGrantedCapabilities.add('access:admin');
-    mockGrantedCapabilities.add('read:insights');
+    mockUser = { id: 'user-id', role: 'USER' };
   });
 
-  it('requires the ADMIN role', async () => {
-    mockUser = { id: 'delegated-admin-id', role: 'DELEGATED_ADMIN' };
-
-    const response = await request(createApp()).get('/api/admin/insights');
-
-    expect(response.status).toBe(403);
-  });
-
-  it('serves the access probe and dashboard', async () => {
+  it('serves the access probe, the dashboard and the conversations for authenticated users', async () => {
     const app = createApp();
 
-    await expect(request(app).get('/api/admin/insights/access')).resolves.toMatchObject({
+    await expect(request(app).get('/api/insights/access')).resolves.toMatchObject({
       status: 200,
       body: { access: true },
     });
-    await expect(request(app).get('/api/admin/insights')).resolves.toMatchObject({
+    await expect(request(app).get('/api/insights')).resolves.toMatchObject({
       status: 200,
       body: { summary: {} },
     });
+    await expect(request(app).get('/api/insights/conversations')).resolves.toMatchObject({
+      status: 200,
+      body: { conversations: [] },
+    });
   });
 
-  it.each(['access:admin', 'read:insights'])('requires %s', async (capability) => {
-    mockGrantedCapabilities.delete(capability);
-
-    const response = await request(createApp()).get('/api/admin/insights');
-
-    expect(response.status).toBe(403);
+  it('uses one shared access resolver for every handler', () => {
+    expect(mockResolverCreateCount).toBe(1);
+    for (const deps of [
+      mockAccessHandlerDeps,
+      mockDashboardHandlerDeps,
+      mockConversationsHandlerDeps,
+    ]) {
+      expect(deps).toEqual(expect.objectContaining({ resolveAccess: mockResolveAccess }));
+    }
   });
 });

@@ -1,4 +1,3 @@
-import { TStartupConfig } from 'librechat-data-provider';
 import {
   GoogleIcon,
   FacebookIcon,
@@ -8,15 +7,21 @@ import {
   AppleIcon,
   SamlIcon,
 } from '@librechat/client';
+import type { TStartupConfig } from 'librechat-data-provider';
+import PasskeySignIn from './PasskeySignIn';
 import SocialButton from './SocialButton';
 import { useLocalize } from '~/hooks';
+import { cn } from '~/utils';
 
 function SocialLoginRender({
   startupConfig,
   immersive = false,
+  /** Passkeys sign an existing account in, so they are offered on login only. */
+  showPasskey = false,
 }: {
   startupConfig: TStartupConfig | null | undefined;
   immersive?: boolean;
+  showPasskey?: boolean;
 }) {
   const localize = useLocalize();
 
@@ -91,13 +96,8 @@ function SocialLoginRender({
         enabled={startupConfig.openidLoginEnabled}
         serverDomain={startupConfig.serverDomain}
         oauthPath="openid"
-        Icon={() =>
-          startupConfig.openidImageUrl ? (
-            <img src={startupConfig.openidImageUrl} alt="OpenID Logo" className="h-5 w-5" />
-          ) : (
-            <OpenIDIcon />
-          )
-        }
+        Icon={OpenIDIcon}
+        imageUrl={startupConfig.openidImageUrl}
         label={
           startupConfig.ssoOnly === true
             ? localize('com_auth_sign_in_bdren')
@@ -113,13 +113,8 @@ function SocialLoginRender({
         enabled={startupConfig.samlLoginEnabled}
         serverDomain={startupConfig.serverDomain}
         oauthPath="saml"
-        Icon={() =>
-          startupConfig.samlImageUrl ? (
-            <img src={startupConfig.samlImageUrl} alt="SAML Logo" className="h-5 w-5" />
-          ) : (
-            <SamlIcon />
-          )
-        }
+        Icon={SamlIcon}
+        imageUrl={startupConfig.samlImageUrl}
         label={startupConfig.samlLabel ? startupConfig.samlLabel : localize('com_auth_saml_login')}
         id="saml"
         immersive={immersive}
@@ -127,34 +122,44 @@ function SocialLoginRender({
     ),
   };
 
+  const passkeyEnabled = showPasskey && startupConfig.passkeyLoginEnabled === true;
+  const socialEnabled =
+    startupConfig.socialLoginEnabled === true && (startupConfig.socialLogins?.length ?? 0) > 0;
+
+  if (!passkeyEnabled && !socialEnabled) {
+    return null;
+  }
+
   return (
-    startupConfig.socialLoginEnabled && (
-      <>
-        {startupConfig.emailLoginEnabled && (
-          <>
+    <>
+      {startupConfig.emailLoginEnabled && (
+        <>
+          <div
+            className={cn(
+              'relative mt-7 flex w-full items-center justify-center border-t',
+              immersive ? 'border-auth-border/50' : 'border-border-medium',
+            )}
+          >
             <div
-              className={`relative mt-7 flex w-full items-center justify-center border-t ${
-                immersive ? 'border-auth-border/50' : 'border-border-medium'
-              }`}
+              className={cn(
+                'absolute px-3 text-sm',
+                immersive
+                  ? 'bg-auth-surface text-auth-muted'
+                  : 'bg-surface-primary text-text-primary',
+              )}
             >
-              <div
-                className={`absolute px-3 text-sm ${
-                  immersive
-                    ? 'bg-auth-surface text-auth-muted'
-                    : 'bg-surface-primary text-text-primary'
-                }`}
-              >
-                {immersive ? localize('com_auth_or_continue') : localize('com_auth_or')}
-              </div>
+              {immersive ? localize('com_auth_or_continue') : localize('com_auth_or')}
             </div>
-            <div className="mt-7" />
-          </>
-        )}
-        <div className="mt-2">
-          {startupConfig.socialLogins?.map((provider) => providerComponents[provider] || null)}
-        </div>
-      </>
-    )
+          </div>
+          <div className="mt-7" />
+        </>
+      )}
+      <div className="mt-2">
+        <PasskeySignIn enabled={passkeyEnabled} />
+        {socialEnabled &&
+          startupConfig.socialLogins?.map((provider) => providerComponents[provider] || null)}
+      </div>
+    </>
   );
 }
 

@@ -9,6 +9,18 @@ const mockSkillsEnabled = { current: true };
 const mockEndpoint = { current: 'openAI' as string | null };
 const mockCommandToggles = { at: true, plus: true, slash: true, dollar: true };
 
+jest.mock('jotai', () => ({
+  ...jest.requireActual('jotai'),
+  useSetAtom: jest.fn((atom: string) =>
+    atom === 'showSkillsPopoverFamily-0' ? mockSetShowSkillsPopover : jest.fn(),
+  ),
+}));
+
+jest.mock('@librechat/chat/react', () => ({
+  ...jest.requireActual('@librechat/chat/react'),
+  showSkillsPopoverFamily: (idx: number) => `showSkillsPopoverFamily-${idx}`,
+}));
+
 jest.mock('recoil', () => ({
   ...jest.requireActual('recoil'),
   useRecoilValue: jest.fn((atom) => {
@@ -39,9 +51,6 @@ jest.mock('recoil', () => ({
     if (atom === 'showPromptsPopoverFamily-0') {
       return mockSetShowPromptsPopover;
     }
-    if (atom === 'showSkillsPopoverFamily-0') {
-      return mockSetShowSkillsPopover;
-    }
     return jest.fn();
   }),
 }));
@@ -50,7 +59,6 @@ jest.mock('~/store', () => ({
   showPromptsPopoverFamily: (idx: number) => `showPromptsPopoverFamily-${idx}`,
   showMentionPopoverFamily: (idx: number) => `showMentionPopoverFamily-${idx}`,
   showPlusPopoverFamily: (idx: number) => `showPlusPopoverFamily-${idx}`,
-  showSkillsPopoverFamily: (idx: number) => `showSkillsPopoverFamily-${idx}`,
   effectiveEndpointByIndex: (idx: number) => `effectiveEndpointByIndex-${idx}`,
   atCommand: 'atCommand',
   plusCommand: 'plusCommand',
@@ -461,37 +469,7 @@ describe('useHandleKeyUp', () => {
   });
 
   describe('endpoint gating', () => {
-    it('does NOT trigger + command on assistants endpoint', () => {
-      mockEndpoint.current = 'assistants';
-      const ref = makeTextAreaRef('+', 1);
-      const { handleKeyUp, setShowPlusPopover } = renderUseHandleKeyUp(ref);
-      setShowPlusPopover.mockClear();
-
-      act(() => handleKeyUp(makeKeyEvent('+')));
-
-      expect(setShowPlusPopover).not.toHaveBeenCalledWith(true);
-    });
-
-    it('does NOT trigger + command on azureAssistants endpoint', () => {
-      mockEndpoint.current = 'azureAssistants';
-      const ref = makeTextAreaRef('+', 1);
-      const { handleKeyUp, setShowPlusPopover } = renderUseHandleKeyUp(ref);
-      setShowPlusPopover.mockClear();
-
-      act(() => handleKeyUp(makeKeyEvent('+')));
-
-      expect(setShowPlusPopover).not.toHaveBeenCalledWith(true);
-    });
-
-    it('resets + popover when endpoint switches to assistants', () => {
-      mockEndpoint.current = 'assistants';
-      const ref = makeTextAreaRef('', 0);
-      const { setShowPlusPopover } = renderUseHandleKeyUp(ref);
-
-      expect(setShowPlusPopover).toHaveBeenCalledWith(false);
-    });
-
-    it('triggers + command on non-assistants endpoint', () => {
+    it('triggers + command', () => {
       mockEndpoint.current = 'openAI';
       const ref = makeTextAreaRef('+', 1);
       const { handleKeyUp, setShowPlusPopover } = renderUseHandleKeyUp(ref);
@@ -499,34 +477,6 @@ describe('useHandleKeyUp', () => {
       act(() => handleKeyUp(makeKeyEvent('+')));
 
       expect(setShowPlusPopover).toHaveBeenCalledWith(true);
-    });
-
-    it('does NOT trigger $ skill command on assistants endpoint', () => {
-      mockEndpoint.current = 'assistants';
-      const ref = makeTextAreaRef('$', 1);
-      const { handleKeyUp, setShowSkillsPopover } = renderUseHandleKeyUp(ref);
-
-      act(() => handleKeyUp(makeKeyEvent('$')));
-
-      expect(setShowSkillsPopover).not.toHaveBeenCalledWith(true);
-    });
-
-    it('does NOT trigger $ skill command on azureAssistants endpoint', () => {
-      mockEndpoint.current = 'azureAssistants';
-      const ref = makeTextAreaRef('$', 1);
-      const { handleKeyUp, setShowSkillsPopover } = renderUseHandleKeyUp(ref);
-
-      act(() => handleKeyUp(makeKeyEvent('$')));
-
-      expect(setShowSkillsPopover).not.toHaveBeenCalledWith(true);
-    });
-
-    it('resets $ skills popover when endpoint switches to assistants', () => {
-      mockEndpoint.current = 'assistants';
-      const ref = makeTextAreaRef('', 0);
-      const { setShowSkillsPopover } = renderUseHandleKeyUp(ref);
-
-      expect(setShowSkillsPopover).toHaveBeenCalledWith(false);
     });
   });
 

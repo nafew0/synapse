@@ -21,7 +21,12 @@ export type BuiltinId =
    * toggling ride `agent.tools` exactly like a plugin — see the special cases
    * in `selectors.ts` / `mutations.ts`.
    */
-  | 'ask_user_question';
+  | 'ask_user_question'
+  /** Capability marker in `agent.tools`, toggled like `ask_user_question`. */
+  | `${AgentCapabilities.agent_builder}`
+  | `${AgentCapabilities.subagent_graphs}`
+  | `${AgentCapabilities.subagents}`
+  | 'handoffs';
 
 export type AgentItemStatus = 'needs_setup';
 
@@ -79,6 +84,14 @@ export interface ActionItem extends ItemBase {
 }
 
 export type AgentItem = BuiltinItem | ToolItem | McpItem | SkillItem | ActionItem;
+
+/** A live state shown beside an item, such as an MCP server's connection. */
+export interface ItemStatus {
+  /** Visible status when the application has an observation to report. */
+  label?: string;
+  /** Semantic `bg-status-*` fill for the status dot. */
+  tone: string;
+}
 
 export type ItemFilter = {
   search?: string;

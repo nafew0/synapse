@@ -1,6 +1,6 @@
 import React, { useContext } from 'react';
-import { Clock, ImageOff, GaugeCircle } from 'lucide-react';
 import { useSetRecoilState } from 'recoil';
+import { Clock, ImageOff, GaugeCircle } from 'lucide-react';
 import { SettingsTabValues } from 'librechat-data-provider';
 import type { LocalizeFunction } from '~/common';
 import { AuthContext } from '~/hooks/AuthContext';
@@ -108,19 +108,19 @@ export default function QuotaNotice({
      still need the compact treatment. Everything scales together — chip, type,
      padding — so the proportions stay as designed at either size. */
   return (
-    <div className="flex gap-3.5 rounded-xl border border-border-light bg-surface-primary px-4 py-4 sm:gap-4 sm:px-5 sm:py-[18px]">
-      <div className="flex size-8 flex-none items-center justify-center rounded-lg bg-status-warning-subtle sm:size-10 sm:rounded-xl">
-        <MeterIcon className="size-[18px] text-status-warning sm:size-5" aria-hidden={true} />
+    <div className="border-border-light bg-surface-primary flex gap-3.5 rounded-xl border px-4 py-4 sm:gap-4 sm:px-5 sm:py-4.5">
+      <div className="bg-status-warning-subtle flex size-8 flex-none items-center justify-center rounded-lg sm:size-10 sm:rounded-xl">
+        <MeterIcon className="text-status-warning size-[18px] sm:size-5" aria-hidden={true} />
       </div>
       <div className="min-w-0 flex-1">
-        <p className="mb-1 text-[15px] font-semibold text-text-primary sm:text-base">{title}</p>
-        <p className="text-sm leading-relaxed text-text-secondary sm:text-[15px]">
+        <p className="text-1sm text-text-primary mb-1 font-semibold sm:text-base">{title}</p>
+        <p className="text-text-secondary sm:text-1sm text-sm leading-relaxed">
           {message}
           {isMember && ` ${localize('com_error_quota_contact_admin')}`}
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
           {resetsAt != null && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-tertiary px-3 py-1.5 text-xs text-text-secondary sm:text-[13px]">
+            <span className="bg-surface-tertiary text-text-secondary sm:text-1xs inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs">
               <Clock className="size-3.5 sm:size-4" aria-hidden={true} />
               {localize('com_ui_usage_resets', { 0: resetsAt })}
             </span>
@@ -128,7 +128,7 @@ export default function QuotaNotice({
           <button
             type="button"
             onClick={() => setRequestedSettingsTab(SettingsTabValues.ACCOUNT)}
-            className="rounded text-xs font-medium text-link hover:text-link-hover hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-ring-primary sm:text-[13px]"
+            className="text-link hover:text-link-hover focus-visible:ring-ring-primary sm:text-1xs rounded text-xs font-medium hover:underline focus:outline-none focus-visible:ring-2"
           >
             {localize('com_ui_usage_manage_plan')}
           </button>

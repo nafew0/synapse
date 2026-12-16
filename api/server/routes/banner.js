@@ -1,5 +1,6 @@
 const express = require('express');
 const { logger } = require('@librechat/data-schemas');
+const { createBannerHandler } = require('@librechat/api');
 const optionalJwtAuth = require('~/server/middleware/optionalJwtAuth');
 const { requireJwtAuth } = require('~/server/middleware');
 const { getBanner, markBannerSeen, dismissBanner } = require('~/models');
@@ -8,14 +9,7 @@ const router = express.Router();
 
 const MAX_BANNER_ID_LENGTH = 128;
 
-router.get('/', optionalJwtAuth, async (req, res) => {
-  try {
-    res.status(200).json(await getBanner(req.user));
-  } catch (error) {
-    logger.error('[getBanner] Error getting banner', error);
-    res.status(500).json({ message: 'Error getting banner' });
-  }
-});
+router.get('/', optionalJwtAuth, createBannerHandler(getBanner));
 
 /**
  * @param {string} action

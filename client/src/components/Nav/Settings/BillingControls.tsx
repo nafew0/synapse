@@ -1,65 +1,77 @@
-import type { TBalanceResponse } from 'librechat-data-provider';
-import { useGetStartupConfig, useGetUserBalance, useGetUserQuota } from '~/data-provider';
+import { Skeleton, InfoHoverCard, ESide } from '@librechat/client';
 import AutoRefillSettings from '../SettingsTabs/Balance/AutoRefillSettings';
 import UsageQuotaItem from '../SettingsTabs/Balance/UsageQuotaItem';
-import TokenCreditsItem from '../SettingsTabs/Balance/TokenCreditsItem';
+import useBalanceSummary from '~/hooks/useBalanceSummary';
 import { useAuthContext, useLocalize } from '~/hooks';
-
-function useBalance(): Partial<TBalanceResponse> {
-  const { isAuthenticated } = useAuthContext();
-  const { data: startupConfig } = useGetStartupConfig();
-
-  const balanceQuery = useGetUserBalance({
-    enabled: !!isAuthenticated && !!startupConfig?.balance?.enabled,
-  });
-
-  return balanceQuery.data ?? {};
-}
+import { useGetUserQuota } from '~/data-provider';
+import Meter from '~/components/Balance/Meter';
+import { formatBalanceAmount } from '~/utils';
 
 /**
- * Shows the plan allowance when the tenant is on a usage policy, falling back to
- * the raw credit ledger otherwise. The two are different units — weighted
- * billing tokens vs. real cost — so they are never shown together.
+ * Shows the plan allowance when the tenant is on a usage policy, falling back to the
+ * credit balance otherwise (the same reading the context gauge shows). The two are
+ * different units — weighted billing tokens vs. real cost — so they are never shown together.
  */
 export function TokenCredits() {
+  const localize = useLocalize();
   const { isAuthenticated } = useAuthContext();
   const quotaQuery = useGetUserQuota({ enabled: !!isAuthenticated });
-  const { tokenCredits = 0 } = useBalance();
-
+  const { enabled, state, currency } = useBalanceSummary();
   if (quotaQuery.data?.meters?.length) {
     return <UsageQuotaItem quota={quotaQuery.data} />;
   }
-
-  return <TokenCreditsItem tokenCredits={tokenCredits} />;
+  if (!enabled) {
+    return null;
+  }
+  return (
+    <div className="flex items-start gap-3">
+      <Meter state={state} currency={currency} className="min-w-0 flex-1" />
+      <InfoHoverCard side={ESide.Top} icon="info" text={localize('com_ui_usage_explainer')} />
+    </div>
+  );
 }
 
 export function AutoRefill() {
   const localize = useLocalize();
-  const {
-    autoRefillEnabled = false,
-    lastRefill,
-    refillAmount,
-    refillIntervalUnit,
-    refillIntervalValue,
-  } = useBalance();
+  const { state, currency, balance } = useBalanceSummary();
 
-  const hasValidRefillSettings =
-    lastRefill !== undefined &&
-    refillAmount !== undefined &&
-    refillIntervalUnit !== undefined &&
-    refillIntervalValue !== undefined;
-
-  if (!autoRefillEnabled) {
+  /** Settings search can show this row without the balance row beside it, so it carries its
+   *  own loading and failure states rather than relying on the summary's */
+  if (state.status === 'loading') {
     return (
-      <div className="text-sm text-text-secondary">
+      <div className="space-y-2" aria-busy="true" data-testid="auto-refill-loading">
+        <Skeleton className="h-4 w-1/2" />
+        <Skeleton className="h-4 w-2/3" />
+      </div>
+    );
+  }
+  if (state.status === 'error') {
+    return (
+      <div className="text-text-destructive text-sm" role="alert">
+        {localize('com_nav_balance_auto_refill_error')}
+      </div>
+    );
+  }
+  if (state.status !== 'success' || balance == null) {
+    return null;
+  }
+
+  const { summary } = state;
+  const { lastRefill, refillIntervalUnit, refillIntervalValue } = balance;
+
+  /** A non-positive refill amount never refills (the server requires a positive one), the same
+   *  reading the balance summary gives it */
+  if (!balance.autoRefillEnabled || summary.refillAmount == null) {
+    return (
+      <div className="text-text-secondary text-sm">
         {localize('com_nav_balance_auto_refill_disabled')}
       </div>
     );
   }
 
-  if (!hasValidRefillSettings) {
+  if (refillIntervalUnit === undefined || refillIntervalValue === undefined) {
     return (
-      <div className="text-sm text-text-destructive">
+      <div className="text-text-destructive text-sm">
         {localize('com_nav_balance_auto_refill_error')}
       </div>
     );
@@ -67,8 +79,15 @@ export function AutoRefill() {
 
   return (
     <AutoRefillSettings
+      refillMode={summary.refillMode}
       lastRefill={lastRefill}
-      refillAmount={refillAmount}
+      nextRefill={summary.nextRefill}
+      /** Percent-only deployments show no credit figures anywhere */
+      refillAmount={
+        summary.display === 'percent'
+          ? null
+          : formatBalanceAmount(summary.refillAmount, summary.display, currency)
+      }
       refillIntervalUnit={refillIntervalUnit}
       refillIntervalValue={refillIntervalValue}
     />

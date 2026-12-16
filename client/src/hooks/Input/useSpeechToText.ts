@@ -4,18 +4,22 @@ import useSpeechToTextBrowser from './useSpeechToTextBrowser';
 import useGetAudioSettings from './useGetAudioSettings';
 
 const useSpeechToText = (
-  setText: (text: string) => void,
-  onTranscriptionComplete: (text: string) => void,
+  setText: (text: string, takeId?: number) => void,
+  onTranscriptionComplete: (text: string, takeId?: number) => void,
+  onTranscriptionSettled: (takeId?: number) => void,
+  /** Host-owned Auto Send Text preference. */
+  autoSendText: number,
 ): {
   isLoading?: boolean;
   isListening?: boolean;
-  /** Live analyser for the recording; only the external engine records a stream it can measure */
+  /** Live analyser for the take; only the external engine records a stream it can measure. */
   analyserRef?: RefObject<AnalyserNode | null>;
-  /** Discards the recording or its pending transcription; only the external engine supports it */
-  cancelRecording?: () => void;
-  /** `send` (external engine only) sends the message as soon as the text arrives */
-  stopRecording: (options?: { send?: boolean }) => void | (() => Promise<void>);
-  startRecording: () => void | (() => Promise<void>);
+  stopRecording: () => void | Promise<void>;
+  startRecording: (takeId?: number) => void | Promise<void>;
+  /** Ends capture without producing a transcript. */
+  abortRecording: () => void;
+  /** Why the selected engine cannot start a take in this browser, when it cannot. */
+  unavailable?: string | null;
 } => {
   const { speechToTextEndpoint } = useGetAudioSettings();
   const externalSpeechToText = speechToTextEndpoint === 'external';
@@ -23,18 +27,30 @@ const useSpeechToText = (
   const {
     isListening: speechIsListeningBrowser,
     isLoading: speechIsLoadingBrowser,
+    unavailable,
     startRecording: startSpeechRecordingBrowser,
     stopRecording: stopSpeechRecordingBrowser,
-  } = useSpeechToTextBrowser(setText, onTranscriptionComplete);
+    abortRecording: abortSpeechRecordingBrowser,
+  } = useSpeechToTextBrowser(
+    setText,
+    onTranscriptionComplete,
+    onTranscriptionSettled,
+    autoSendText,
+  );
 
   const {
     isListening: speechIsListeningExternal,
     isLoading: speechIsLoadingExternal,
     analyserRef: externalAnalyserRef,
-    cancelRecording: cancelSpeechRecordingExternal,
     externalStartRecording: startSpeechRecordingExternal,
     externalStopRecording: stopSpeechRecordingExternal,
-  } = useSpeechToTextExternal(setText, onTranscriptionComplete);
+    externalAbortRecording: abortSpeechRecordingExternal,
+  } = useSpeechToTextExternal(
+    setText,
+    onTranscriptionComplete,
+    onTranscriptionSettled,
+    autoSendText,
+  );
 
   const isListening = externalSpeechToText ? speechIsListeningExternal : speechIsListeningBrowser;
   const isLoading = externalSpeechToText ? speechIsLoadingExternal : speechIsLoadingBrowser;
@@ -46,13 +62,18 @@ const useSpeechToText = (
     ? stopSpeechRecordingExternal
     : stopSpeechRecordingBrowser;
 
+  const abortRecording = externalSpeechToText
+    ? abortSpeechRecordingExternal
+    : abortSpeechRecordingBrowser;
+
   return {
     isLoading,
     isListening,
     analyserRef: externalSpeechToText ? externalAnalyserRef : undefined,
-    cancelRecording: externalSpeechToText ? cancelSpeechRecordingExternal : undefined,
     stopRecording,
     startRecording,
+    abortRecording,
+    unavailable: externalSpeechToText ? null : unavailable,
   };
 };
 

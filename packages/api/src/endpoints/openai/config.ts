@@ -1,17 +1,25 @@
-import { Agent } from 'undici';
 import { Providers } from '@librechat/agents';
+import { Agent, fetch as undiciFetch } from 'undici';
 import { KnownEndpoints, EModelEndpoint, ReasoningParameterFormat } from 'librechat-data-provider';
 import type { Dispatcher } from 'undici';
 import type * as t from '~/types';
-import { getGoogleConfig, stripGeminiFlashBlockedParams } from '~/endpoints/google/llm';
+import {
+  getGoogleConfig,
+  capGoogleMaxOutputTokens,
+  stripGeminiFlashBlockedParams,
+} from '~/endpoints/google/llm';
+import {
+  createSSRFSafeAgents,
+  createSSRFSafeProxyAgent,
+  createSSRFSafeUndiciConnect,
+} from '~/auth';
+import { getDirectDispatcher, getProxyDispatcher, getProxyUrlForUrl } from '~/utils/proxy';
+import { getOpenAILLMConfig, extractDefaultParams, removeReasoningPayload } from './llm';
 import { getLLMConfig as getAnthropicLLMConfig } from '~/endpoints/anthropic/llm';
-import { createSSRFSafeAgents, createSSRFSafeUndiciConnect } from '~/auth';
-import { getOpenAILLMConfig, extractDefaultParams } from './llm';
+import { constructAzureResponsesURL, constructAzureURL } from '~/utils/azure';
+import { mergeHeaders, setLiteralHeader } from '~/utils/headers';
 import { transformToOpenAIConfig } from './transform';
-import { getProxyDispatcher } from '~/utils/proxy';
-import { constructAzureURL } from '~/utils/azure';
 import { createFetch } from '~/utils/generators';
-import { mergeHeaders } from '~/utils/headers';
 
 type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 type FetchOptions = RequestInit & { dispatcher?: Dispatcher };
@@ -103,6 +111,7 @@ export function getOpenAIConfig(
     directEndpoint,
     streaming = true,
     modelOptions = {},
+    inferenceParameters,
     reverseProxyUrl: baseURL,
   } = options;
   const shouldProtectUserBaseURL = options.baseURLIsUserProvided === true && !!baseURL;
@@ -135,6 +144,7 @@ export function getOpenAIConfig(
   if (isAnthropic) {
     const anthropicResult = getAnthropicLLMConfig(apiKey, {
       modelOptions,
+      inferenceParameters,
       proxy: options.proxy,
       reverseProxyUrl: baseURL,
       addParams,
@@ -172,21 +182,33 @@ export function getOpenAIConfig(
     /**
      * Transform handles addParams/dropParams - it knows about OpenAI params.
      * `getGoogleConfig` already stripped Flash-blocked params from `llmConfig`,
-     * but the transform re-applies `addParams` raw, which would undo that; strip
-     * them from the forwarded `addParams` too so the model does not receive
-     * params it rejects. `defaultParams` is applied inside `getGoogleConfig`
-     * (and only read here for tool detection), so it needs no sanitizing.
+     * but the transform re-applies `addParams`, `defaultParams` and
+     * `inferenceParameters` raw, which would undo that; strip them from all three
+     * so the model does not receive params it rejects.
+     * The transform drops `thinkingConfig`, so a selected thinking level reaches
+     * the gateway as `reasoning_effort` instead.
      */
+    const resolvedModel = (googleResult.llmConfig as { model?: string }).model;
+    const strippedAddParams = stripGeminiFlashBlockedParams(addParams, resolvedModel);
+    const googleAddParams =
+      strippedAddParams && typeof strippedAddParams.maxOutputTokens === 'number'
+        ? {
+            ...strippedAddParams,
+            maxOutputTokens: capGoogleMaxOutputTokens(
+              strippedAddParams.maxOutputTokens,
+              resolvedModel ?? '',
+            ),
+          }
+        : strippedAddParams;
     const transformed = transformToOpenAIConfig({
-      addParams: stripGeminiFlashBlockedParams(
-        addParams,
-        (googleResult.llmConfig as { model?: string }).model,
-      ),
+      addParams: googleAddParams,
       dropParams,
-      defaultParams,
+      defaultParams: stripGeminiFlashBlockedParams(defaultParams, resolvedModel),
+      inferenceParameters: stripGeminiFlashBlockedParams(inferenceParameters, resolvedModel),
       tools: googleResult.tools,
       llmConfig: googleResult.llmConfig,
       fromEndpoint: EModelEndpoint.google,
+      reasoningEffort: googleResult.reasoningEffort,
     });
     llmConfig = transformed.llmConfig;
     tools = transformed.tools;
@@ -196,12 +218,19 @@ export function getOpenAIConfig(
       apiKey,
       baseURL,
       endpoint,
+      directEndpoint,
       streaming,
       addParams,
       dropParams,
       defaultParams,
+      inferenceParameters,
       modelOptions,
       useOpenRouter,
+      promptCacheKeyEnabled: options.promptCacheKeyEnabled,
+      promptCacheScope: options.promptCacheScope,
+      promptCacheRetention: options.promptCacheRetention,
+      requestIdentity: options.requestIdentity,
+      reasoningEfforts: options.reasoningEfforts,
       reasoningFormat: getReasoningFormat({
         customFormat: options.customParams?.reasoningFormat,
         isVercel: Boolean(isVercel),
@@ -210,6 +239,13 @@ export function getOpenAIConfig(
     llmConfig = openaiResult.llmConfig;
     azure = openaiResult.azure;
     tools = openaiResult.tools;
+  }
+
+  if (options.customParams?.reasoningFormat === ReasoningParameterFormat.disabled) {
+    removeReasoningPayload(llmConfig as Record<string, unknown>);
+    if (llmConfig.modelKwargs) {
+      removeReasoningPayload(llmConfig.modelKwargs);
+    }
   }
 
   /**
@@ -226,42 +262,63 @@ export function getOpenAIConfig(
   }
 
   const configOptions: t.OpenAIConfiguration = {};
+  let defaultHeaders: Record<string, string> | undefined;
   if (baseURL) {
     configOptions.baseURL = baseURL;
   }
   if (useOpenRouter || isVercel) {
-    configOptions.defaultHeaders = Object.assign(
+    defaultHeaders = Object.assign(
       {
         'HTTP-Referer': 'https://librechat.ai',
         'X-Title': 'LibreChat',
         'X-OpenRouter-Title': 'LibreChat',
-        'X-OpenRouter-Categories': 'general-chat,personal-agent',
+        'X-OpenRouter-Categories': 'general-chat,personal-agent,programming-app',
       },
       headers,
     );
   } else if (headers) {
-    configOptions.defaultHeaders = headers;
+    defaultHeaders = headers;
+  }
+  if (defaultHeaders) {
+    configOptions.defaultHeaders = defaultHeaders;
   }
 
   if (defaultQuery) {
     configOptions.defaultQuery = defaultQuery;
   }
 
-  if (shouldProtectUserBaseURL) {
+  const transportTimeouts = options.transportTimeouts;
+  const transportBaseURL =
+    shouldProtectUserBaseURL && azure
+      ? constructAzureURL({ baseURL, azureOptions: azure })
+      : baseURL;
+  const guardedAzureProxy =
+    shouldProtectUserBaseURL && endpoint === EModelEndpoint.azureOpenAI
+      ? getProxyUrlForUrl(transportBaseURL ?? undefined)
+      : undefined;
+  if (guardedAzureProxy) {
+    mergeFetchOptions(configOptions, { redirect: 'error' });
+  } else if (shouldProtectUserBaseURL) {
     mergeFetchOptions(configOptions, {
       dispatcher: new Agent({
+        ...transportTimeouts,
         connect: createSSRFSafeUndiciConnect(
           options.allowedAddresses,
-          getEffectiveURLPort(baseURL),
+          getEffectiveURLPort(transportBaseURL ?? baseURL),
         ),
       }),
       redirect: 'error',
     });
-  }
-
-  const proxyDispatcher = getProxyDispatcher(proxy);
-  if (proxyDispatcher && !shouldProtectUserBaseURL) {
-    mergeFetchOptions(configOptions, { dispatcher: proxyDispatcher });
+  } else if (transportTimeouts != null) {
+    const proxyDispatcher = getProxyDispatcher(proxy, transportTimeouts);
+    mergeFetchOptions(configOptions, {
+      dispatcher: proxyDispatcher ?? getDirectDispatcher(transportTimeouts),
+    });
+  } else {
+    const proxyDispatcher = getProxyDispatcher(proxy);
+    if (proxyDispatcher) {
+      mergeFetchOptions(configOptions, { dispatcher: proxyDispatcher });
+    }
   }
 
   if (azure && !isAnthropic) {
@@ -270,20 +327,20 @@ export function getOpenAIConfig(
         return;
       }
 
-      const updatedUrl = configOptions.baseURL?.replace(/\/deployments(?:\/.*)?$/, '/v1');
+      const responsesURL = constructAzureResponsesURL(configOptions.baseURL, azure);
+      const urlQuery = Object.fromEntries(responsesURL.searchParams);
+      responsesURL.search = '';
+      responsesURL.hash = '';
+      configOptions.baseURL = responsesURL.toString();
 
-      configOptions.baseURL = constructAzureURL({
-        baseURL: updatedUrl || 'https://${INSTANCE_NAME}.openai.azure.com/openai/v1',
-        azureOptions: azure,
-      });
-
-      configOptions.defaultHeaders = {
-        ...configOptions.defaultHeaders,
-        'api-key': apiKey,
-      };
+      const headers: Record<string, string> = { ...defaultHeaders };
+      setLiteralHeader(headers, 'api-key', apiKey);
+      configOptions.defaultHeaders = headers;
       configOptions.defaultQuery = {
+        ...urlQuery,
         ...configOptions.defaultQuery,
-        'api-version': configOptions.defaultQuery?.['api-version'] ?? 'preview',
+        'api-version':
+          configOptions.defaultQuery?.['api-version'] ?? urlQuery['api-version'] ?? 'preview',
       };
     };
 
@@ -294,13 +351,49 @@ export function getOpenAIConfig(
     configOptions.organization = process.env.OPENAI_ORGANIZATION;
   }
 
-  if (directEndpoint === true && configOptions?.baseURL != null) {
-    configOptions.fetch = createFetch({
-      directEndpoint: directEndpoint,
-      reverseProxyUrl: configOptions?.baseURL,
-      ssrfAgents,
-      redirect: shouldProtectUserBaseURL ? 'error' : undefined,
+  if (guardedAzureProxy) {
+    configOptions.fetch = (async (...[input, init]: Parameters<typeof undiciFetch>) => {
+      const signal =
+        init?.signal ?? (typeof input === 'object' && 'signal' in input ? input.signal : undefined);
+      const dispatcher = createSSRFSafeProxyAgent(
+        guardedAzureProxy,
+        options.allowedAddresses,
+        transportTimeouts,
+        signal,
+      );
+      try {
+        const target = directEndpoint && configOptions.baseURL ? configOptions.baseURL : input;
+        return await undiciFetch(target, {
+          ...init,
+          dispatcher,
+          redirect: 'error',
+        });
+      } finally {
+        // Closing an Undici dispatcher waits for the response body to finish.
+        void dispatcher.close().catch(() => dispatcher.destroy());
+      }
     }) as unknown as Fetch;
+  } else if (directEndpoint === true && configOptions?.baseURL != null) {
+    const directURL = configOptions.baseURL;
+    if (
+      transportTimeouts != null ||
+      (shouldProtectUserBaseURL && endpoint === EModelEndpoint.azureOpenAI)
+    ) {
+      /** Keep the exact URL, but use the same proxy/SSRF/timeout policy as SDK requests. */
+      configOptions.fetch = ((_url: string | URL | Request, init?: RequestInit) =>
+        undiciFetch(directURL, {
+          ...(init as Parameters<typeof undiciFetch>[1]),
+          // These options are constructed above with an Undici dispatcher, not another SDK runtime.
+          ...(configOptions.fetchOptions as Parameters<typeof undiciFetch>[1]),
+        })) as unknown as Fetch;
+    } else {
+      configOptions.fetch = createFetch({
+        directEndpoint,
+        reverseProxyUrl: directURL,
+        ssrfAgents,
+        redirect: shouldProtectUserBaseURL ? 'error' : undefined,
+      }) as unknown as Fetch;
+    }
   }
 
   const result: t.OpenAIConfigResult = {

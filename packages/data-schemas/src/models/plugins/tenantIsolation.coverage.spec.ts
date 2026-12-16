@@ -17,8 +17,13 @@ const TENANT_ISOLATION_APPLIED = Symbol.for('librechat:tenantIsolation');
  * filter from the JWT-resolved caller and uses `{ tenantId: { $exists: false } }`
  * for platform-level entries. UsageAccount is a platform-level quota owner like
  * Institution: its `tenantId` names the account (`__individuals__`), not a caller's
- * tenant, and only platform code and the quota engine read it. BdrenAllowance caches one user's bdren.ai allowance, keyed by user; `tenantId` is the quota account and it is read only by the allowance service. BdrenUploadTicket is looked up by its signed id before the tenant is known; the ticket then fixes the tenant. Adding an entry here
- * must be a deliberate, reviewed decision — that is the whole point of this guard.
+ * tenant, and only platform code and the quota engine read it. BdrenAllowance caches one
+ * user's bdren.ai allowance, keyed by user, and BdrenUploadTicket is keyed by its ticket.
+ * BrowserExtension* records are looked up by token before the tenant is known, and each
+ * carries its tenantId.
+ * RefreshTokenBridge resolves tenant context from the signed OpenID marker cookie during
+ * unauthenticated refresh recovery, and its methods apply explicit tenant filters. Adding an
+ * entry here must be a deliberate, reviewed decision — that is the whole point of this guard.
  */
 const MANUAL_TENANT_SCOPING = new Set<string>([
   'SystemGrant',
@@ -35,6 +40,10 @@ const MANUAL_TENANT_SCOPING = new Set<string>([
   'UsageDaily',
   'BdrenAllowance',
   'BdrenUploadTicket',
+  'BrowserExtensionCredential',
+  'BrowserExtensionUsage',
+  'BrowserExtensionReport',
+  'RefreshTokenBridge',
 ]);
 
 function isPluginApplied(schema: mongoose.Schema): boolean {

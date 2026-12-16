@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from 'react';
 import { NotificationSeverity, ToastContext, useToastContext } from '@librechat/client';
-import type { ReactNode } from 'react';
 import type { TShowToast } from '@librechat/client';
+import type { ReactNode } from 'react';
 import { getRecentErrors } from '~/utils/errors';
 import useReportIssue from './useReportIssue';
 import { useLocalize } from '~/hooks';
@@ -32,13 +32,12 @@ export default function ReportToastProvider({ children }: { children: ReactNode 
   const { openReport } = useReportIssue();
 
   const showToast = useCallback(
-    (toast: TShowToast) => {
+    (toast: TShowToast): (() => void) | undefined => {
       if (!openReport || toast.action || !isErrorToast(toast)) {
-        baseShowToast(toast);
-        return;
+        return baseShowToast(toast);
       }
       const error = latestError();
-      baseShowToast({
+      return baseShowToast({
         ...toast,
         duration: Infinity,
         action: {

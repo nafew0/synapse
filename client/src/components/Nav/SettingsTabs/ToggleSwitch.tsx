@@ -10,11 +10,12 @@ interface ToggleSwitchProps {
   stateAtom: RecoilState<boolean> | WritableAtom<boolean, [boolean], void>;
   localizationKey: LocalizeKey;
   hoverCardText?: LocalizeKey;
+  /** Rendered after the label, outside its accessible name (for example a Beta pill). */
+  badge?: React.ReactNode;
   switchId: string;
   onCheckedChange?: (value: boolean) => void;
   showSwitch?: boolean;
   disabled?: boolean;
-  strongLabel?: boolean;
 }
 
 function isRecoilState<T>(atom: unknown): atom is RecoilState<T> {
@@ -27,10 +28,10 @@ const RecoilToggle: React.FC<
   stateAtom,
   localizationKey,
   hoverCardText,
+  badge,
   switchId,
   onCheckedChange,
   disabled = false,
-  strongLabel = false,
 }) => {
   const [switchState, setSwitchState] = useRecoilState(stateAtom);
   const localize = useLocalize();
@@ -45,9 +46,8 @@ const RecoilToggle: React.FC<
   return (
     <div className="flex items-center justify-between">
       <div className="flex items-center space-x-2">
-        <div id={labelId}>
-          {strongLabel ? <strong>{localize(localizationKey)}</strong> : localize(localizationKey)}
-        </div>
+        <div id={labelId}>{localize(localizationKey)}</div>
+        {badge}
         {hoverCardText && <InfoHoverCard side={ESide.Bottom} text={localize(hoverCardText)} />}
       </div>
       <Switch
@@ -55,7 +55,7 @@ const RecoilToggle: React.FC<
         checked={switchState}
         onCheckedChange={handleCheckedChange}
         disabled={disabled}
-        className="ml-4"
+        className="ms-4"
         data-testid={switchId}
         aria-labelledby={labelId}
       />
@@ -69,10 +69,10 @@ const JotaiToggle: React.FC<
   stateAtom,
   localizationKey,
   hoverCardText,
+  badge,
   switchId,
   onCheckedChange,
   disabled = false,
-  strongLabel = false,
 }) => {
   const [switchState, setSwitchState] = useAtom(stateAtom);
   const localize = useLocalize();
@@ -87,9 +87,8 @@ const JotaiToggle: React.FC<
   return (
     <div className="flex items-center justify-between">
       <div className="flex items-center space-x-2">
-        <div id={labelId}>
-          {strongLabel ? <strong>{localize(localizationKey)}</strong> : localize(localizationKey)}
-        </div>
+        <div id={labelId}>{localize(localizationKey)}</div>
+        {badge}
         {hoverCardText && <InfoHoverCard side={ESide.Bottom} text={localize(hoverCardText)} />}
       </div>
       <Switch
@@ -97,7 +96,7 @@ const JotaiToggle: React.FC<
         checked={switchState}
         onCheckedChange={handleCheckedChange}
         disabled={disabled}
-        className="ml-4"
+        className="ms-4"
         data-testid={switchId}
         aria-labelledby={labelId}
       />

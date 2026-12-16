@@ -109,7 +109,11 @@ describe('recordCollectedUsage with provider_cost_usd', () => {
     expect(docs.reduce((sum, d) => sum + Math.abs(d.tokenValue ?? 0), 0)).toBe(2000);
     expect(docs.map((d) => d.costUsd)).toEqual([0.001, 0.001]);
     expect(docs.every((d) => d.costSource === 'provider')).toBe(true);
-    expect(updateBalance).toHaveBeenCalledWith({ user: 'user-1', incrementValue: -2000 });
+    expect(updateBalance).toHaveBeenCalledWith({
+      user: 'user-1',
+      incrementValue: -2000,
+      balanceConfig: { enabled: true },
+    });
     expect(result?.credits).toBe(2000);
   });
 
@@ -122,7 +126,11 @@ describe('recordCollectedUsage with provider_cost_usd', () => {
     const docs = insertMany.mock.calls[0][0] as TransactionData[];
     expect(docs.map((d) => d.tokenValue)).toEqual([-1000, -1000]);
     expect(docs.every((d) => d.costUsd === undefined && d.costSource === undefined)).toBe(true);
-    expect(updateBalance).toHaveBeenCalledWith({ user: 'user-1', incrementValue: -2000 });
+    expect(updateBalance).toHaveBeenCalledWith({
+      user: 'user-1',
+      incrementValue: -2000,
+      balanceConfig: { enabled: true },
+    });
   });
 
   it('scales each call to its own provider cost', async () => {
@@ -140,6 +148,10 @@ describe('recordCollectedUsage with provider_cost_usd', () => {
     expect(docs.slice(2).map((d) => d.costSource)).toEqual([undefined, undefined]);
     expect(Math.abs((docs[0].tokenValue ?? 0) + (docs[1].tokenValue ?? 0))).toBe(1000);
     const expectedBalance = docs.reduce((sum, d) => sum + (d.tokenValue ?? 0), 0);
-    expect(updateBalance).toHaveBeenCalledWith({ user: 'user-1', incrementValue: expectedBalance });
+    expect(updateBalance).toHaveBeenCalledWith({
+      user: 'user-1',
+      incrementValue: expectedBalance,
+      balanceConfig: { enabled: true },
+    });
   });
 });

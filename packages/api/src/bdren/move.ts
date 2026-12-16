@@ -20,9 +20,9 @@ import type {
 import type { ClientSession, Model, UpdateQuery, mongo } from 'mongoose';
 import type { MemberRecord } from './place';
 import type { SeatRelease } from './seats';
+import { syncAlerts } from '~/admin/alerts/store';
 import { forgetMoveSeats } from './seats';
 import { isPlatformStaff } from './scope';
-import { syncAlerts } from '~/admin/alerts/store';
 
 type Filter = mongo.Filter<mongo.Document>;
 type Pipeline = mongo.Document[];
@@ -241,7 +241,6 @@ const STEPS: ReadonlyArray<Step> = [
     }),
   },
   { name: 'agentApiKeys', model: 'AgentApiKey', owner: 'userId' },
-  { name: 'assistants', model: 'Assistant', owner: 'user' },
   {
     name: 'promptGroups',
     model: 'PromptGroup',
@@ -352,11 +351,11 @@ function isActiveMember(user: Pick<IUser, 'membershipStatus'>): boolean {
 
 const isMissing = (field: string) => ({ $eq: [{ $type: `$${field}` }, 'missing'] });
 const setTenant = (to: string | null): mongo.Document =>
-  to ? { $set: { tenantId: to } } : { $unset: 'tenantId' };
+  to ? { $addFields: { tenantId: to } } : { $project: { tenantId: 0 } };
 
 /** Stored objects keep their keys, which may name the old tenant: the first move records it. */
 const keepStorageTenant = (from: string | null): mongo.Document => ({
-  $set: {
+  $addFields: {
     storageTenantId: {
       $cond: [isMissing('storageTenantId'), { $literal: from }, '$storageTenantId'],
     },
@@ -370,7 +369,7 @@ function updateFor(step: Step, ctx: StepContext): mongo.UpdateFilter<mongo.Docum
   if (step.kind === 'agents') {
     return [
       {
-        $set: {
+        $addFields: {
           avatar: {
             $cond: [
               {
@@ -393,7 +392,7 @@ function updateFor(step: Step, ctx: StepContext): mongo.UpdateFilter<mongo.Docum
     const storage = step.model === 'File' || step.model === 'SkillFile';
     return [
       {
-        $set: {
+        $addFields: {
           [owner]: new Types.ObjectId(ctx.plan.heir as string),
           transferredFrom: { $ifNull: ['$transferredFrom', `$${owner}`] },
           ...(storage
@@ -418,22 +417,26 @@ async function stepFilter(step: Step, ctx: StepContext): Promise<Filter> {
   return step.where ? { ...filter, ...(await step.where(ctx)) } : filter;
 }
 
-/** Rewrites a tool key ending in `_mcp_<from>`: to `_mcp_<to>`, or (no `to`) marks it for removal. */
-const toolKeyEndsWith = (input: string, server: string) => ({
-  $regexMatch: { input, regex: `${escapeRegex(mcpSuffix(server))}$` },
-});
-const swapSuffix = (input: string, from: string, to: string) => ({
-  $concat: [
-    { $substrCP: [input, 0, { $subtract: [{ $strLenCP: input }, mcpSuffix(from).length] }] },
-    mcpSuffix(to),
-  ],
-});
+/** Rewrites a tool key ending in `_mcp_<from>` to end in `_mcp_<to>`; other keys are kept. */
+function swapSuffix(key: string, from: string, to: string): string {
+  const suffix = mcpSuffix(from);
+  return key.endsWith(suffix) ? `${key.slice(0, -suffix.length)}${mcpSuffix(to)}` : key;
+}
+
+type AgentServers = {
+  _id: Types.ObjectId;
+  mcpServerNames?: string[];
+  tools?: string[];
+  tool_options?: mongo.Document;
+};
+
+const SERVER_FIELDS = { mcpServerNames: 1, tools: 1, tool_options: 1 } as const;
 
 /**
  * Applies the renames the plan made for names already taken in the target. A renamed MCP server
  * takes along everything of the person's keyed by its name: the moving agents' server names, tool
  * keys and tool options, the stored credentials (`mcp_<name>`) and OAuth tokens (`mcp:<name>…`).
- * It runs first, before those rows move.
+ * It runs first, before those rows move. Plain update operators only: DocumentDB rejects pipelines.
  */
 async function applyRenames(ctx: StepContext): Promise<StepResult> {
   let moved = 0;
@@ -460,57 +463,39 @@ async function applyRenames(ctx: StepContext): Promise<StepResult> {
 }
 
 async function renameServerInAgents(ctx: StepContext, rename: MemberMoveRename): Promise<void> {
-  await model('Agent').collection.updateMany(
-    {
-      author: ctx.oid,
-      tenantId: ctx.from,
-      _id: { $nin: toIds(ctx.plan.keptAgents) },
-      mcpServerNames: rename.from,
-    },
-    [
+  const agents = model('Agent').collection;
+  const found = (await agents
+    .find(
       {
-        $set: {
-          mcpServerNames: {
-            $map: {
-              input: '$mcpServerNames',
-              as: 'name',
-              in: { $cond: [{ $eq: ['$$name', rename.from] }, rename.to, '$$name'] },
-            },
-          },
-          tools: {
-            $map: {
-              input: { $ifNull: ['$tools', []] },
-              as: 'tool',
-              in: {
-                $cond: [
-                  toolKeyEndsWith('$$tool', rename.from),
-                  swapSuffix('$$tool', rename.from, rename.to),
-                  '$$tool',
-                ],
-              },
-            },
-          },
-          tool_options: {
-            $arrayToObject: {
-              $map: {
-                input: { $objectToArray: { $ifNull: ['$tool_options', {}] } },
-                as: 'option',
-                in: {
-                  k: {
-                    $cond: [
-                      toolKeyEndsWith('$$option.k', rename.from),
-                      swapSuffix('$$option.k', rename.from, rename.to),
-                      '$$option.k',
-                    ],
-                  },
-                  v: '$$option.v',
-                },
-              },
-            },
+        author: ctx.oid,
+        tenantId: ctx.from,
+        _id: { $nin: toIds(ctx.plan.keptAgents) },
+        mcpServerNames: rename.from,
+      },
+      { projection: SERVER_FIELDS, session: ctx.session },
+    )
+    .toArray()) as AgentServers[];
+  if (found.length === 0) {
+    return;
+  }
+  const swap = (key: string) => swapSuffix(key, rename.from, rename.to);
+  await agents.bulkWrite(
+    found.map((agent) => ({
+      updateOne: {
+        filter: { _id: agent._id, mcpServerNames: rename.from },
+        update: {
+          $set: {
+            mcpServerNames: (agent.mcpServerNames ?? []).map((name) =>
+              name === rename.from ? rename.to : name,
+            ),
+            tools: (agent.tools ?? []).map(swap),
+            tool_options: Object.fromEntries(
+              Object.entries(agent.tool_options ?? {}).map(([key, value]) => [swap(key), value]),
+            ),
           },
         },
       },
-    ],
+    })),
     { session: ctx.session },
   );
 }
@@ -528,24 +513,29 @@ async function renameServerCredentials(ctx: StepContext, rename: MemberMoveRenam
     { session: ctx.session },
   );
   const fromId = `mcp:${rename.from}`;
-  await model('Token').collection.updateMany(
-    {
-      userId: ownerValue('Token', 'userId', ctx),
-      tenantId: ctx.from,
-      identifier: { $regex: `^${escapeRegex(fromId)}(:|$)` },
-    },
-    [
+  const tokens = model('Token').collection;
+  const found = await tokens
+    .find(
       {
-        $set: {
-          identifier: {
-            $concat: [
-              `mcp:${rename.to}`,
-              { $substrCP: ['$identifier', fromId.length, { $strLenCP: '$identifier' }] },
-            ],
-          },
+        userId: ownerValue('Token', 'userId', ctx),
+        tenantId: ctx.from,
+        identifier: { $regex: `^${escapeRegex(fromId)}(:|$)` },
+      },
+      { projection: { identifier: 1 }, session: ctx.session },
+    )
+    .toArray();
+  if (found.length === 0) {
+    return;
+  }
+  await tokens.bulkWrite(
+    found.map(({ _id, identifier }) => ({
+      updateOne: {
+        filter: { _id, identifier },
+        update: {
+          $set: { identifier: `mcp:${rename.to}${(identifier as string).slice(fromId.length)}` },
         },
       },
-    ],
+    })),
     { session: ctx.session },
   );
 }
@@ -557,54 +547,43 @@ async function renameServerCredentials(ctx: StepContext, rename: MemberMoveRenam
 async function stripServers(ctx: StepContext): Promise<StepResult> {
   let moved = 0;
   const stripped: MemberMoveStripped[] = [];
+  const agents = model('Agent').collection;
   for (const { agent, name } of ctx.plan.strippedServers ?? []) {
-    const before = await model('Agent').collection.findOneAndUpdate(
-      { _id: new Types.ObjectId(agent), tenantId: ctx.from, mcpServerNames: name },
-      [
-        {
-          $set: {
-            mcpServerNames: {
-              $filter: { input: '$mcpServerNames', as: 'n', cond: { $ne: ['$$n', name] } },
-            },
-            tools: {
-              $filter: {
-                input: { $ifNull: ['$tools', []] },
-                as: 'tool',
-                cond: { $not: [toolKeyEndsWith('$$tool', name)] },
-              },
-            },
-            tool_options: {
-              $arrayToObject: {
-                $filter: {
-                  input: { $objectToArray: { $ifNull: ['$tool_options', {}] } },
-                  as: 'option',
-                  cond: { $not: [toolKeyEndsWith('$$option.k', name)] },
-                },
-              },
-            },
-          },
-        },
-      ],
-      {
-        session: ctx.session,
-        returnDocument: 'before',
-        projection: { tools: 1, tool_options: 1 },
-      },
-    );
+    const filter = { _id: new Types.ObjectId(agent), tenantId: ctx.from, mcpServerNames: name };
+    const before = (await agents.findOne(filter, {
+      session: ctx.session,
+      projection: SERVER_FIELDS,
+    })) as AgentServers | null;
     if (!before) {
       continue;
     }
-    moved += 1;
     const suffix = mcpSuffix(name);
-    const tools = ((before.tools as string[] | undefined) ?? []).filter((tool) =>
-      tool.endsWith(suffix),
+    const stays = (key: string) => !key.endsWith(suffix);
+    const tools = before.tools ?? [];
+    const toolOptions = Object.entries(before.tool_options ?? {});
+    const result = await agents.updateOne(
+      filter,
+      {
+        $set: {
+          mcpServerNames: (before.mcpServerNames ?? []).filter((server) => server !== name),
+          tools: tools.filter(stays),
+          tool_options: Object.fromEntries(toolOptions.filter(([key]) => stays(key))),
+        },
+      },
+      { session: ctx.session },
     );
-    const options = Object.fromEntries(
-      Object.entries((before.tool_options as mongo.Document | undefined) ?? {}).filter(([key]) =>
-        key.endsWith(suffix),
+    if (result.matchedCount === 0) {
+      continue;
+    }
+    moved += 1;
+    stripped.push({
+      agent,
+      name,
+      tools: tools.filter((tool) => !stays(tool)),
+      toolOptionsJson: JSON.stringify(
+        Object.fromEntries(toolOptions.filter(([key]) => !stays(key))),
       ),
-    );
-    stripped.push({ agent, name, tools, toolOptionsJson: JSON.stringify(options) });
+    });
   }
   return { moved, conflicts: 0, stripped };
 }
@@ -612,28 +591,28 @@ async function stripServers(ctx: StepContext): Promise<StepResult> {
 /** Puts back what stripping took, when the move is undone and the agents return to the source. */
 async function restoreStripped(details: MemberMoveStripped[]): Promise<number> {
   let restored = 0;
+  const agents = model('Agent').collection;
   for (const detail of details) {
-    const options = Object.entries(
-      JSON.parse(detail.toolOptionsJson || '{}') as mongo.Document,
-    ).map(([k, v]) => ({ k, v }));
-    const result = await model('Agent').collection.updateOne(
-      { _id: new Types.ObjectId(detail.agent) },
-      [
-        {
-          $set: {
-            mcpServerNames: {
-              $setUnion: [{ $ifNull: ['$mcpServerNames', []] }, { $literal: [detail.name] }],
-            },
-            tools: { $setUnion: [{ $ifNull: ['$tools', []] }, { $literal: detail.tools }] },
-            tool_options: {
-              $mergeObjects: [
-                { $ifNull: ['$tool_options', {}] },
-                { $arrayToObject: { $literal: options } },
-              ],
-            },
+    const _id = new Types.ObjectId(detail.agent);
+    const current = (await agents.findOne(
+      { _id },
+      { projection: SERVER_FIELDS },
+    )) as AgentServers | null;
+    if (!current) {
+      continue;
+    }
+    const result = await agents.updateOne(
+      { _id },
+      {
+        $set: {
+          mcpServerNames: [...new Set([...(current.mcpServerNames ?? []), detail.name])],
+          tools: [...new Set([...(current.tools ?? []), ...detail.tools])],
+          tool_options: {
+            ...(current.tool_options ?? {}),
+            ...(JSON.parse(detail.toolOptionsJson || '{}') as mongo.Document),
           },
         },
-      ],
+      },
     );
     restored += result.modifiedCount;
   }

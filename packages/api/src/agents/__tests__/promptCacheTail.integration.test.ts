@@ -124,10 +124,12 @@ async function runThreeSteps(promptCache: boolean): Promise<WireBody[]> {
     returnContent: true,
   });
 
-  await run.processStream(
-    { messages: [new HumanMessage('Edit the document please')] },
-    { configurable: { thread_id: 'cache-tail-thread' }, streamMode: 'values', version: 'v2' },
-  );
+  const config = {
+    configurable: { thread_id: 'cache-tail-thread' },
+    streamMode: 'values',
+    version: 'v2',
+  } as const;
+  await run.processStream({ messages: [new HumanMessage('Edit the document please')] }, config);
   return bodies;
 }
 

@@ -333,9 +333,10 @@ export function createKbMethods(mongoose: typeof import('mongoose')): KbMethods 
   }
 
   /**
-   * Each field is replaced only when this measurement is not older than the stored one, so two
-   * writers racing on the same day leave the later figures. The filter is the unique key alone,
-   * which lets MongoDB retry an upsert that collides with a concurrent insert.
+   * Each row is created if missing, then its figures are replaced only when this measurement is not
+   * older than the stored one, so two writers racing on the same day leave the later figures. The
+   * upsert filters on the unique key alone, which lets MongoDB retry an upsert that collides with a
+   * concurrent insert. Plain update operators only: Mongoose 9 and DocumentDB reject pipelines.
    */
   async function saveKbStorageDaily(rows: KbStorageDailyInput[]): Promise<void> {
     if (rows.length === 0) {
@@ -343,22 +344,25 @@ export function createKbMethods(mongoose: typeof import('mongoose')): KbMethods 
     }
     await tenantSafeBulkWrite(
       storageDays(),
-      rows.map(({ tenantId, day, ...figures }) => {
-        const newer = {
-          $or: [
-            { $eq: [{ $type: '$measuredAt' }, 'missing'] },
-            { $lte: ['$measuredAt', figures.measuredAt] },
-          ],
-        };
-        const set = Object.fromEntries(
-          Object.entries(figures).map(([field, value]) => [
-            field,
-            { $cond: [newer, { $literal: value }, '$' + field] },
-          ]),
-        );
-        return { updateOne: { filter: { tenantId, day }, update: [{ $set: set }], upsert: true } };
-      }),
-      { ordered: false },
+      rows.flatMap(({ tenantId, day, ...figures }) => [
+        {
+          updateOne: { filter: { tenantId, day }, update: { $setOnInsert: figures }, upsert: true },
+        },
+        {
+          updateOne: {
+            filter: {
+              tenantId,
+              day,
+              $or: [
+                { measuredAt: { $exists: false } },
+                { measuredAt: { $lte: figures.measuredAt } },
+              ],
+            },
+            update: { $set: figures },
+          },
+        },
+      ]),
+      { ordered: true },
     );
   }
 

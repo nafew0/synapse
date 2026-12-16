@@ -1,14 +1,20 @@
-import { render, screen } from '@testing-library/react';
+import { ProviderId } from 'librechat-data-provider';
+import { render, screen, fireEvent } from '@testing-library/react';
+import type { TEndpointsConfig } from 'librechat-data-provider';
 import type { Endpoint, SelectedValues } from '~/common';
 import { EndpointModelItem } from '../EndpointModelItem';
 
 const mockHandleSelectModel = jest.fn();
 let mockSelectedValues: SelectedValues;
+const mockEndpointsConfig = {
+  OpenRouter: { order: 1, providerId: ProviderId.openrouter },
+} as unknown as TEndpointsConfig;
 
 jest.mock('~/components/Chat/Menus/Endpoints/ModelSelectorContext', () => ({
   useModelSelectorContext: () => ({
     handleSelectModel: mockHandleSelectModel,
     selectedValues: mockSelectedValues,
+    endpointsConfig: mockEndpointsConfig,
   }),
 }));
 
@@ -21,6 +27,17 @@ jest.mock('~/components/Chat/Menus/Endpoints/CustomMenu', () => {
     ) {
       return React.createElement('div', { ref, role: 'menuitem', ...rest }, children);
     }),
+  };
+});
+
+/** Synapse: the four main makers keep their own full-colour avatars (ModelIcon). */
+jest.mock('../ModelIcon', () => {
+  const actual = jest.requireActual('../ModelIcon');
+  return {
+    ...actual,
+    ModelIcon: ({ modelId, endpoint }: { modelId: string; endpoint: string }) => (
+      <span role="img" aria-label={`brand:${actual.getModelBrand(modelId, endpoint)}`} />
+    ),
   };
 });
 
@@ -85,11 +102,102 @@ describe('EndpointModelItem', () => {
     expect(menuItem).not.toHaveAttribute('aria-selected');
   });
 
+  it('renders the declared label while still selecting by model id', () => {
+    mockSelectedValues = { endpoint: 'Claude', model: 'claude-opus-4-8', modelSpec: '' };
+    const labelled: Endpoint = {
+      value: 'Claude',
+      label: 'Claude',
+      hasModels: true,
+      models: [{ name: 'claude-opus-4-8' }],
+      modelLabels: { 'claude-opus-4-8': 'Opus 4.8' },
+      icon: null,
+    };
+    renderItem({ modelId: 'claude-opus-4-8', endpoint: labelled });
+
+    expect(screen.getByRole('menuitem')).toHaveTextContent('Opus 4.8');
+    expect(screen.getByRole('menuitem')).not.toHaveTextContent('claude-opus-4-8');
+    expect(screen.getByRole('menuitem')).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('does NOT render checkmark when endpoint matches but model differs', () => {
     mockSelectedValues = { endpoint: 'anthropic', model: 'claude-sonnet-4-5', modelSpec: '' };
     renderItem();
 
     const menuItem = screen.getByRole('menuitem');
     expect(menuItem).not.toHaveAttribute('aria-selected');
+  });
+
+  describe('model icon', () => {
+    const openRouter: Endpoint = {
+      value: 'OpenRouter',
+      label: 'OpenRouter',
+      hasModels: true,
+      icon: null,
+    };
+
+    beforeEach(() => {
+      mockSelectedValues = { endpoint: '', model: '', modelSpec: '' };
+    });
+
+    it.each([
+      ['google/gemini-2.5-pro', 'brand:google'],
+      ['anthropic/claude-sonnet-4.5', 'brand:anthropic'],
+      ['openrouter/auto', 'OpenRouter'],
+    ])('shows the maker of %s on a gateway row', (modelId, label) => {
+      renderItem({ endpoint: openRouter, modelId });
+      expect(screen.getByRole('img', { name: label, hidden: true })).toBeInTheDocument();
+    });
+
+    it('shows the provider mark on a first-party row', () => {
+      renderItem();
+      expect(
+        screen.getByRole('img', { name: 'brand:anthropic', hidden: true }),
+      ).toBeInTheDocument();
+    });
+
+    it('keeps the mark out of the row accessible name', () => {
+      renderItem();
+      expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    });
+
+    it('prefers a configured model avatar over the maker mark', () => {
+      renderItem({
+        endpoint: { ...openRouter, modelIcons: { 'openai/gpt-5': '/avatars/gpt.png' } },
+        modelId: 'openai/gpt-5',
+      });
+      expect(screen.getByRole('img', { name: 'openai/gpt-5' })).toHaveAttribute(
+        'src',
+        '/avatars/gpt.png',
+      );
+      expect(
+        screen.queryByRole('img', { name: 'brand:openai', hidden: true }),
+      ).not.toBeInTheDocument();
+    });
+
+    it('falls back to the maker mark on avatar load failure and recovers when avatar URL changes', () => {
+      const { rerender } = renderItem({
+        endpoint: { ...openRouter, modelIcons: { 'openai/gpt-5': '/avatars/broken.png' } },
+        modelId: 'openai/gpt-5',
+      });
+
+      const img = screen.getByRole('img', { name: 'openai/gpt-5' });
+      fireEvent.error(img);
+
+      expect(screen.queryByRole('img', { name: 'openai/gpt-5' })).not.toBeInTheDocument();
+      expect(screen.getByRole('img', { name: 'brand:openai', hidden: true })).toBeInTheDocument();
+
+      rerender(
+        <EndpointModelItem
+          modelId="openai/gpt-5"
+          endpoint={{ ...openRouter, modelIcons: { 'openai/gpt-5': '/avatars/recovered.png' } }}
+          isFavorite={false}
+          onToggleFavorite={jest.fn()}
+        />,
+      );
+      expect(screen.getByRole('img', { name: 'openai/gpt-5' })).toHaveAttribute(
+        'src',
+        '/avatars/recovered.png',
+      );
+    });
   });
 });

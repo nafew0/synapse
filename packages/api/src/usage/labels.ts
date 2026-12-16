@@ -1,3 +1,4 @@
+import { resolveLocalizedString } from 'librechat-data-provider';
 import type { TModelSpec, TSpecsConfig } from 'librechat-data-provider';
 
 export interface ModelLabelIndex {
@@ -76,12 +77,13 @@ export function buildModelLabelIndex({
   const list = modelSpecs?.list ?? [];
 
   for (const spec of list) {
-    if (!spec?.name || !spec.label) {
+    const label = resolveLocalizedString(spec?.label);
+    if (!spec?.name || !label) {
       continue;
     }
 
     if (!labelBySpecName.has(spec.name)) {
-      labelBySpecName.set(spec.name, spec.label);
+      labelBySpecName.set(spec.name, label);
     }
 
     const modelId = resolveSpecModelId(spec, agentModels);
@@ -91,7 +93,7 @@ export function buildModelLabelIndex({
 
     for (const key of [modelId, bareModelId(modelId)]) {
       if (!labelByModelId.has(key)) {
-        labelByModelId.set(key, spec.label);
+        labelByModelId.set(key, label);
       }
     }
   }

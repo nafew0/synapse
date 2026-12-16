@@ -22,16 +22,16 @@ export default function Card({ banner, message, onDismiss }: BannerViewProps) {
     <section
       aria-label={localize('com_ui_banner_label')}
       data-category={banner.category}
-      className="lc-banner lc-banner-card fixed inset-x-3 top-16 z-40 text-text-primary md:inset-x-auto md:right-6 md:w-96"
+      className="lc-banner lc-banner-card text-text-primary fixed inset-x-3 top-16 z-40 md:inset-x-auto md:right-6 md:w-96"
     >
       <div className="lc-banner-sheet overflow-hidden rounded-t-2xl">
-        <div className="lc-banner-band relative flex items-center gap-2.5 overflow-hidden py-3.5 pl-[18px] pr-3">
-          <Marker style={style} />
-          <span className="text-xs font-bold uppercase tracking-wider">
+        <div className="lc-banner-band relative flex items-center gap-2.5 overflow-hidden py-3.5 pr-3 pl-4.5">
+          <Marker category={style} />
+          <span className="text-xs font-bold tracking-wider uppercase">
             {localize(style.label)}
           </span>
           {day && <span className="text-[12.5px] tabular-nums opacity-80">· {day}</span>}
-          <Watermark className="lc-banner-watermark pointer-events-none absolute -right-3.5 -top-5 size-[120px]" />
+          <Watermark className="lc-banner-watermark pointer-events-none absolute -top-5 -right-3.5 size-[120px]" />
           {canDismiss && (
             <Button
               size="icon-sm"
@@ -44,14 +44,14 @@ export default function Card({ banner, message, onDismiss }: BannerViewProps) {
             </Button>
           )}
         </div>
-        <div className="px-5 pb-5 pt-[18px]">
+        <div className="px-5 pt-4.5 pb-5">
           {banner.title && (
-            <h2 className="mb-2 text-balance text-xl font-semibold leading-tight tracking-tight">
+            <h2 className="mb-2 text-xl leading-tight font-semibold tracking-tight text-balance">
               {banner.title}
             </h2>
           )}
           <p
-            className="text-sm leading-relaxed text-text-secondary [&_a]:underline [&_a]:underline-offset-2"
+            className="text-text-secondary text-sm leading-relaxed [&_a]:underline [&_a]:underline-offset-2"
             dangerouslySetInnerHTML={{ __html: message }}
           />
         </div>
@@ -59,7 +59,7 @@ export default function Card({ banner, message, onDismiss }: BannerViewProps) {
       {hasStub ? (
         <>
           <div className="lc-banner-perf h-[18px]" aria-hidden="true" />
-          <div className="lc-banner-sheet flex flex-wrap items-center gap-2.5 rounded-b-2xl pb-4 pl-5 pr-4 pt-3">
+          <div className="lc-banner-sheet flex flex-wrap items-center gap-2.5 rounded-b-2xl pt-3 pr-4 pb-4 pl-5">
             <span className="mr-auto">{window && <When {...window} />}</span>
             {canDismiss && (
               <Button variant="outline" size="sm" onClick={onDismiss}>
@@ -70,7 +70,7 @@ export default function Card({ banner, message, onDismiss }: BannerViewProps) {
               <BannerLink
                 url={banner.linkUrl}
                 onClick={canDismiss ? onDismiss : undefined}
-                className="lc-banner-go inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 text-sm font-semibold"
+                className="lc-banner-go inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-sm font-semibold whitespace-nowrap"
               >
                 <LinkLabel url={banner.linkUrl} label={banner.linkLabel || banner.linkUrl} />
               </BannerLink>

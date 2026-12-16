@@ -54,7 +54,7 @@ describe('UsageQuotaItem', () => {
   it('keeps the remaining value and the reset in separate elements', () => {
     render(<UsageQuotaItem quota={quota(meter('tokens', 'week', 1300, 5000))} />);
     const value = screen.getByRole('note');
-    expect(value.textContent).toBe('com_ui_usage_remaining|3.7K|5K');
+    expect(value.textContent).toBe('com_ui_usage_remaining_of|3.7K|5K');
     expect(value.textContent).not.toMatch(/Resets|com_ui_usage_resets/);
     expect(screen.getByText(/com_ui_usage_resets\|/)).toBeInTheDocument();
   });
@@ -133,8 +133,8 @@ describe('UsageQuotaItem with a usage package', () => {
     );
     expect(screen.getByText('com_ui_usage_allowance_package|Standard')).toBeInTheDocument();
     const rows = screen.getAllByRole('note').map((node) => node.textContent);
-    expect(rows[0]).toBe('com_ui_usage_remaining|৳148.5|৳210');
-    expect(rows[1]).toBe('com_ui_usage_remaining|৳477|৳600');
+    expect(rows[0]).toBe('com_ui_usage_remaining_of|৳148.5|৳210');
+    expect(rows[1]).toBe('com_ui_usage_remaining_of|৳477|৳600');
     expect(screen.getAllByRole('progressbar')).toHaveLength(2);
   });
 

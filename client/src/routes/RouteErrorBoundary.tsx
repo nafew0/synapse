@@ -2,6 +2,10 @@ import { useEffect } from 'react';
 import { Button } from '@librechat/client';
 import { PublicErrorCodes } from 'librechat-data-provider';
 import { useNavigate, useRouteError } from 'react-router-dom';
+import { onClientLogsStarted, reportBoundaryError } from '~/lib/rum/logs';
+import useStaleAssetRecovery from '~/lib/assets/useRecovery';
+import { isChunkLoadError } from '~/lib/assets/recovery';
+import Updating from '~/components/System/Updating';
 import { ReportButton } from '~/components/Report';
 import { recordError } from '~/utils/errors';
 import { useLocalize } from '~/hooks';
@@ -130,18 +134,18 @@ function DevDetails({ error }: { error: TRouteError }) {
   };
 
   return (
-    <div className="mt-6 text-left">
+    <div className="mt-6 text-start">
       {/* Error Message */}
-      <div className="mb-4 rounded-xl border border-status-error-border bg-status-error-subtle p-4 text-sm text-text-secondary">
+      <div className="border-status-error-border bg-status-error-subtle text-text-secondary mb-4 rounded-xl border p-4 text-sm">
         <h3 className="mb-2 font-medium">{localize('com_ui_error_message_prefix')}</h3>
-        <pre className="whitespace-pre-wrap text-sm font-light leading-relaxed text-text-primary">
+        <pre className="text-text-primary text-sm leading-relaxed font-light whitespace-pre-wrap">
           {errorDetails.message}
         </pre>
       </div>
 
       {/* Status Information */}
       {(typeof errorDetails.status === 'number' || typeof errorDetails.statusText === 'string') && (
-        <div className="mb-4 rounded-xl border border-status-warning-border bg-status-warning-subtle p-4 text-sm text-text-primary">
+        <div className="border-status-warning-border bg-status-warning-subtle text-text-primary mb-4 rounded-xl border p-4 text-sm">
           <h3 className="mb-2 font-medium">{localize('com_ui_status_prefix')}:</h3>
           <p className="text-text-primary">
             {typeof errorDetails.status === 'number' && `${errorDetails.status} `}
@@ -152,28 +156,28 @@ function DevDetails({ error }: { error: TRouteError }) {
 
       {/* Stack Trace - Collapsible */}
       {errorDetails.stack != null && errorDetails.stack.trim() !== '' && (
-        <details className="group mb-4 rounded-xl border border-border-light p-4">
-          <summary className="mb-2 flex cursor-pointer items-center justify-between text-sm font-medium text-text-primary">
+        <details className="group border-border-light mb-4 rounded-xl border p-4">
+          <summary className="text-text-primary mb-2 flex cursor-pointer items-center justify-between text-sm font-medium">
             <span>{localize('com_ui_stack_trace')}</span>
             <div className="flex items-center">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={handleCopyStack}
-                className="ml-2 px-2 py-1 text-xs"
+                className="ms-2 px-2 py-1 text-xs"
                 aria-label={localize('com_ui_copy_stack_trace')}
               >
                 {localize('com_ui_copy')}
               </Button>
             </div>
           </summary>
-          <div className="overflow-x-auto rounded-lg bg-surface-tertiary p-4">
+          <div className="bg-surface-tertiary overflow-x-auto rounded-lg p-4">
             {formatStackTrace(errorDetails.stack).map(({ number, content }) => (
               <div key={number} className="flex">
-                <span className="select-none pr-4 font-mono text-xs text-text-secondary">
+                <span className="text-text-secondary pe-4 font-mono text-xs select-none">
                   {String(number).padStart(3, '0')}
                 </span>
-                <pre className="flex-1 font-mono text-xs leading-relaxed text-text-primary">
+                <pre className="text-text-primary flex-1 font-mono text-xs leading-relaxed">
                   {content}
                 </pre>
               </div>
@@ -184,12 +188,12 @@ function DevDetails({ error }: { error: TRouteError }) {
 
       {/* Additional Error Data */}
       {errorDetails.data != null && (
-        <details className="group mb-4 rounded-xl border border-border-light p-4">
-          <summary className="mb-2 flex cursor-pointer items-center justify-between text-sm font-medium text-text-primary">
+        <details className="group border-border-light mb-4 rounded-xl border p-4">
+          <summary className="text-text-primary mb-2 flex cursor-pointer items-center justify-between text-sm font-medium">
             <span>{localize('com_ui_additional_details')}</span>
             <span className="transition-transform group-open:rotate-90">{'>'}</span>
           </summary>
-          <pre className="whitespace-pre-wrap text-xs font-light leading-relaxed text-text-primary">
+          <pre className="text-text-primary text-xs leading-relaxed font-light whitespace-pre-wrap">
             {JSON.stringify(errorDetails.data, null, 2)}
           </pre>
         </details>
@@ -210,23 +214,35 @@ function DevDetails({ error }: { error: TRouteError }) {
 export default function RouteErrorBoundary() {
   const localize = useLocalize();
   const navigate = useNavigate();
-  const error = useRouteError() as TRouteError;
+  const routeError = useRouteError();
+  const updating = useStaleAssetRecovery(routeError);
+  const error = (routeError ?? {}) as TRouteError;
   const isDev = import.meta.env.DEV === true;
 
   useEffect(() => {
     recordError({ code: PublicErrorCodes.UNKNOWN });
   }, []);
 
+  useEffect(() => {
+    const report = () => reportBoundaryError('route', routeError, isChunkLoadError(routeError));
+    report();
+    return onClientLogsStarted(report);
+  }, [routeError]);
+
+  if (updating) {
+    return <Updating />;
+  }
+
   return (
     <div
       role="alert"
-      className="flex min-h-screen flex-col items-center justify-center bg-surface-primary"
+      className="bg-surface-primary flex min-h-screen flex-col items-center justify-center"
     >
-      <div className="mx-4 w-11/12 max-w-xl rounded-2xl border border-border-light bg-surface-primary p-8 text-center shadow-lg">
-        <h2 className="mb-3 text-2xl font-medium tracking-tight text-text-primary">
+      <div className="border-border-light bg-surface-primary mx-4 w-11/12 max-w-xl rounded-2xl border p-8 text-center shadow-lg">
+        <h2 className="text-text-primary mb-3 text-2xl font-medium tracking-tight">
           {localize('com_error_page_title')}
         </h2>
-        <p className="text-sm text-text-secondary">{localize('com_error_page_body')}</p>
+        <p className="text-text-secondary text-sm">{localize('com_error_page_body')}</p>
         <div className="mt-6 flex flex-col items-center gap-3 sm:flex-row sm:justify-center">
           <Button
             variant="submit"

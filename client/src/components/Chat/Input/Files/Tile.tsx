@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { RemoveFile, SourceIcon, getFileType } from '@librechat/chat/components';
 import {
   HoverCard,
   TooltipAnchor,
@@ -9,9 +10,7 @@ import {
 import type { ExtendedFile } from '~/common';
 import { usePreparationLabel } from './PreparationStatus';
 import useThumbnail from '~/hooks/Files/useThumbnail';
-import { getFileType, cn } from '~/utils';
-import SourceIcon from './SourceIcon';
-import RemoveFile from './RemoveFile';
+import { cn } from '~/utils';
 import Scan from './Scan';
 
 const MAX_EXTENSION_LENGTH = 4;
@@ -58,7 +57,7 @@ function Tile({ file, onDelete }: { file: ExtendedFile; onDelete: () => void }) 
           className="absolute inset-0 size-full"
           aria-hidden="true"
         >
-          <rect width="36" height="36" fill={fileType.fill} />
+          <rect width="36" height="36" className={fileType.fillClassName} />
           <g transform="translate(0 -3)">
             <fileType.paths />
           </g>
@@ -68,7 +67,7 @@ function Tile({ file, onDelete }: { file: ExtendedFile; onDelete: () => void }) 
         <span
           aria-hidden="true"
           className={cn(
-            'absolute bottom-1 text-[10px] font-semibold leading-[14px] tracking-wide text-white',
+            'text-3xs absolute bottom-1 leading-3.5 font-semibold tracking-wide text-white',
             thumbnail != null
               ? 'left-1 rounded-full bg-black/60 px-1.5'
               : 'inset-x-0 mx-auto w-max',
@@ -87,34 +86,40 @@ function Tile({ file, onDelete }: { file: ExtendedFile; onDelete: () => void }) 
   );
 
   return (
-    <div className="group relative inline-block text-sm text-text-secondary">
-      <div className="relative overflow-hidden rounded-2xl border border-border-medium">
+    <div className="group text-text-secondary relative inline-block text-sm">
+      <div className="border-border-medium relative overflow-hidden rounded-2xl border">
         {thumbnail ? (
           <HoverCard openDelay={250} closeDelay={80}>
-            <HoverCardTrigger
-              asChild
-              role="group"
-              aria-label={description}
-              tabIndex={0}
-              className="outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-xheavy"
-            >
-              {face}
+            <HoverCardTrigger asChild>
+              <div
+                role="group"
+                aria-label={description}
+                tabIndex={0}
+                className="focus-visible:outline-border-xheavy outline-none focus-visible:outline-2 focus-visible:-outline-offset-2"
+              >
+                {face}
+              </div>
             </HoverCardTrigger>
             <HoverCardPortal>
               <HoverCardContent
                 side="top"
+                size="flush"
                 collisionPadding={8}
-                className="w-auto p-2"
+                className="w-auto"
                 data-testid="tile-preview"
               >
-                <img
-                  src={thumbnail}
-                  alt=""
-                  draggable={false}
-                  className="max-h-64 w-60 rounded-lg border border-border-light object-cover object-left-top"
-                />
-                <p className="mt-1.5 w-60 truncate text-xs font-medium text-text-primary">{name}</p>
-                <p className="w-60 truncate text-xs text-text-secondary">{status}</p>
+                <div className="p-2">
+                  <img
+                    src={thumbnail}
+                    alt=""
+                    draggable={false}
+                    className="border-border-light max-h-64 w-60 rounded-lg border object-cover object-left-top"
+                  />
+                  <p className="text-text-primary mt-1.5 w-60 truncate text-xs font-medium">
+                    {name}
+                  </p>
+                  <p className="text-text-secondary w-60 truncate text-xs">{status}</p>
+                </div>
               </HoverCardContent>
             </HoverCardPortal>
           </HoverCard>

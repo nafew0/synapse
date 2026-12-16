@@ -466,6 +466,6 @@ describe('handlers', () => {
     const ok = await call(handlers.refresh, { body: {} });
     expect(ok.status).toBe(200);
     expect(ok.body.results.map((item: any) => item.service)).toEqual(['openrouter', 'firecrawl']);
-    expect(audits.at(-1)).toMatchObject({ metadata: { trigger: 'manual_refresh' } });
+    expect(audits[audits.length - 1]).toMatchObject({ metadata: { trigger: 'manual_refresh' } });
   });
 });

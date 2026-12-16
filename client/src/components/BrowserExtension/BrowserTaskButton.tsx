@@ -2,8 +2,8 @@ import { memo, useCallback, useState } from 'react';
 import { Globe } from 'lucide-react';
 import { IconButton, TooltipAnchor, useToastContext } from '@librechat/client';
 import type { ExtendedFile } from '~/common';
-import { useLocalize } from '~/hooks';
 import { useBrowserTask } from './useBrowserTask';
+import { useLocalize } from '~/hooks';
 import { taskFiles } from './files';
 
 /**
@@ -69,9 +69,9 @@ function BrowserTaskButton({
           label={localize('com_ui_browser_task')}
           onClick={() => void send()}
           disabled={disabled || busy}
-          className="p-1 hover:bg-surface-composer-hover"
+          className="hover:bg-surface-composer-hover"
         >
-          <Globe className="size-5 stroke-text-secondary" aria-hidden />
+          <Globe className="stroke-text-secondary size-5" aria-hidden />
         </IconButton>
       }
     />

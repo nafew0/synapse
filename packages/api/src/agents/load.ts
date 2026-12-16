@@ -1,45 +1,66 @@
 import { logger } from '@librechat/data-schemas';
 import {
-  Tools,
   Constants,
   isAgentsEndpoint,
   isEphemeralAgentId,
   getEphemeralSender,
+  resolveSpecArtifacts,
+  normalizeArtifactMode,
   encodeEphemeralAgentId,
+  resolveMCPAppsPolicy,
+  resolveSpecUserToggles,
+  resolveSpecSkillsEnabled,
 } from 'librechat-data-provider';
 import type {
   AgentModelParameters,
-  AgentToolOptions,
   TEphemeralAgent,
   TModelSpec,
   Agent,
 } from 'librechat-data-provider';
 import type { AppConfig } from '@librechat/data-schemas';
+import type { MCPClientCapabilityProfile } from '~/mcp/capabilities';
+import type { PrimaryAgentRequest } from './authorized';
 import type { ParsedServerConfig } from '~/mcp/types';
+import {
+  scopeEphemeralAgent,
+  resolveEphemeralTools,
+  resolveEphemeralMCPServers,
+  publishEphemeralMCPServers,
+  synthesizeToggleToolOptions,
+} from '~/agents/toggles';
 import { requiresEphemeralUserConnection, validateMCPServerConfig } from '~/mcp/utils';
-import { ASK_USER_QUESTION_TOOL_NAME } from '~/agents/hitl/askUserQuestionTool';
 import { fileAuthoringToolNames } from '~/files/authoring/definitions';
-import { synthesizeBackgroundToolOptions } from '~/agents/background';
-import { mergeSynthesizedToolOptions } from '~/agents/selection';
-import { synthesizeIntentToolOptions } from '~/agents/intent';
-import { scopeEphemeralAgent } from '~/agents/toggles';
+import { resolveMCPClientCapabilityProfile } from '~/mcp/capabilities';
+import { getLookupConcurrency } from '~/utils/concurrency';
+import { takeAuthorizedPrimaryAgent } from './authorized';
 import { getCustomEndpointConfig } from '~/app/config';
+import { mapWithConcurrency } from '~/utils/promise';
 
 const { mcp_all, mcp_delimiter } = Constants;
 type ModelParametersWithPromptPrefix = AgentModelParameters & { promptPrefix?: string | null };
 
 export interface LoadAgentDeps {
-  getAgent: (searchParameter: { id: string }) => Promise<Agent | null>;
+  /** Resolves the agent without its `versions` history; `version` carries the count. */
+  getAgent: (searchParameter: {
+    id: string;
+  }) => Promise<(Agent & { version?: number; versions?: { length: number } }) | null>;
   getMCPServerTools: (
     userId: string,
     serverName: string,
     serverConfig?: ParsedServerConfig,
+    capabilityProfile?: MCPClientCapabilityProfile,
   ) => Promise<Record<string, unknown> | null>;
+  /** The MCP servers this user can reach, with the registry's tier precedence
+   *  already applied — the resolution behind the client's catalog. Omitted, the
+   *  chat selection is used as sent. */
+  getAccessibleMCPServers?: (
+    userId: string,
+    role?: string,
+  ) => Promise<Record<string, ParsedServerConfig>>;
 }
 
 export interface LoadAgentParams {
-  req: {
-    user?: { id?: string };
+  req: PrimaryAgentRequest & {
     config?: AppConfig;
     body?: {
       promptPrefix?: string;
@@ -65,63 +86,63 @@ export async function loadEphemeralAgent(
   if (spec != null && spec !== '') {
     modelSpec = modelSpecs?.list?.find((s) => s.name === spec) ?? null;
   }
+  const requestAgent: TEphemeralAgent | undefined = req.body?.ephemeralAgent;
+  /** A spec that gives the user no control over its tools makes what it
+   *  configures unconditional, so a request toggle against one is dropped.
+   *  With any spec selected, the code sandbox also comes only from the spec. */
   const ephemeralAgent: TEphemeralAgent | undefined = scopeEphemeralAgent(
-    req.body?.ephemeralAgent,
+    resolveSpecUserToggles(requestAgent, modelSpec),
     modelSpec,
   );
-  const mcpServers = new Set<string>(ephemeralAgent?.mcp);
   const userId = req.user?.id ?? '';
-  if (modelSpec?.mcpServers) {
-    for (const mcpServer of modelSpec.mcpServers) {
-      mcpServers.add(mcpServer);
-    }
+  const capabilityProfile = resolveMCPClientCapabilityProfile(
+    resolveMCPAppsPolicy(req.config?.mcpSettings?.apps),
+  );
+  const mcpServers = new Set<string>(
+    await resolveEphemeralMCPServers({
+      selected: ephemeralAgent?.mcp,
+      specServers: modelSpec?.mcpServers,
+      userId,
+      role: req.user?.role,
+      getAccessibleMCPServers: deps.getAccessibleMCPServers,
+    }),
+  );
+  /** Publish the servers this request will actually use back onto the body. The
+   *  instruction path reads `req.body.ephemeralAgent.mcp` directly and prefers
+   *  it over the agent's tools, so it would otherwise both inject a deselected
+   *  or hidden server's `serverInstructions` and omit a spec-pinned server's. */
+  if (requestAgent != null && Array.isArray(requestAgent.mcp)) {
+    publishEphemeralMCPServers(requestAgent, [...mcpServers]);
   }
-  const tools: string[] = [];
-  if (ephemeralAgent?.execute_code === true || modelSpec?.executeCode === true) {
-    tools.push(Tools.execute_code);
-  }
-  if (ephemeralAgent?.file_search === true || modelSpec?.fileSearch === true) {
-    tools.push(Tools.file_search);
-  }
-  if (ephemeralAgent?.web_search === true || modelSpec?.webSearch === true) {
-    tools.push(Tools.web_search);
-  }
-  if (ephemeralAgent?.memory === true || modelSpec?.memory === true) {
-    tools.push(Tools.memory);
-  }
-  /** Same downstream gating as persisted agents applies: `createRun` only
-   *  equips the tool when the request is HITL-capable, the agent is not a
-   *  subagent, and the admin hasn't excluded it (filteredTools/includedTools). */
-  if (ephemeralAgent?.ask_user_question === true || modelSpec?.askUserQuestion === true) {
-    tools.push(ASK_USER_QUESTION_TOOL_NAME);
-  }
+  /** Spec flags are defaults an explicit request toggle overrides. Same
+   *  downstream gating as persisted agents still applies: `createRun` only
+   *  equips `ask_user_question` when the request is HITL-capable, the agent is
+   *  not a subagent, and the admin hasn't excluded it. */
+  const tools: string[] = resolveEphemeralTools(ephemeralAgent, modelSpec);
   if (modelSpec?.fileAuthoring === true) {
     tools.push(...fileAuthoringToolNames);
   }
 
-  const addedServers = new Set<string>();
   if (mcpServers.size > 0) {
-    for (const mcpServer of mcpServers) {
-      if (addedServers.has(mcpServer)) {
-        continue;
-      }
-      /** Address durable catalogs by the effective request overlay; request-scoped
-       *  overlays still expand fresh through `mcp_all`. */
-      const rawOverlayConfig = req.config?.mcpConfig?.[mcpServer];
-      const overlayConfig = rawOverlayConfig
-        ? validateMCPServerConfig(rawOverlayConfig)
-        : undefined;
-      const serverTools =
-        overlayConfig && requiresEphemeralUserConnection(overlayConfig)
-          ? null
-          : await deps.getMCPServerTools(userId, mcpServer, overlayConfig);
-      if (!serverTools) {
-        tools.push(`${mcp_all}${mcp_delimiter}${mcpServer}`);
-        addedServers.add(mcpServer);
-        continue;
-      }
-      tools.push(...Object.keys(serverTools));
-      addedServers.add(mcpServer);
+    const serverToolKeys = await mapWithConcurrency(
+      [...mcpServers],
+      getLookupConcurrency(req.config, 'mcpCatalogLookups'),
+      async (mcpServer): Promise<string[]> => {
+        /** Address durable catalogs by the effective request overlay; request-scoped
+         *  overlays still expand fresh through `mcp_all`. */
+        const rawOverlayConfig = req.config?.mcpConfig?.[mcpServer];
+        const overlayConfig = rawOverlayConfig
+          ? validateMCPServerConfig(rawOverlayConfig)
+          : undefined;
+        const serverTools =
+          overlayConfig && requiresEphemeralUserConnection(overlayConfig)
+            ? null
+            : await deps.getMCPServerTools(userId, mcpServer, overlayConfig, capabilityProfile);
+        return serverTools ? Object.keys(serverTools) : [`${mcp_all}${mcp_delimiter}${mcpServer}`];
+      },
+    );
+    for (const keys of serverToolKeys) {
+      tools.push(...keys);
     }
   }
 
@@ -166,35 +187,24 @@ export async function loadEphemeralAgent(
     tools,
   };
 
-  const backgroundToolOptions: AgentToolOptions | undefined = synthesizeBackgroundToolOptions({
-    ephemeralAgent,
-    modelSpec,
-  });
-  if (backgroundToolOptions) {
-    result.tool_options = backgroundToolOptions;
-  }
-  const intentToolOptions: AgentToolOptions | undefined = synthesizeIntentToolOptions({
-    ephemeralAgent,
-    modelSpec,
-  });
-  if (intentToolOptions) {
-    result.tool_options = mergeSynthesizedToolOptions(result.tool_options, intentToolOptions);
+  const toggleToolOptions = synthesizeToggleToolOptions({ ephemeralAgent, modelSpec });
+  if (toggleToolOptions) {
+    result.tool_options = toggleToolOptions;
   }
 
-  if (ephemeralAgent?.artifacts) {
-    result.artifacts = ephemeralAgent.artifacts;
+  const artifacts = normalizeArtifactMode(
+    resolveSpecArtifacts(ephemeralAgent?.artifacts, modelSpec?.artifacts),
+  );
+  if (artifacts != null) {
+    result.artifacts = artifacts;
   }
   if (modelSpec?.subagents) {
     result.subagents = modelSpec.subagents;
   }
   if (modelSpec && Object.prototype.hasOwnProperty.call(modelSpec, 'skills')) {
-    if (modelSpec.skills === true) {
-      result.skills_enabled = true;
-    } else if (modelSpec.skills === false) {
-      result.skills_enabled = false;
-      result.skills = [];
-    } else if (Array.isArray(modelSpec.skills)) {
-      result.skills_enabled = true;
+    const skillsEnabled = resolveSpecSkillsEnabled(ephemeralAgent?.skills, modelSpec.skills);
+    result.skills_enabled = skillsEnabled;
+    if (!skillsEnabled || Array.isArray(modelSpec.skills)) {
       result.skills = [];
     }
   }
@@ -223,8 +233,19 @@ export async function loadAgent(
     return null;
   }
 
-  // Set version count from versions array length
-  const agentWithVersion = agent as Agent & { versions?: unknown[]; version?: number };
-  agentWithVersion.version = agentWithVersion.versions ? agentWithVersion.versions.length : 0;
+  agent.version ??= agent.versions?.length ?? 0;
   return agent;
+}
+
+/** Resolve the primary chat agent after endpoint and model-spec options are applied. */
+export async function loadPrimaryAgent(
+  params: LoadAgentParams,
+  deps: LoadAgentDeps,
+): Promise<Agent | null> {
+  const { req, agent_id, endpoint } = params;
+  const agent = takeAuthorizedPrimaryAgent(req, agent_id);
+  if (agent && isAgentsEndpoint(endpoint) && !isEphemeralAgentId(agent_id)) {
+    return agent;
+  }
+  return loadAgent(params, deps);
 }
