@@ -8,6 +8,7 @@ const {
   stripReasoningLabelMetadata,
 } = require('librechat-data-provider');
 const {
+  editDraft,
   unescapeLaTeX,
   countTokens,
   sendFeedbackScore,
@@ -30,8 +31,8 @@ const db = require('~/models');
 const router = express.Router();
 router.use(requireJwtAuth);
 
-async function rejectSubagentThreadWrite(req, res, conversationId) {
-  const blocked = await isSubagentThreadWriteBlocked(
+function isThreadWriteBlocked(req, conversationId) {
+  return isSubagentThreadWriteBlocked(
     { getConvo: db.getConvo, store: subagentThreadTaskStore },
     {
       userId: req.user.id,
@@ -41,6 +42,10 @@ async function rejectSubagentThreadWrite(req, res, conversationId) {
         : {}),
     },
   );
+}
+
+async function rejectSubagentThreadWrite(req, res, conversationId) {
+  const blocked = await isThreadWriteBlocked(req, conversationId);
   if (!blocked) {
     return false;
   }
@@ -307,6 +312,28 @@ router.post('/artifact/:messageId', async (req, res) => {
     });
   } catch (error) {
     logger.error('Error editing artifact:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+router.post('/draft/:messageId', async (req, res) => {
+  try {
+    const { status, body } = await editDraft(
+      {
+        getMessage: db.getMessage,
+        saveMessage: db.saveMessage,
+        isWriteBlocked: (conversationId) => isThreadWriteBlocked(req, conversationId),
+      },
+      {
+        userId: req.user.id,
+        isTemporary: req.body?.isTemporary,
+        interfaceConfig: req.config?.interfaceConfig,
+      },
+      { ...req.body, messageId: req.params.messageId },
+    );
+    res.status(status).json(body);
+  } catch (error) {
+    logger.error('Error editing draft:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
