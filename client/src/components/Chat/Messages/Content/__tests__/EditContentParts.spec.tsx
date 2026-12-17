@@ -3,6 +3,7 @@ import { ContentTypes } from 'librechat-data-provider';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { FileCitation, TMessage, TMessageContentParts } from 'librechat-data-provider';
 import EditContentParts from '../EditContentParts';
+import { hideWorkNotes } from '~/utils/workNotes';
 
 const mockMutateAsync = jest.fn();
 const mockSetMessages = jest.fn();
@@ -124,21 +125,11 @@ describe('EditContentParts', () => {
     expect(enterEdit).toHaveBeenCalledWith(true);
   });
 
-  it('clears the cached reasoning title when its reasoning text is edited', async () => {
+  it('keeps reasoning in the read-only renderer', () => {
     const reasoningContent = [
-      {
-        type: ContentTypes.THINK,
-        think: 'Original reasoning',
-        agentId: 'agent-1',
-        reasoning_label: 'Inspecting the original path',
-        reasoning_label_step_id: 'reasoning-step-1',
-        reasoning_label_attempts: 3,
-        reasoning_label_submitted_chars: 18,
-        reasoning_label_revision: 2,
-        reasoning_label_status: 'complete',
-      },
+      { type: ContentTypes.THINK, think: 'Private reasoning' },
+      { type: ContentTypes.TEXT, text: 'Final answer' },
     ] as TMessageContentParts[];
-    message.content = reasoningContent;
 
     render(
       <EditContentParts
@@ -148,23 +139,52 @@ describe('EditContentParts', () => {
         enterEdit={jest.fn()}
         siblingIdx={0}
         setSiblingIdx={jest.fn()}
+        renderReadOnlyPart={(part) => <div data-testid={`read-only-${part.type}`}>{part.type}</div>}
+      />,
+    );
+
+    expect(screen.getAllByRole('textbox')).toHaveLength(1);
+    expect(screen.getByRole('textbox')).toHaveValue('Final answer');
+    expect(screen.getByTestId(`read-only-${ContentTypes.THINK}`)).toBeInTheDocument();
+  });
+
+  it('offers only the final reply of a turn whose work notes are hidden', async () => {
+    const turn = hideWorkNotes(
+      [
+        { type: ContentTypes.TEXT, text: 'Reading the file first.' },
+        {
+          type: ContentTypes.TOOL_CALL,
+          tool_call: { type: 'tool_call', name: 'read_file', args: '{}', output: 'ok' },
+        },
+        { type: ContentTypes.TEXT, text: 'Now writing the deck.' },
+        {
+          type: ContentTypes.TOOL_CALL,
+          tool_call: { type: 'tool_call', name: 'write_file', args: '{}', output: 'ok' },
+        },
+        { type: ContentTypes.TEXT, text: 'Your deck is ready.' },
+      ] as TMessageContentParts[],
+      false,
+    ) as TMessageContentParts[];
+
+    render(
+      <EditContentParts
+        content={turn}
+        messageId={message.messageId}
+        isSubmitting={false}
+        enterEdit={jest.fn()}
+        siblingIdx={0}
+        setSiblingIdx={jest.fn()}
         renderReadOnlyPart={() => null}
       />,
     );
 
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Edited reasoning' } });
+    expect(screen.getAllByRole('textbox')).toHaveLength(1);
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Deck updated.' } });
     fireEvent.click(screen.getByRole('button', { name: 'com_ui_save' }));
 
-    await waitFor(() => expect(mockSetMessages).toHaveBeenCalledTimes(1));
-    const reconciled = mockSetMessages.mock.calls[0][0] as TMessage[];
-    const edited = reconciled.find((item) => item.messageId === message.messageId);
-    expect(edited?.content).toEqual([
-      {
-        type: ContentTypes.THINK,
-        think: 'Edited reasoning',
-        agentId: 'agent-1',
-      },
-    ]);
+    await waitFor(() =>
+      expect(mockMutateAsync).toHaveBeenCalledWith(expect.objectContaining({ index: 4 })),
+    );
   });
 
   it('reruns an assistant response with the edited content value', () => {
