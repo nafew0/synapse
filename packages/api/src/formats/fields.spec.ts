@@ -124,7 +124,7 @@ describe('format fields', () => {
     const lines = await wordParagraphs(await retagWordFile(original, spec));
     expect(lines).toContain('Old copy two');
     expect(() => removeField(spec, 'officer')).toThrow('at least one field');
-    expect(() => removeField(SPEC, 'missing')).toThrow('not in this format');
+    expect(() => removeField(SPEC, 'missing')).toThrow('not in this template');
   });
 
   it('changes a label and source without moving the field', () => {

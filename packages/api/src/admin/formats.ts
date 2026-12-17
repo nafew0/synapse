@@ -238,14 +238,14 @@ export function createAdminFormatHandlers(deps: AdminFormatDeps): AdminFormatHan
           return;
         }
         logger.error('[admin/formats] request failed', error);
-        res.status(500).json({ error: 'Format request failed' });
+        res.status(500).json({ error: 'Template request failed' });
       }
     };
 
   const findFormat = async (id: unknown) => {
     const format = isId(id) ? await methods.getKbFormat(id) : null;
     if (!format) {
-      throw new FormatRequestError(404, 'Format not found');
+      throw new FormatRequestError(404, 'Template not found');
     }
     return format;
   };
@@ -337,7 +337,7 @@ export function createAdminFormatHandlers(deps: AdminFormatDeps): AdminFormatHan
         const issue = parsed.error.issues[0];
         throw new FormatRequestError(
           400,
-          `Invalid format: ${issue.path.join('.')}: ${issue.message}`,
+          `Invalid template: ${issue.path.join('.')}: ${issue.message}`,
         );
       }
       update.spec = parsed.data;
@@ -356,8 +356,8 @@ export function createAdminFormatHandlers(deps: AdminFormatDeps): AdminFormatHan
     const format = await methods.approveKbFormat(String(existing._id), req.user?.id ?? null);
     if (!format) {
       const reason = !(existing.usedFor ?? '').trim()
-        ? 'Write what this format is used for before approving it'
-        : 'Only a drafted format can be approved';
+        ? 'Write what this template is used for before approving it'
+        : 'Only a drafted template can be approved';
       throw new FormatRequestError(409, reason);
     }
     forgetInstitutionFormats(tenantId);
@@ -430,7 +430,7 @@ export function createAdminFormatHandlers(deps: AdminFormatDeps): AdminFormatHan
     if ((format.status !== 'draft' && format.status !== 'approved') || !format.spec) {
       throw new FormatRequestError(
         409,
-        'Wait until the format is drafted before changing its fields',
+        'Wait until the template is drafted before changing its fields',
       );
     }
     return { format, spec: format.spec as TFormatSpec };
@@ -487,7 +487,7 @@ export function createAdminFormatHandlers(deps: AdminFormatDeps): AdminFormatHan
     }
     const template = (format.assets ?? []).find((item) => item.name === TEMPLATE_DOCX);
     if (spec.kind !== 'docx-fill' || !template) {
-      throw new FormatRequestError(409, 'Fields can be added to a Word or Excel format only');
+      throw new FormatRequestError(409, 'Fields can be added to a Word or Excel template only');
     }
     const added = await addWordField({
       original: await uploadedFile(format),

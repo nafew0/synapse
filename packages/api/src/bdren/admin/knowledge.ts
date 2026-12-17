@@ -102,7 +102,7 @@ export function createKnowledgeHandlers(deps: KnowledgeDeps): KnowledgeHandlers 
     const formatCategory =
       typeof body.category === 'string' ? body.category.trim().toLowerCase().slice(0, 60) : '';
     if (useAsFormat && !documentId && deps.formats && (!title || !formatCategory)) {
-      fail(res, 400, 'Give the format a name and a category before uploading it');
+      fail(res, 400, 'Give the template a name and a category before uploading it');
       return;
     }
     if (useAsFormat && (!deps.formats || documentId)) {
@@ -111,7 +111,7 @@ export function createKnowledgeHandlers(deps: KnowledgeDeps): KnowledgeHandlers 
         400,
         documentId
           ? "A new version keeps the document's format; upload a new file to make another format"
-          : 'Formats are not available on this server',
+          : 'Templates are not available on this server',
       );
       return;
     }

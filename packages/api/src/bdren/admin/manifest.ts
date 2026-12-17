@@ -42,7 +42,7 @@ export const ADMIN_SECTIONS: readonly ManifestSection[] = [
 /** Institution formats: offered only when the server can draft them. */
 export const FORMATS_SECTION: ManifestSection = {
   key: 'formats',
-  title: 'Formats',
+  title: 'Templates',
   paths: {
     list: 'GET /api/bdren/institutions/{orgId}/formats',
     get: 'GET /api/bdren/institutions/{orgId}/formats/{id}',

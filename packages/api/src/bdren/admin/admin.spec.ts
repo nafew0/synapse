@@ -922,7 +922,7 @@ describe('formats', () => {
     for (const missing of [{ title: '' }, { category: ' ' }, { title: undefined }]) {
       const { ticket } = await uploadPicture({ useAsFormat: true, ...missing });
       expect(ticket.status).toBe(400);
-      expect(ticket.body.error).toBe('Give the format a name and a category before uploading it');
+      expect(ticket.body.error).toBe('Give the template a name and a category before uploading it');
     }
     await uploadPicture();
     await settle();

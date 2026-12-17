@@ -81,7 +81,7 @@ function valid(spec: TFormatSpec): TFormatSpec {
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     throw new FieldChangeError(
-      `That change would break the format: ${issue.path.join('.')}: ${issue.message}`,
+      `That change would break the template: ${issue.path.join('.')}: ${issue.message}`,
     );
   }
   return parsed.data;
@@ -245,7 +245,7 @@ export function updateField(spec: TFormatSpec, name: string, details: FieldDetai
   }
   const current = spec.fields[name];
   if (!current) {
-    throw new FieldChangeError('That field is not in this format');
+    throw new FieldChangeError('That field is not in this template');
   }
   const { blank: _blank, ...rest } = current;
   const changed = fieldFrom(
@@ -268,7 +268,7 @@ export function removeField(spec: TFormatSpec, name: string): TFormatSpec {
     throw new FieldChangeError('Fields of a rebuilt layout cannot be changed here');
   }
   if (!spec.fields[name]) {
-    throw new FieldChangeError('That field is not in this format');
+    throw new FieldChangeError('That field is not in this template');
   }
   const fields = Object.fromEntries(Object.entries(spec.fields).filter(([key]) => key !== name));
   if (spec.kind === 'xlsx-cells') {
@@ -276,7 +276,7 @@ export function removeField(spec: TFormatSpec, name: string): TFormatSpec {
   }
   const edits = spec.edits.filter((edit) => edit.mode === 'remove' || edit.field !== name);
   if (!edits.some((edit) => edit.mode !== 'remove')) {
-    throw new FieldChangeError('A format needs at least one field');
+    throw new FieldChangeError('A template needs at least one field');
   }
   return valid({ ...spec, edits, fields });
 }
@@ -284,7 +284,7 @@ export function removeField(spec: TFormatSpec, name: string): TFormatSpec {
 /** Tags the uploaded Word file again after a field was changed or removed. */
 export async function retagWordFile(original: Buffer, spec: TFormatSpec): Promise<Buffer> {
   if (spec.kind !== 'docx-fill') {
-    throw new FieldChangeError('Only a Word format has a template file');
+    throw new FieldChangeError('Only a Word template has a template file');
   }
   return (await tagWordFile(original, spec)).buffer;
 }
