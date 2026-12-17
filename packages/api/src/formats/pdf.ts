@@ -1,7 +1,7 @@
 import type { TextItem } from 'pdfjs-dist/types/src/display/api';
 
 export interface PdfFirstPage {
-  /** The first page drawn as a PNG, about 2000 px on its long side. */
+  /** The first page drawn as a PNG, 2000 px on its long side unless asked otherwise. */
   png: Buffer;
   /** Its text layer, one entry per printed line, top to bottom; empty for a scan. */
   lines: string[];
@@ -46,14 +46,17 @@ export function toLines(items: Positioned[]): string[] {
  * Draws a PDF's first page and reads its text, for drafting a format from it. pdfjs draws in Node
  * through its bundled canvas (@napi-rs/canvas).
  */
-export async function readPdfFirstPage(buffer: Buffer): Promise<PdfFirstPage> {
+export async function readPdfFirstPage(
+  buffer: Buffer,
+  longSide: number = LONG_SIDE_PX,
+): Promise<PdfFirstPage> {
   /* ESM-only package: imported here, as files/scan/read.ts does, so Jest can load other modules. */
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const pdf = await getDocument({ data: new Uint8Array(buffer), isEvalSupported: false }).promise;
   try {
     const page = await pdf.getPage(1);
     const base = page.getViewport({ scale: 1 });
-    const scale = LONG_SIDE_PX / Math.max(base.width, base.height);
+    const scale = longSide / Math.max(base.width, base.height);
     const viewport = page.getViewport({ scale });
     const factory = pdf.canvasFactory as {
       create(

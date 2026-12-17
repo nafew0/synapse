@@ -5,7 +5,16 @@ import { getTenantId, SYSTEM_TENANT_ID } from '~/config/tenantContext';
 export type KbFormatUpdate = Partial<
   Pick<
     IKbFormat,
-    'version' | 'kind' | 'status' | 'name' | 'category' | 'usedFor' | 'spec' | 'assets' | 'error' | 'checks'
+    | 'version'
+    | 'kind'
+    | 'status'
+    | 'name'
+    | 'category'
+    | 'usedFor'
+    | 'spec'
+    | 'assets'
+    | 'error'
+    | 'checks'
   >
 >;
 
@@ -26,6 +35,8 @@ export interface KbFormatMethods {
     documentId: string;
     version: number;
     name: string;
+    /** The admin's category, when they chose one at upload. */
+    category?: string;
     createdBy?: string | null;
   }): Promise<IKbFormat>;
   getKbFormat(formatId: string): Promise<IKbFormat | null>;
@@ -59,11 +70,13 @@ export function createKbFormatMethods(mongoose: typeof import('mongoose')): KbFo
     documentId,
     version,
     name,
+    category,
     createdBy = null,
   }: {
     documentId: string;
     version: number;
     name: string;
+    category?: string;
     createdBy?: string | null;
   }): Promise<IKbFormat> {
     const tenantId = requireTenant();
@@ -74,6 +87,7 @@ export function createKbFormatMethods(mongoose: typeof import('mongoose')): KbFo
         documentId,
         version,
         name,
+        ...(category ? { category } : {}),
         status: 'drafting',
         createdBy,
       });

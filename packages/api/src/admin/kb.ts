@@ -169,6 +169,12 @@ async function removeFromIndex(
   }
 }
 
+/** An admin-chosen format category, as the console sends it with an upload. */
+const readCategory = (value: unknown): string | undefined => {
+  const category = typeof value === 'string' ? value.trim().toLowerCase().slice(0, 60) : '';
+  return category || undefined;
+};
+
 export function createAdminKbHandlers(deps: AdminKbDeps): AdminKbHandlers {
   const { methods, store } = deps;
 
@@ -268,6 +274,8 @@ export function createAdminKbHandlers(deps: AdminKbDeps): AdminKbHandlers {
             documentId: String(document._id),
             version: document.latestVersion,
             title: document.title,
+            category: readCategory(req.body?.category),
+            filename: file.filename,
             buffer: req.file!.buffer,
             mimeType: file.mimeType,
             userId: userId(req),

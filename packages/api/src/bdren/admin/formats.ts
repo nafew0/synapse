@@ -18,6 +18,9 @@ export interface ConsoleFormatHandlers {
   approve: FormatHandler;
   redraft: FormatHandler;
   remove: FormatHandler;
+  addField: FormatHandler;
+  updateField: FormatHandler;
+  removeField: FormatHandler;
 }
 
 /** The console-facing format handlers. The tenant is only ever `req.bdren.tenantId`. */
@@ -55,5 +58,8 @@ export function createConsoleFormatHandlers(deps: ConsoleFormatDeps): ConsoleFor
     approve: audited('institution.kb_format_approved', formats.approve),
     redraft: audited('institution.kb_format_redrafted', formats.redraft),
     remove: audited('institution.kb_format_deleted', formats.remove),
+    addField: audited('institution.kb_format_field_added', formats.addField),
+    updateField: audited('institution.kb_format_field_updated', formats.updateField),
+    removeField: audited('institution.kb_format_field_removed', formats.removeField),
   };
 }

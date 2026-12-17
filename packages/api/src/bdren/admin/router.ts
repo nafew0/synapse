@@ -109,6 +109,9 @@ export function createBdrenRouter(deps: InstitutionAdminRouterDeps): Router {
     institution.post('/formats/:formatId/approve', formats.approve as RequestHandler);
     institution.post('/formats/:formatId/redraft', formats.redraft as RequestHandler);
     institution.delete('/formats/:formatId', formats.remove as RequestHandler);
+    institution.post('/formats/:formatId/fields', formats.addField as RequestHandler);
+    institution.patch('/formats/:formatId/fields/:field', formats.updateField as RequestHandler);
+    institution.delete('/formats/:formatId/fields/:field', formats.removeField as RequestHandler);
   }
   router.use('/institutions/:orgId', institution);
   return router;

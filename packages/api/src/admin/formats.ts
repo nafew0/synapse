@@ -1,12 +1,22 @@
+import path from 'path';
 import { formatSpecSchema, FORMAT_USED_FOR_MAX } from 'librechat-data-provider';
 import { logger, tenantStorage } from '@librechat/data-schemas';
 import type { IKbFormat, KbFormatMethods, KbMethods } from '@librechat/data-schemas';
-import type { TKbFormat } from 'librechat-data-provider';
+import type { FormatFieldSource, TFormatSpec, TKbFormat } from 'librechat-data-provider';
 import type { Request, Response } from 'express';
 import type { FormatDrafter } from '~/formats/draft';
 import type { KbFileStore } from '~/kb/store';
-import { FORMAT_SOURCE_TYPES, FORMAT_UNSUPPORTED_MESSAGE } from '~/formats/draft';
+import { FORMAT_SOURCE_TYPES, FORMAT_UNSUPPORTED_MESSAGE, TEMPLATE_DOCX } from '~/formats/draft';
 import { forgetInstitutionFormats } from '~/formats/catalog';
+import { firstPageThumbnail } from '~/formats/thumbnail';
+import {
+  addSheetField,
+  addWordField,
+  FieldChangeError,
+  removeField,
+  retagWordFile,
+  updateField,
+} from '~/formats/fields';
 
 type FormatRequest = Request & { user?: { id?: string } };
 
@@ -39,6 +49,21 @@ class FormatRequestError extends Error {
 
 const isId = (id: unknown): id is string => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id);
 
+/** An Excel format keeps no copy of its own: this name serves the uploaded workbook it was drafted from. */
+export const TEMPLATE_XLSX = 'template.xlsx';
+/** A picture of the uploaded file's first page, drawn on request. */
+export const THUMBNAIL = 'thumbnail.png';
+/** `source.docx`, `source.pdf`…: the uploaded file itself, under its own extension. */
+export const SOURCE = 'source';
+const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+const assetNames = (format: IKbFormat): string[] => {
+  const names = (format.assets ?? []).map((asset) => asset.name);
+  return format.kind === 'xlsx-cells' && !names.includes(TEMPLATE_XLSX)
+    ? [TEMPLATE_XLSX, ...names]
+    : names;
+};
+
 export const toFormatView = (format: IKbFormat): TKbFormat => ({
   id: String(format._id),
   documentId: String(format.documentId),
@@ -49,7 +74,7 @@ export const toFormatView = (format: IKbFormat): TKbFormat => ({
   category: format.category ?? '',
   usedFor: format.usedFor ?? '',
   spec: (format.spec as TKbFormat['spec']) ?? null,
-  assets: (format.assets ?? []).map((asset) => asset.name),
+  assets: assetNames(format),
   error: format.error ?? null,
   checks: format.checks ?? [],
   approvedAt: format.approvedAt ? new Date(format.approvedAt).toISOString() : null,
@@ -67,6 +92,10 @@ export interface KbFormatHooks {
     documentId: string;
     version: number;
     title: string;
+    /** Set when the admin named the format and chose its category at upload: both are kept as given. */
+    category?: string;
+    /** The uploaded file's name, shown to the drafter when the admin named the format. */
+    filename?: string;
     buffer: Buffer;
     mimeType: string;
     userId: string | null;
@@ -86,10 +115,25 @@ export interface KbFormatHooks {
 export function createKbFormatHooks(deps: Omit<AdminFormatDeps, 'resolveTenant'>): KbFormatHooks {
   const { methods, store, drafter } = deps;
 
-  const runDraft = (input: Parameters<FormatDrafter['draft']>[0]) => {
-    drafter.draft(input).catch((error: Error) => {
-      logger.error(`[formats] drafting ${input.formatId} stopped: ${error.message}`);
-    });
+  /** Drafts in the background; a name and category the admin chose are put back once the draft is written. */
+  const runDraft = (
+    input: Parameters<FormatDrafter['draft']>[0],
+    chosen?: { name: string; category: string },
+  ) => {
+    drafter
+      .draft(input)
+      .then(async () => {
+        if (!chosen) {
+          return;
+        }
+        await tenantStorage.run({ tenantId: input.tenantId }, () =>
+          methods.updateKbFormat(input.formatId, chosen),
+        );
+        forgetInstitutionFormats(input.tenantId);
+      })
+      .catch((error: Error) => {
+        logger.error(`[formats] drafting ${input.formatId} stopped: ${error.message}`);
+      });
   };
 
   const startDraft: KbFormatHooks['startDraft'] = async (input) => {
@@ -97,16 +141,21 @@ export function createKbFormatHooks(deps: Omit<AdminFormatDeps, 'resolveTenant'>
       documentId: input.documentId,
       version: input.version,
       name: input.title,
+      category: input.category,
       createdBy: input.userId,
     });
     forgetInstitutionFormats(input.tenantId);
-    runDraft({
-      tenantId: input.tenantId,
-      formatId: String(format._id),
-      buffer: input.buffer,
-      mimeType: input.mimeType,
-      title: input.title,
-    });
+    const chosen = input.category ? { name: input.title, category: input.category } : undefined;
+    runDraft(
+      {
+        tenantId: input.tenantId,
+        formatId: String(format._id),
+        buffer: input.buffer,
+        mimeType: input.mimeType,
+        title: chosen && input.filename ? input.filename : input.title,
+      },
+      chosen,
+    );
     return format;
   };
 
@@ -138,7 +187,33 @@ export interface AdminFormatHandlers {
   redraft: Handler;
   remove: Handler;
   asset: Handler;
+  addField: Handler;
+  updateField: Handler;
+  removeField: Handler;
 }
+
+/** What the console sends to add a field: a label, and text selected in a Word template or one cell of a form. */
+interface FieldBody {
+  label?: unknown;
+  source?: unknown;
+  blank?: unknown;
+  text?: unknown;
+  paragraph?: unknown;
+  occurrence?: unknown;
+  offset?: unknown;
+  cell?: unknown;
+}
+
+const readDetails = (body: FieldBody) => ({
+  label: typeof body.label === 'string' ? body.label : '',
+  source: Array.isArray(body.source)
+    ? (body.source.filter((s) => typeof s === 'string') as FormatFieldSource[])
+    : undefined,
+  blank: typeof body.blank === 'boolean' ? body.blank : undefined,
+});
+
+const count = (value: unknown): number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : -1;
 
 export function createAdminFormatHandlers(deps: AdminFormatDeps): AdminFormatHandlers {
   const { methods, store } = deps;
@@ -156,6 +231,10 @@ export function createAdminFormatHandlers(deps: AdminFormatDeps): AdminFormatHan
       } catch (error) {
         if (error instanceof FormatRequestError) {
           res.status(error.status).json({ error: error.message });
+          return;
+        }
+        if (error instanceof FieldChangeError) {
+          res.status(400).json({ error: error.message });
           return;
         }
         logger.error('[admin/formats] request failed', error);
@@ -298,6 +377,46 @@ export function createAdminFormatHandlers(deps: AdminFormatDeps): AdminFormatHan
   const asset = scoped(async (req, res) => {
     const existing = await findFormat(req.params.formatId);
     const found = (existing.assets ?? []).find((item) => item.name === req.params.name);
+    if (!found && (req.params.name === THUMBNAIL || req.params.name.startsWith(`${SOURCE}.`))) {
+      const version = await methods.getKbDocumentVersion(
+        String(existing.documentId),
+        existing.version,
+      );
+      const extension = version ? path.extname(version.filename).toLowerCase() : '';
+      if (version && req.params.name === `${SOURCE}${extension}`) {
+        res.type(version.mimeType);
+        res.send(await store.read(version.fileRef));
+        return;
+      }
+      const png =
+        version && req.params.name === THUMBNAIL
+          ? await firstPageThumbnail({
+              fileRef: version.fileRef,
+              filename: version.filename,
+              mimeType: version.mimeType,
+              read: () => store.read(version.fileRef),
+            })
+          : null;
+      if (!png) {
+        throw new FormatRequestError(404, 'Asset not found');
+      }
+      res.set('Cache-Control', 'private, max-age=300');
+      res.type('image/png');
+      res.send(png);
+      return;
+    }
+    if (!found && req.params.name === TEMPLATE_XLSX && existing.kind === 'xlsx-cells') {
+      const version = await methods.getKbDocumentVersion(
+        String(existing.documentId),
+        existing.version,
+      );
+      if (!version) {
+        throw new FormatRequestError(404, 'Asset not found');
+      }
+      res.type(XLSX_TYPE);
+      res.send(await store.read(version.fileRef));
+      return;
+    }
     if (!found) {
       throw new FormatRequestError(404, 'Asset not found');
     }
@@ -305,5 +424,112 @@ export function createAdminFormatHandlers(deps: AdminFormatDeps): AdminFormatHan
     res.send(await store.read(found.fileRef));
   });
 
-  return { list, get, create, update, approve, redraft, remove, asset };
+  /** A format whose fields the admin may change: drafted or in use, with a spec. */
+  const editable = async (id: unknown) => {
+    const format = await findFormat(id);
+    if ((format.status !== 'draft' && format.status !== 'approved') || !format.spec) {
+      throw new FormatRequestError(
+        409,
+        'Wait until the format is drafted before changing its fields',
+      );
+    }
+    return { format, spec: format.spec as TFormatSpec };
+  };
+
+  const uploadedFile = async (format: IKbFormat) => {
+    const version = await methods.getKbDocumentVersion(String(format.documentId), format.version);
+    if (!version) {
+      throw new FormatRequestError(404, 'The uploaded file is missing');
+    }
+    return store.read(version.fileRef);
+  };
+
+  /**
+   * Saves changed fields. A changed Word template replaces the old file. A format in use goes back
+   * to review, so members only get it once the admin approves the change.
+   */
+  const saveFields = async (
+    format: IKbFormat,
+    tenantId: string,
+    spec: TFormatSpec,
+    template?: Buffer,
+  ) => {
+    const old = (format.assets ?? []).find((item) => item.name === TEMPLATE_DOCX);
+    let assets = format.assets ?? [];
+    if (template) {
+      const fileRef = await store.save({ tenantId, extension: '.docx', buffer: template });
+      assets = [
+        ...assets.filter((item) => item.name !== TEMPLATE_DOCX),
+        { name: TEMPLATE_DOCX, fileRef },
+      ];
+    }
+    const saved = await methods.updateKbFormat(String(format._id), {
+      spec,
+      assets,
+      ...(format.status === 'approved' ? { status: 'draft' as const } : {}),
+    });
+    if (template && old) {
+      await store.remove(old.fileRef).catch(() => undefined);
+    }
+    forgetInstitutionFormats(tenantId);
+    return saved!;
+  };
+
+  const addField = scoped(async (req, res, tenantId) => {
+    const { format, spec } = await editable(req.params.formatId);
+    const body = (req.body ?? {}) as FieldBody;
+    const details = readDetails(body);
+    if (spec.kind === 'xlsx-cells') {
+      const added = addSheetField(spec, typeof body.cell === 'string' ? body.cell : '', details);
+      const saved = await saveFields(format, tenantId, added.spec);
+      res.status(201).json({ format: toFormatView(saved), field: added.field });
+      return;
+    }
+    const template = (format.assets ?? []).find((item) => item.name === TEMPLATE_DOCX);
+    if (spec.kind !== 'docx-fill' || !template) {
+      throw new FormatRequestError(409, 'Fields can be added to a Word or Excel format only');
+    }
+    const added = await addWordField({
+      original: await uploadedFile(format),
+      template: await store.read(template.fileRef),
+      spec,
+      details,
+      selection: {
+        text: typeof body.text === 'string' ? body.text : '',
+        paragraph: typeof body.paragraph === 'string' ? body.paragraph : '',
+        occurrence: count(body.occurrence),
+        offset: count(body.offset),
+      },
+    });
+    const saved = await saveFields(format, tenantId, added.spec, added.buffer);
+    res.status(201).json({ format: toFormatView(saved), field: added.field });
+  });
+
+  const changeField = scoped(async (req, res, tenantId) => {
+    const { format, spec } = await editable(req.params.formatId);
+    const next = updateField(spec, req.params.field, readDetails((req.body ?? {}) as FieldBody));
+    res.json({ format: toFormatView(await saveFields(format, tenantId, next)) });
+  });
+
+  const dropField = scoped(async (req, res, tenantId) => {
+    const { format, spec } = await editable(req.params.formatId);
+    const next = removeField(spec, req.params.field);
+    const template =
+      next.kind === 'docx-fill' ? await retagWordFile(await uploadedFile(format), next) : undefined;
+    res.json({ format: toFormatView(await saveFields(format, tenantId, next, template)) });
+  });
+
+  return {
+    list,
+    get,
+    create,
+    update,
+    approve,
+    redraft,
+    remove,
+    asset,
+    addField,
+    updateField: changeField,
+    removeField: dropField,
+  };
 }

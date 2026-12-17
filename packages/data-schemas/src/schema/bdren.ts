@@ -38,6 +38,7 @@ export const bdrenUploadTicketSchema: Schema<IBdrenUploadTicket> = new Schema<IB
     docType: { type: String },
     documentId: { type: String },
     useAsFormat: { type: Boolean },
+    formatCategory: { type: String },
     /** Kept for an hour past expiry so a late use is told "expired", then removed. */
     expiresAt: { type: Date, required: true, expires: 60 * 60 },
     usedAt: { type: Date, default: null },

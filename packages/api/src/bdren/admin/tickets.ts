@@ -35,6 +35,7 @@ export type TicketRequest = Pick<
   | 'docType'
   | 'documentId'
   | 'useAsFormat'
+  | 'formatCategory'
 >;
 
 /**

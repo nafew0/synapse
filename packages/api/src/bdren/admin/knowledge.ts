@@ -99,6 +99,12 @@ export function createKnowledgeHandlers(deps: KnowledgeDeps): KnowledgeHandlers 
     }
     const documentId = typeof body.documentId === 'string' ? body.documentId : undefined;
     const useAsFormat = body.useAsFormat === true;
+    const formatCategory =
+      typeof body.category === 'string' ? body.category.trim().toLowerCase().slice(0, 60) : '';
+    if (useAsFormat && !documentId && deps.formats && (!title || !formatCategory)) {
+      fail(res, 400, 'Give the format a name and a category before uploading it');
+      return;
+    }
     if (useAsFormat && (!deps.formats || documentId)) {
       fail(
         res,
@@ -131,7 +137,7 @@ export function createKnowledgeHandlers(deps: KnowledgeDeps): KnowledgeHandlers 
       title,
       docType,
       documentId,
-      ...(useAsFormat ? { useAsFormat } : {}),
+      ...(useAsFormat ? { useAsFormat, formatCategory } : {}),
     });
     if (!ticket) {
       fail(res, 503, 'Upload links are not configured');
@@ -262,6 +268,7 @@ export function createKnowledgeHandlers(deps: KnowledgeDeps): KnowledgeHandlers 
         title: ticket.title,
         docType: ticket.docType,
         useAsFormat: ticket.useAsFormat === true,
+        ...(ticket.formatCategory ? { category: ticket.formatCategory } : {}),
       };
       req.params = { ...req.params, documentId: ticket.documentId ?? '' };
       const replacing = Boolean(ticket.documentId);

@@ -147,6 +147,8 @@ beforeAll(async () => {
       await tenantStorage.run({ tenantId: input.tenantId }, () =>
         methods.updateKbFormat(input.formatId, {
           status: 'draft',
+          name: 'Name the drafter chose',
+          category: 'letter',
           kind: 'docx-layout',
           spec: { kind: 'docx-layout' } as never,
           checks: ['Upload the Word file'],
@@ -813,7 +815,13 @@ describe('formats', () => {
   ) => {
     const ticket = await call('POST', '/knowledge/upload-url', {
       ...who,
-      body: { filename: 'notice.png', sizeBytes: PNG.length, title: 'Notice', ...extra },
+      body: {
+        filename: 'notice.png',
+        sizeBytes: PNG.length,
+        title: 'Notice',
+        category: 'Notice',
+        ...extra,
+      },
     });
     if (ticket.status !== 201) return { ticket, upload: null };
     const form = new FormData();
@@ -908,5 +916,109 @@ describe('formats', () => {
     expect(made.body.format).toMatchObject({ documentId, status: 'drafting' });
     const plain = (await makeDoc('tenant-a', 'plain')).document;
     expect((await call('POST', `/knowledge/${String(plain._id)}/format`)).status).toBe(400);
+  });
+
+  it('needs a name and a category to upload a format, and keeps both after drafting', async () => {
+    for (const missing of [{ title: '' }, { category: ' ' }, { title: undefined }]) {
+      const { ticket } = await uploadPicture({ useAsFormat: true, ...missing });
+      expect(ticket.status).toBe(400);
+      expect(ticket.body.error).toBe('Give the format a name and a category before uploading it');
+    }
+    await uploadPicture();
+    await settle();
+    const [format] = (await call('GET', '/formats')).body.formats;
+    expect(format).toMatchObject({ name: 'Notice', category: 'notice', status: 'draft' });
+  });
+
+  it('draws the first page of the uploaded file and serves the file itself', async () => {
+    await uploadPicture();
+    await settle();
+    const { id } = (await call('GET', '/formats')).body.formats[0];
+    const asset = (name: string) =>
+      fetch(`${base}/institutions/org-a/formats/${id}/assets/${name}`, {
+        headers: { 'x-product-key': KEY, 'x-acting-subject': 'sub-admin-a' },
+      });
+    const thumbnail = await asset('thumbnail.png');
+    expect(thumbnail.status).toBe(200);
+    expect(thumbnail.headers.get('content-type')).toContain('image/png');
+    const png = Buffer.from(await thumbnail.arrayBuffer());
+    expect(png.subarray(1, 4).toString()).toBe('PNG');
+    const source = await asset('source.png');
+    expect(source.status).toBe(200);
+    expect(Buffer.from(await source.arrayBuffer()).equals(PNG)).toBe(true);
+    expect((await asset('source.docx')).status).toBe(404);
+  });
+
+  it("serves an Excel format's uploaded workbook as its template, and only for Excel formats", async () => {
+    await uploadPicture();
+    await settle();
+    const { id } = (await call('GET', '/formats')).body.formats[0];
+    const asset = (org = 'org-a') =>
+      fetch(`${base}/institutions/${org}/formats/${id}/assets/template.xlsx`, {
+        headers: {
+          'x-product-key': KEY,
+          'x-acting-subject': org === 'org-a' ? 'sub-admin-a' : 'sub-admin-b',
+        },
+      });
+    expect((await asset()).status).toBe(404);
+
+    await tenantStorage.run({ tenantId: 'tenant-a' }, () =>
+      methods.updateKbFormat(id, { kind: 'xlsx-cells', spec: { kind: 'xlsx-cells' } as never }),
+    );
+    expect((await call('GET', `/formats/${id}`)).body.format.assets).toEqual(['template.xlsx']);
+    const served = await asset();
+    expect(served.status).toBe(200);
+    expect(served.headers.get('content-type')).toContain('spreadsheetml');
+    expect(Buffer.from(await served.arrayBuffer()).equals(PNG)).toBe(true);
+    expect((await asset('org-b')).status).toBe(404);
+  });
+
+  it('lets the admin add, rename and remove a field, sending a format in use back to review', async () => {
+    await uploadPicture();
+    await settle();
+    const { id } = (await call('GET', '/formats')).body.formats[0];
+    const field = (body: Record<string, unknown>) =>
+      call('POST', `/formats/${id}/fields`, { body });
+    expect((await field({ cell: 'D4', label: 'Department' })).status).toBe(409);
+
+    await tenantStorage.run({ tenantId: 'tenant-a' }, () =>
+      methods.updateKbFormat(id, {
+        kind: 'xlsx-cells',
+        status: 'approved',
+        spec: {
+          kind: 'xlsx-cells',
+          sheet: 'Form',
+          dropSheets: [],
+          clear: [],
+          fields: { name: { label: 'Name', type: 'text', source: ['profile'], cell: 'B3' } },
+        } as never,
+      }),
+    );
+    const added = await field({ cell: 'D4', label: 'Department', source: ['profile'] });
+    expect(added.status).toBe(201);
+    expect(added.body.field).toBe('department');
+    expect(added.body.format.status).toBe('draft');
+    expect(added.body.format.spec.fields.department).toMatchObject({
+      cell: 'D4',
+      source: ['profile'],
+    });
+    expect((await field({ cell: 'D4', label: 'Again' })).body.error).toContain('already a field');
+    expect(
+      (
+        await call('POST', `/formats/${id}/fields`, {
+          org: 'org-b',
+          sub: 'sub-admin-b',
+          body: { cell: 'E5', label: 'X' },
+        })
+      ).status,
+    ).toBe(404);
+
+    const renamed = await call('PATCH', `/formats/${id}/fields/department`, {
+      body: { label: 'Section' },
+    });
+    expect(renamed.body.format.spec.fields.department.label).toBe('Section');
+    const removed = await call('DELETE', `/formats/${id}/fields/department`);
+    expect(removed.status).toBe(200);
+    expect(removed.body.format.spec.fields).not.toHaveProperty('department');
   });
 });
