@@ -10,6 +10,8 @@ import type {
   TDeleteSkillFileVariables,
   TDeleteSkillFileResponse,
   TSkillListResponse,
+  TSkillDraft,
+  TGenerateSkillDraft,
 } from './skills';
 import {
   Tools,
@@ -327,6 +329,8 @@ export type TUpdateSkillContext =
 export type ImportSkillOptions = MutationOptions<TSkill, FormData>;
 
 export type CreateSkillOptions = MutationOptions<TSkill, TCreateSkill>;
+
+export type GenerateSkillDraftOptions = MutationOptions<TSkillDraft, TGenerateSkillDraft>;
 
 export type UpdateSkillOptions = MutationOptions<
   TUpdateSkillResponse,

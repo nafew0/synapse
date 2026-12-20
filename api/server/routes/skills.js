@@ -5,6 +5,7 @@ const express = require('express');
 const {
   createSkillsHandlers,
   createImportHandler,
+  createGenerateHandler,
   generateCheckAccess,
   getStorageMetadata,
   resolveRequestTenantId,
@@ -27,6 +28,9 @@ const {
   deleteSkillFile,
   getSkillFileByPath,
   getRoleByName,
+  getUserKey,
+  getUserKeyValues,
+  spendTokens,
 } = require('~/models');
 const { requireJwtAuth, canAccessSkillResource } = require('~/server/middleware');
 const {
@@ -37,6 +41,7 @@ const {
 } = require('~/server/services/PermissionService');
 const { getStrategyFunctions } = require('~/server/services/Files/strategies');
 const { createFileLimiters } = require('~/server/middleware/limiters/uploadLimiters');
+const { skillBuilderLimiter } = require('~/server/middleware/limiters/skillBuilderLimiter');
 const { maybeRunGitHubSkillSyncForRequest } = require('~/server/services/Skills/sync');
 const configMiddleware = require('~/server/middleware/config/app');
 const { getFileStrategy } = require('~/server/utils/getFileStrategy');
@@ -138,6 +143,12 @@ const handlers = createSkillsHandlers({
       : hasPublicPermission(params),
   grantPermission,
   isValidObjectIdString,
+});
+
+// Drafts a skill from a prompt for review; saving goes through POST / like any other skill.
+const generateHandler = createGenerateHandler({
+  db: { getUserKey, getUserKeyValues },
+  spendTokens,
 });
 
 // ---------------------------------------------------------------------------
@@ -305,6 +316,8 @@ router.post(
   restoreTenantContextFromReq,
   importHandler,
 );
+
+router.post('/generate', checkSkillCreate, skillBuilderLimiter, generateHandler);
 
 router.get('/', maybeStartRequestSkillSync, handlers.list);
 router.post('/', checkSkillCreate, handlers.create);

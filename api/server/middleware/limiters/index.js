@@ -10,6 +10,7 @@ const registerLimiter = require('./registerLimiter');
 const toolCallLimiter = require('./toolCallLimiter');
 const messageLimiters = require('./messageLimiters');
 const promptUsageLimiter = require('./promptUsageLimiter');
+const skillBuilderLimiter = require('./skillBuilderLimiter');
 const verifyEmailLimiter = require('./verifyEmailLimiter');
 const resetPasswordLimiter = require('./resetPasswordLimiter');
 const twoFactorTempLimiter = require('./twoFactorTempLimiter');
@@ -23,6 +24,7 @@ module.exports = {
   ...messageLimiters,
   ...forkLimiters,
   ...promptUsageLimiter,
+  ...skillBuilderLimiter,
   loginLimiter,
   registerLimiter,
   toolCallLimiter,

@@ -22,6 +22,7 @@ export {
 } from './wiring';
 export type { ActivityLabelHostDeps, LooseContentPart } from './wiring';
 export {
+  buildSideCallClientOptions,
   mapCollectedMetadataToUsage,
   resolveActivityConfig,
   resolveActivityPhaseConfig,
