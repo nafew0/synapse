@@ -92,10 +92,7 @@ export default function EditContentParts({
   const editableParts = useMemo<EditablePart[]>(() => {
     const result: EditablePart[] = [];
     content.forEach((part, localIndex) => {
-      if (!part || (part.type !== ContentTypes.TEXT && part.type !== ContentTypes.THINK)) {
-        return;
-      }
-      if (part.type === ContentTypes.TEXT && part.tool_call_ids != null) {
+      if (part?.type !== ContentTypes.TEXT || part.tool_call_ids != null) {
         return;
       }
       const original = getPartText(part);

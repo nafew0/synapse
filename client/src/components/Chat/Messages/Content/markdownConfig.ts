@@ -13,6 +13,7 @@ import {
 } from '~/components/MCPUIResource';
 import { Citation, CompositeCitation, HighlightedText } from '~/components/Web/Citation';
 import { Artifact, artifactPlugin } from '~/components/Artifacts/Artifact';
+import { Draft, draftPlugin } from './Draft';
 import { code, a, p, img, table } from './MarkdownComponents';
 import { langSubset, remarkApproxTilde } from '~/utils';
 import { unicodeCitation } from '~/components/Web';
@@ -42,6 +43,7 @@ export const getRemarkPlugins = (): PluggableList => {
       remarkGfm,
       remarkDirective,
       artifactPlugin,
+      draftPlugin,
       [remarkMath, { singleDollarTextMath: false }],
       unicodeCitation,
       mcpUIResourcePlugin,
@@ -69,6 +71,7 @@ export const getMarkdownComponents = (): { [nodeType: string]: ElementType } => 
       img,
       table,
       artifact: Artifact,
+      draft: Draft,
       citation: Citation,
       'highlighted-text': HighlightedText,
       'composite-citation': CompositeCitation,

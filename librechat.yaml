@@ -415,6 +415,8 @@ modelSpecs:
       # Tools are chosen by the backend, never by the user: no badge row, no skills picker.
       hideBadgeRow: true
       skills: false
+      # Transcripts are returned word for word, never wrapped in an editable draft block.
+      drafts: false
       preset:
         endpoint: OpenRouter
         model: openai/gpt-6-luna
@@ -672,6 +674,7 @@ modelSpecs:
       # Tools are chosen by the backend, never by the user: no badge row, no skills picker.
       hideBadgeRow: true
       skills: false
+      drafts: false
       preset:
         endpoint: OpenRouter Image
         model: google/gemini-3.1-flash-lite-image

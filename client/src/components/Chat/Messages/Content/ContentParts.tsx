@@ -516,7 +516,7 @@ const ContentPartsBody = memo(function ContentPartsBody({
         <SearchContext.Provider value={{ searchResults }}>
           <MemoryArtifacts attachments={attachments} />
           <EditContentParts
-            content={storedContent ?? []}
+            content={content ?? []}
             contentIndexOffset={contentIndexOffset}
             messageId={messageId}
             isSubmitting={isSubmitting}

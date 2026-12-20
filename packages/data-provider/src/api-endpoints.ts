@@ -71,6 +71,9 @@ export const messages = (params: q.MessagesListParams) => {
 
 export const messagesArtifacts = (messageId: string) => `${messagesRoot}/artifact/${messageId}`;
 
+export const messagesDrafts = (messageId: string) =>
+  `${messagesRoot}/draft/${encodeURIComponent(messageId)}`;
+
 export const messagesBranch = () => `${messagesRoot}/branch`;
 
 const shareRoot = `${BASE_URL}/api/share`;

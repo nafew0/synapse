@@ -2694,5 +2694,17 @@
   "com_ui_browser_task_files_skipped": "Started in Synapse Browser, without some files: only documents and text files that have finished uploading go with a task.",
   "com_ui_browser_task_off": "Browser tasks are not switched on for your institution.",
   "com_ui_browser_task_signed_out": "Sign in to Synapse in the browser extension first.",
-  "com_ui_browser_task_failed": "Synapse Browser did not answer. Check that it is installed."
+  "com_ui_browser_task_failed": "Synapse Browser did not answer. Check that it is installed.",
+  "com_ui_draft": "Draft",
+  "com_ui_draft_application": "Application",
+  "com_ui_draft_edited": "Edited",
+  "com_ui_draft_email": "Email",
+  "com_ui_draft_error_changed": "This draft changed since you opened it. Reload the chat to edit the latest text.",
+  "com_ui_draft_error_empty": "A draft can't be empty.",
+  "com_ui_draft_error_failed": "Couldn't save the draft. Try again.",
+  "com_ui_draft_error_marker": "Remove the line that starts with ::: before saving.",
+  "com_ui_draft_letter": "Letter",
+  "com_ui_draft_notice": "Notice",
+  "com_ui_draft_post": "Post",
+  "com_ui_draft_subject": "Subject"
 }
