@@ -94,6 +94,20 @@ describe('HoverButtons edit affordance', () => {
     expect(editButton).not.toHaveClass('pointer-events-none', 'opacity-0', '!opacity-0');
   });
 
+  it('offers no edit on a settled assistant reply: its drafts are edited in place', () => {
+    const assistantMessage = {
+      ...userMessage,
+      messageId: 'assistant-1',
+      isCreatedByUser: false,
+      text: 'Here is your letter.',
+    } as TMessage;
+
+    const container = renderHoverButtons({ isSubmitting: false, message: assistantMessage });
+
+    expect(container.querySelector(`#edit-${assistantMessage.messageId}`)).toBeNull();
+    expect(screen.getByTestId('copy-response-button')).toBeInTheDocument();
+  });
+
   it('offers no actions at all on the actively streaming assistant message', () => {
     const assistantMessage = {
       ...userMessage,

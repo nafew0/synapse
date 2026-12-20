@@ -24,6 +24,7 @@ import { mergeSynthesizedToolOptions } from '~/agents/selection';
 import { synthesizeIntentToolOptions } from '~/agents/intent';
 import { scopeEphemeralAgent } from '~/agents/toggles';
 import { getCustomEndpointConfig } from '~/app/config';
+import { withDraftsPrompt } from '~/prompts/drafts';
 
 const { mcp_all, mcp_delimiter } = Constants;
 type ModelParametersWithPromptPrefix = AgentModelParameters & { promptPrefix?: string | null };
@@ -159,7 +160,7 @@ export async function loadEphemeralAgent(
 
   const result: Partial<Agent> = {
     id: ephemeralId,
-    instructions,
+    instructions: withDraftsPrompt(instructions, modelSpec != null && modelSpec.drafts !== false),
     provider: endpoint,
     model_parameters: safeModelParameters as AgentModelParameters,
     model,

@@ -8,6 +8,7 @@ import { FADE_HYDRATION_THRESHOLD } from './animate';
 import MarkdownBlocks from './MarkdownBlocks';
 import { citeSourceLinks } from '~/components/Web/links';
 import { hideSandboxPaths } from './sandbox';
+import { DraftSourceProvider, numberDrafts } from './Draft';
 import { preprocessLaTeX } from '~/utils';
 import store from '~/store';
 
@@ -42,12 +43,16 @@ const Markdown = memo(function Markdown({ content = '', isLatestMessage }: TCont
     }
   }, [animate]);
 
-  const currentContent = useMemo(() => {
+  const { currentContent, draftSource } = useMemo(() => {
     if (isInitializing) {
-      return '';
+      return { currentContent: '', draftSource: { text: '', drafts: [] } };
     }
-    const visible = citeSourceLinks(hideSandboxPaths(content), searchResults);
-    return LaTeXParsing ? preprocessLaTeX(visible) : visible;
+    const numbered = numberDrafts(content);
+    const visible = citeSourceLinks(hideSandboxPaths(numbered.content), searchResults);
+    return {
+      currentContent: LaTeXParsing ? preprocessLaTeX(visible) : visible,
+      draftSource: { text: content, drafts: numbered.drafts },
+    };
   }, [content, LaTeXParsing, isInitializing, searchResults]);
 
   if (isInitializing) {
@@ -62,14 +67,16 @@ const Markdown = memo(function Markdown({ content = '', isLatestMessage }: TCont
 
   return (
     <MarkdownErrorBoundary content={content} codeExecution={true}>
-      <MarkdownBlocks
-        content={currentContent}
-        remarkPlugins={getRemarkPlugins()}
-        rehypePlugins={getRehypePlugins()}
-        components={getMarkdownComponents()}
-        animate={animate}
-        hydrated={hydratedRef.current}
-      />
+      <DraftSourceProvider value={draftSource}>
+        <MarkdownBlocks
+          content={currentContent}
+          remarkPlugins={getRemarkPlugins()}
+          rehypePlugins={getRehypePlugins()}
+          components={getMarkdownComponents()}
+          animate={animate}
+          hydrated={hydratedRef.current}
+        />
+      </DraftSourceProvider>
     </MarkdownErrorBoundary>
   );
 });
