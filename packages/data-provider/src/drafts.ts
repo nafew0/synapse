@@ -205,21 +205,27 @@ export const getDraftBodyError = (body: string): DraftBodyError | null => {
   return MARKER_LINE.test(body) ? 'marker' : null;
 };
 
-/** The opening line with `edited="true"` set, keeping every other attribute as written. */
-export const markDraftEdited = (openLine: string): string => {
+/** The opening line with `key="value"` set, keeping every other attribute as written. The value
+ *  is written in double quotes, so it must not contain one. */
+export const setDraftAttribute = (openLine: string, key: string, value: string): string => {
+  const pair = `${key}="${value}"`;
   const open = openLine.lastIndexOf('{');
   const close = openLine.lastIndexOf('}');
   if (open === -1 || close < open) {
-    return `${openLine.trimEnd()}{edited="true"}`;
+    return `${openLine.trimEnd()}{${pair}}`;
   }
   const inner = openLine.slice(open + 1, close);
-  const existing = attributeMatches(inner).find((match) => match[1] === 'edited');
+  const existing = attributeMatches(inner).find((match) => match[1] === key);
   const updated =
     existing?.index != null
-      ? `${inner.slice(0, existing.index)}edited="true"${inner.slice(existing.index + existing[0].length)}`
-      : `${inner.trimEnd()}${inner.trim() === '' ? '' : ' '}edited="true"`;
+      ? `${inner.slice(0, existing.index)}${pair}${inner.slice(existing.index + existing[0].length)}`
+      : `${inner.trimEnd()}${inner.trim() === '' ? '' : ' '}${pair}`;
   return `${openLine.slice(0, open + 1)}${updated}${openLine.slice(close)}`;
 };
+
+/** The opening line with `edited="true"` set. */
+export const markDraftEdited = (openLine: string): string =>
+  setDraftAttribute(openLine, 'edited', 'true');
 
 /**
  * Replaces a closed draft's body and marks it edited. Returns null when the draft is still

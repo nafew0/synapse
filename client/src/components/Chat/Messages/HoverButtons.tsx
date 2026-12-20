@@ -228,8 +228,8 @@ const HoverButtons = ({
         />
       )}
 
-      {/* Edit Button */}
-      {!isSubagentThreadReadOnly && isEditableEndpoint && !hideEditButton && (
+      {/* Edit Button: replies are edited through their draft blocks, not as a whole. */}
+      {isCreatedByUser && !isSubagentThreadReadOnly && isEditableEndpoint && !hideEditButton && (
         <HoverButton
           id={`edit-${message.messageId}`}
           onClick={onEdit}
@@ -237,7 +237,6 @@ const HoverButtons = ({
           icon={<EditIcon size="19" />}
           isActive={isEditing}
           isLast={isLast}
-          className={isCreatedByUser ? '' : 'active'}
         />
       )}
 
