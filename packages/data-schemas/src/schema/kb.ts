@@ -1,5 +1,7 @@
 import { Schema } from 'mongoose';
+import { FormatKinds, FormatStatuses, FORMAT_USED_FOR_MAX } from 'librechat-data-provider';
 import type {
+  IKbFormatDoc,
   IKbDocumentDoc,
   IKbIngestJobDoc,
   IKbStorageDailyDoc,
@@ -108,3 +110,31 @@ export const kbStorageDailySchema: Schema<IKbStorageDailyDoc> = new Schema<IKbSt
 
 kbStorageDailySchema.index({ tenantId: 1, day: 1 }, { unique: true });
 kbStorageDailySchema.index({ day: 1 });
+
+export const kbFormatSchema: Schema<IKbFormatDoc> = new Schema<IKbFormatDoc>(
+  {
+    tenantId: { type: String, required: true, trim: true, index: true },
+    documentId: { type: Schema.Types.ObjectId, ref: 'KbDocument', required: true },
+    version: { type: Number, required: true, min: 1 },
+    kind: { type: String, enum: [...FormatKinds, null], default: null },
+    status: { type: String, enum: FormatStatuses, default: 'drafting' },
+    name: { type: String, required: true, trim: true, maxlength: 200 },
+    category: { type: String, trim: true, maxlength: 60, default: '' },
+    usedFor: { type: String, trim: true, maxlength: FORMAT_USED_FOR_MAX, default: '' },
+    /** Validated against `formatSpecSchema` before every write. */
+    spec: { type: Schema.Types.Mixed, default: null },
+    assets: {
+      type: [new Schema({ name: String, fileRef: String }, { _id: false })],
+      default: [],
+    },
+    error: { type: String, default: null },
+    checks: { type: [String], default: [] },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    approvedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    approvedAt: { type: Date, default: null },
+  },
+  { timestamps: true },
+);
+
+kbFormatSchema.index({ documentId: 1 }, { unique: true });
+kbFormatSchema.index({ tenantId: 1, status: 1, updatedAt: -1 });

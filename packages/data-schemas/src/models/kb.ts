@@ -1,5 +1,6 @@
 import { Model } from 'mongoose';
 import type {
+  IKbFormatDoc,
   IKbDocumentDoc,
   IKbIngestJobDoc,
   IKbStorageDailyDoc,
@@ -10,6 +11,7 @@ import {
   kbIngestJobSchema,
   kbStorageDailySchema,
   kbDocumentVersionSchema,
+  kbFormatSchema,
 } from '~/schema/kb';
 import { applyTenantIsolation } from '~/models/plugins/tenantIsolation';
 
@@ -52,5 +54,12 @@ export function createKbStorageDailyModel(
   return (
     mongoose.models.KbStorageDaily ||
     mongoose.model<IKbStorageDailyDoc>('KbStorageDaily', kbStorageDailySchema, 'kbstoragedailies')
+  );
+}
+
+export function createKbFormatModel(mongoose: typeof import('mongoose')): Model<IKbFormatDoc> {
+  applyTenantIsolation(kbFormatSchema);
+  return (
+    mongoose.models.KbFormat || mongoose.model<IKbFormatDoc>('KbFormat', kbFormatSchema, 'kbformats')
   );
 }

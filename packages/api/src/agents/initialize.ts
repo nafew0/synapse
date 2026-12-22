@@ -24,7 +24,7 @@ import type {
   StatefulCodeEnvironment,
 } from 'librechat-data-provider';
 import type { GenericTool, LCToolRegistry, ToolMap, LCTool } from '@librechat/agents';
-import type { IMongoFile, FileOwnerScope } from '@librechat/data-schemas';
+import type { IMongoFile, FileOwnerScope, KbFormatCatalogEntry } from '@librechat/data-schemas';
 import type { Response as ServerResponse } from 'express';
 import type {
   ResolvedManualSkill,
@@ -74,6 +74,8 @@ import {
   isFatalAgentInitializationError,
 } from './errors';
 import { INSTITUTION_KB_TOOL_NAME, buildInstitutionKbInstructions } from '~/kb/tool';
+import { INSTITUTION_FORMAT_TOOL_NAME, buildInstitutionFormatInstructions } from '~/formats/tool';
+import { getInstitutionFormatCatalog } from '~/formats/catalog';
 import { getKbRagApiUrl, getInstitutionKbCatalog } from '~/kb/availability';
 import { registerMemoryTools, memoryToolUsageGuard } from './memory';
 import { applyIntentLabels, sanitizeIntentLabels } from './intent';
@@ -524,6 +526,8 @@ export interface InitializeAgentDbMethods extends EndpointDbMethods {
   getInstitutionKbCatalog?: (
     tenantId: string,
   ) => Promise<{ id: string; title: string; docType: string }[]>;
+  /** The institution's approved formats; when any, agents with a sandbox get `institution_format`. */
+  getInstitutionFormatCatalog?: (tenantId: string) => Promise<KbFormatCatalogEntry[]>;
   /** Update usage tracking for multiple files */
   updateFilesUsage: (
     files: Array<{ file_id: string }>,
@@ -720,6 +724,23 @@ export async function initializeAgent(
       appendAdditionalInstructions(agent, buildInstitutionKbInstructions(catalog));
       logger.debug(
         `[kb] ${INSTITUTION_KB_TOOL_NAME} offered to ${agent.id} (tenant ${kbTenantId}, ${catalog.length} documents)`,
+      );
+    }
+  }
+
+  /** Formats are built by scripts in the sandbox, so only agents that run code get them. */
+  if (
+    db.getInstitutionFormatCatalog &&
+    kbTenantId &&
+    agent.tools?.includes(Tools.execute_code) &&
+    !agent.tools.includes(INSTITUTION_FORMAT_TOOL_NAME)
+  ) {
+    const formats = await getInstitutionFormatCatalog(kbTenantId, db.getInstitutionFormatCatalog);
+    if (formats.length > 0) {
+      agent.tools = [...agent.tools, INSTITUTION_FORMAT_TOOL_NAME];
+      appendAdditionalInstructions(agent, buildInstitutionFormatInstructions(formats));
+      logger.debug(
+        `[formats] ${INSTITUTION_FORMAT_TOOL_NAME} offered to ${agent.id} (tenant ${kbTenantId}, ${formats.length} formats)`,
       );
     }
   }

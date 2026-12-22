@@ -13,6 +13,9 @@ const {
   getEmbeddingBilling,
   INSTITUTION_KB_TOOL_NAME,
   createInstitutionKbTool,
+  INSTITUTION_FORMAT_TOOL_NAME,
+  createInstitutionFormatTool,
+  getInstitutionFormatCatalog,
   getKbRagApiUrl,
   getInstitutionKbCatalog,
   isFileAuthoringTool,
@@ -72,6 +75,7 @@ const { createFileSearchTool, primeFiles: primeSearchFiles } = require('./fileSe
 const { createServiceMeter } = require('~/server/services/serviceMeter');
 const { createChatFileTool, createWebImageSaver } = require('~/server/services/Files/authoring');
 const { createDocumentReader } = require('~/server/services/Files/documents');
+const { loadFormat, stageFormatFiles } = require('~/server/services/formats');
 const { primeFiles: primeCodeFiles } = require('~/server/services/Files/Code/process');
 const { getUserPluginAuthValue } = require('~/server/services/PluginService');
 const { loadAuthValues } = require('~/server/services/Tools/credentials');
@@ -82,6 +86,7 @@ const {
   setMemory,
   deleteMemory,
   listReadyKbCatalog,
+  listApprovedKbFormats,
   getFormattedMemories,
 } = require('~/models');
 
@@ -460,6 +465,31 @@ const loadTools = async ({
       continue;
     } else if (isFileAuthoringTool(tool)) {
       requestedTools[tool] = async () => createChatFileTool(tool, options.req);
+      continue;
+    } else if (tool === INSTITUTION_FORMAT_TOOL_NAME) {
+      const tenantId = options.req?.user?.tenantId;
+      if (tenantId) {
+        requestedTools[tool] = async () => {
+          const statefulSessions =
+            agent?.stateful_code_sessions === true &&
+            (await checkCapability(options.req, AgentCapabilities.stateful_code_sessions));
+          const codeExecution =
+            options.codeExecutionContext ??
+            resolveCodeExecutionContext({
+              statefulSessions,
+              environment: agent?.stateful_code_environment,
+              userId: user,
+              agentId: agent?.id,
+              conversationId: options.req?.body?.conversationId,
+            });
+          return createInstitutionFormatTool({
+            listFormats: () => getInstitutionFormatCatalog(tenantId, listApprovedKbFormats),
+            loadFormat: (formatId) => loadFormat(tenantId, formatId),
+            stage: (files) => stageFormatFiles(options.req, files, codeExecution),
+            profile: { name: options.req.user.name, email: options.req.user.email },
+          });
+        };
+      }
       continue;
     } else if (tool === INSTITUTION_KB_TOOL_NAME) {
       const tenantId = options.req?.user?.tenantId;

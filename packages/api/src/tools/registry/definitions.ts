@@ -10,6 +10,7 @@ import {
 } from '~/tools/reader/definitions';
 import { firecrawlToolkit } from '~/tools/firecrawl/definitions';
 import { institutionKbToolDefinition } from '~/kb/tool';
+import { institutionFormatToolDefinition } from '~/formats/tool';
 import { geminiToolkit } from '~/tools/toolkits/gemini';
 import { oaiToolkit } from '~/tools/toolkits/oai';
 
@@ -416,6 +417,10 @@ export const toolDefinitions: Record<string, ToolRegistryDefinition> = {
   },
   institution_kb: {
     ...institutionKbToolDefinition,
+    toolType: 'builtin',
+  },
+  institution_format: {
+    ...institutionFormatToolDefinition,
     toolType: 'builtin',
   },
   read_document: {

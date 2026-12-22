@@ -18,6 +18,7 @@ import {
 import {
   createKbDocumentModel,
   createKbIngestJobModel,
+  createKbFormatModel,
   createKbStorageDailyModel,
   createKbDocumentVersionModel,
 } from './kb';
@@ -96,6 +97,7 @@ export function createModels(mongoose: typeof import('mongoose')): {
   KbDocumentVersion: ReturnType<typeof createKbDocumentVersionModel>;
   KbIngestJob: ReturnType<typeof createKbIngestJobModel>;
   KbStorageDaily: ReturnType<typeof createKbStorageDailyModel>;
+  KbFormat: ReturnType<typeof createKbFormatModel>;
   Message: ReturnType<typeof createMessageModel>;
   Agent: ReturnType<typeof createAgentModel>;
   AgentApiKey: ReturnType<typeof createAgentApiKeyModel>;
@@ -170,6 +172,7 @@ export function createModels(mongoose: typeof import('mongoose')): {
     KbDocumentVersion: createKbDocumentVersionModel(mongoose),
     KbIngestJob: createKbIngestJobModel(mongoose),
     KbStorageDaily: createKbStorageDailyModel(mongoose),
+    KbFormat: createKbFormatModel(mongoose),
     Message: createMessageModel(mongoose),
     Agent: createAgentModel(mongoose),
     AgentApiKey: createAgentApiKeyModel(mongoose),

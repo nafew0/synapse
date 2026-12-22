@@ -5,6 +5,7 @@ import type { IBdrenUploadTicket } from '@librechat/data-schemas';
 import type { KbMethods } from '@librechat/data-schemas';
 import type { Request, Response } from 'express';
 import type { TicketService } from './tickets';
+import type { KbFormatHooks } from '~/admin/formats';
 import type { KbIndexClient } from '~/kb/rag';
 import type { KbFileStore } from '~/kb/store';
 import type { AdminRequest } from './types';
@@ -25,6 +26,8 @@ export interface KnowledgeDeps {
   getIssuer: () => string | undefined;
   /** Where the browser posts the file, e.g. `https://chat.example/api/bdren/upload`. */
   uploadBaseUrl: (req: Request) => string;
+  /** Institution formats: an upload marked "use as format" is drafted into one. */
+  formats?: KbFormatHooks;
 }
 
 export type TicketRequestWithFile = Request & {
@@ -60,6 +63,7 @@ export function createKnowledgeHandlers(deps: KnowledgeDeps): KnowledgeHandlers 
     methods,
     store: deps.store,
     index: deps.index,
+    formats: deps.formats,
     resolveTenant: (req, res) => {
       const tenantId = (req as AdminRequest).bdren?.tenantId;
       if (!tenantId) {
@@ -94,6 +98,23 @@ export function createKnowledgeHandlers(deps: KnowledgeDeps): KnowledgeHandlers 
       return;
     }
     const documentId = typeof body.documentId === 'string' ? body.documentId : undefined;
+    const useAsFormat = body.useAsFormat === true;
+    const formatCategory =
+      typeof body.category === 'string' ? body.category.trim().toLowerCase().slice(0, 60) : '';
+    if (useAsFormat && !documentId && deps.formats && (!title || !formatCategory)) {
+      fail(res, 400, 'Give the template a name and a category before uploading it');
+      return;
+    }
+    if (useAsFormat && (!deps.formats || documentId)) {
+      fail(
+        res,
+        400,
+        documentId
+          ? "A new version keeps the document's format; upload a new file to make another format"
+          : 'Templates are not available on this server',
+      );
+      return;
+    }
     if (documentId) {
       const found =
         OBJECT_ID.test(documentId) &&
@@ -116,6 +137,7 @@ export function createKnowledgeHandlers(deps: KnowledgeDeps): KnowledgeHandlers 
       title,
       docType,
       documentId,
+      ...(useAsFormat ? { useAsFormat, formatCategory } : {}),
     });
     if (!ticket) {
       fail(res, 503, 'Upload links are not configured');
@@ -138,6 +160,7 @@ export function createKnowledgeHandlers(deps: KnowledgeDeps): KnowledgeHandlers 
         filename,
         sizeBytes,
         ticketId: ticket.ticketId,
+        useAsFormat,
       },
     );
   }
@@ -241,7 +264,12 @@ export function createKnowledgeHandlers(deps: KnowledgeDeps): KnowledgeHandlers 
       if (req.file) {
         req.file.originalname = Buffer.from(ticket.filename, 'utf8').toString('latin1');
       }
-      req.body = { title: ticket.title, docType: ticket.docType };
+      req.body = {
+        title: ticket.title,
+        docType: ticket.docType,
+        useAsFormat: ticket.useAsFormat === true,
+        ...(ticket.formatCategory ? { category: ticket.formatCategory } : {}),
+      };
       req.params = { ...req.params, documentId: ticket.documentId ?? '' };
       const replacing = Boolean(ticket.documentId);
       await withAudit(
