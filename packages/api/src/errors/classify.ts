@@ -104,6 +104,13 @@ export function isStepLimitError(error: unknown): boolean {
   );
 }
 
+const OUTPUT_LIMIT_PATTERN = /truncated at the maximum output token limit/i;
+
+/** The agents SDK's `OutputTruncationError`: the output limit cut off a tool call's arguments. */
+function isOutputLimitError(like: TErrorLike, message: string): boolean {
+  return like.name === 'OutputTruncationError' || OUTPUT_LIMIT_PATTERN.test(message);
+}
+
 export function isAbortError(error: unknown): boolean {
   const like = asErrorLike(error);
   if (!like) {
@@ -175,6 +182,9 @@ export function classifyError(error: unknown): PublicErrorCodes {
   }
   if (isStepLimitError(error)) {
     return PublicErrorCodes.STEP_LIMIT;
+  }
+  if (isOutputLimitError(like, message)) {
+    return PublicErrorCodes.OUTPUT_TOO_LONG;
   }
   if (code && TOOLS_UNAVAILABLE_CODES.has(code)) {
     return PublicErrorCodes.TOOLS_UNAVAILABLE;

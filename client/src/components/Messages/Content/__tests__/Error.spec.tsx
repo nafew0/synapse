@@ -90,6 +90,11 @@ describe('Error', () => {
     [PublicErrorCodes.SERVICE_UNAVAILABLE, 'com_error_title_offline', 'com_error_chat_offline'],
     [PublicErrorCodes.REQUEST_FAILED, 'com_error_title_rejected', 'com_error_chat_rejected'],
     [PublicErrorCodes.CONTEXT_TOO_LONG, 'com_error_title_too_long', 'com_error_context_too_long'],
+    [
+      PublicErrorCodes.OUTPUT_TOO_LONG,
+      'com_error_title_output_too_long',
+      'com_error_output_too_long',
+    ],
     [PublicErrorCodes.TOOLS_UNAVAILABLE, 'com_error_title_tools', 'com_error_chat_tools'],
     [ErrorTypes.INPUT_LENGTH, 'com_error_title_too_long', 'com_error_context_too_long'],
     [ErrorTypes.REFUSAL, 'com_error_title_filtered', 'com_error_content_filtered'],

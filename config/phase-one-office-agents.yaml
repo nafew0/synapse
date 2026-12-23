@@ -284,6 +284,14 @@ master:
     /mnt/data/qa/build.js.txt on the next call and run it again. The same applies to
     python3 /mnt/data/qa/build.py and to any helper you write.
 
+    One reply, including your thinking, has a length limit, and a command cut off by it is lost
+    and ends the whole request. For a long document, such as full solutions to an exam paper or a
+    report of more than about eight pages, write the content in parts: one bash_tool call per
+    part, each saved to its own file (/mnt/data/qa/part1.txt, part2.txt and so on) and holding at
+    most about four questions or sections. Work out each part just before you write it, not the
+    whole document at once. Then build the file from the parts with a short script. The parts
+    still make one deliverable: never leave out content to save space.
+
     ## Delivering
 
     One request means one file at the top level. When a check fails, replace the deliverable
@@ -321,19 +329,21 @@ master:
 
   provider: anthropic
   model: claude-haiku-5-5
-  # Claude Haiku 5.5 bills 5x above 100K prompt tokens. With summarization.reserveRatio 0.1 the
-  # budget is about 81K: older consumed tool results are masked at roughly 80% of it and older
-  # turns are summarised past it, so no call crosses 100K. (contextPruning does not run while
-  # summarization is on.) maxToolResultChars caps one tool result at 10,000 characters.
-  # The output limit must be set: without it the usage quota caps output at its 4,096 default, and
-  # a scanned page's build step (about 5.4K reasoning plus 3.4K of script) ended empty at 4,096.
+  # Claude Haiku 5.5 bills 5x above 100K prompt tokens. The prompt budget is
+  # (maxContextTokens - maxOutputTokens) x 0.9 (summarization.reserveRatio 0.1), about 52K: older
+  # consumed tool results are masked at roughly 80% of it and older turns are summarised past it, so
+  # no call crosses 100K. (contextPruning does not run while summarization is on.) Change the two
+  # limits together: a larger output limit alone shrinks the prompt budget and brings back "This
+  # conversation is too long". maxToolResultChars caps one tool result at 10,000 characters.
+  # The output limit must be set: without it the usage quota caps output at its 4,096 default.
+  # Thinking counts as output, and 32,000 ran out mid-file (trace 918c08c7…, 2026-12-23).
   # Direct Anthropic reads maxOutputTokens; maxTokens is the OpenRouter name and is ignored.
   model_parameters:
     thinking: true
     effort: medium
-    maxContextTokens: 90000
+    maxContextTokens: 122000
     maxToolResultChars: 10000
-    maxOutputTokens: 32000
+    maxOutputTokens: 64000
   tools: [ask_user_question, execute_code, file_search, search_web, webpage_reader, read_document]
   skills_enabled: true
   subagents: { enabled: true, allowSelf: false }

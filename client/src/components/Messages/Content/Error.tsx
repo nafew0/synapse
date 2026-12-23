@@ -65,6 +65,10 @@ const chatErrors: Record<string, TChatErrorCopy> = {
     'com_error_connection_lost',
   ),
   [PublicErrorCodes.STEP_LIMIT]: copy('com_error_title_stopped', 'com_error_step_limit'),
+  [PublicErrorCodes.OUTPUT_TOO_LONG]: copy(
+    'com_error_title_output_too_long',
+    'com_error_output_too_long',
+  ),
   [PublicErrorCodes.NOT_FOUND]: unknown,
   [PublicErrorCodes.FORBIDDEN]: access('com_error_forbidden'),
   [PublicErrorCodes.UNKNOWN]: unknown,
