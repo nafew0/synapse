@@ -114,6 +114,21 @@ cannot be told apart (no offset in the mark); the LibreOffice (picture) Word pre
 commented on; paragraphs docx-preview does not draw (simple fields, tracked moves) are refused;
 `replace.py`'s validator needs Python 3.10 or later (fine in the sandbox, not on this Mac).
 
+### Test run on `Imtiaz-VM` after the Word work (2026-12-24)
+
+Feature copy at `fc3fcc8224` plus two test fixes, against the earlier `origin/bdren-prod`
+baseline results. One container, 8 CPUs, 16 GB.
+
+| Check | Feature | Baseline | New from this work |
+|---|---|---|---|
+| Type-check data-provider / data-schemas / packages/api / client | 1 / 0 / 10 / 6 errors | same | none, after replacing `Array.prototype.at` in `grid/mark.spec.ts` |
+| ESLint on the 178 changed files | clean | | |
+| data-provider suite | 1,703 passed, 0 failed | 1,637 passed | none |
+| data-schemas suite | 126 failed | 150 failed | none: `conversation.spec.ts` (125) failed on the test database's download lock; alone it passes 125 of 125 |
+| packages/api suite | 10,877 passed, 36 failed | 10,652 passed, 36 failed | none |
+| api suite | 4,233 passed, 36 failed | 4,089 passed, 43 failed | one real: `routes/files/files.test.js` expected preview format 1 after the format went to 3; fixed to use the constant. The other feature-only failures (banner, grants, institutionUsage, four suites whose worker crashed) pass alone: 8 files, 76 tests |
+| client suite | 5,577 passed, 3 failed | 5,463 passed, 3 failed | none |
+
 Still not verified:
 - A marked edit executed by the real code sandbox, and with it the live second attachment event
   during a run and the recalculation step of `check.py`. The only sandbox configured is the

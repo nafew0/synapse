@@ -1217,7 +1217,10 @@ describe('File Routes - Delete with Agent Access', () => {
         expect(fresh.text).toBe('<html>workbook</html>');
         expect(fresh.currentVersion).toMatchObject({ version: 2, messageId: 'reply-2' });
         const file = await File.findOne({ file_id: 'notes' }).lean();
-        expect(file).toMatchObject({ previewFormat: 1, previewRevision: 'revision-1' });
+        expect(file).toMatchObject({
+          previewFormat: require('@librechat/api').PREVIEW_FORMAT,
+          previewRevision: 'revision-1',
+        });
 
         await File.updateOne({ file_id: 'notes' }, { text: '<html>kept</html>' });
         expect(await getPreview()).toMatchObject({ status: 'ready', text: '<html>kept</html>' });
