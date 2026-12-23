@@ -1,4 +1,4 @@
-import type { Agents, TFile, TPendingSteer } from 'librechat-data-provider';
+import type { Agents, FileMark, TFile, TPendingSteer } from 'librechat-data-provider';
 import type { StandardGraph } from '@librechat/agents';
 import type { ActivityPhaseSnapshot } from '~/agents/activityPhases/runtime';
 import type { ResolvedAskUserQuestion } from '~/agents/hitl/resume';
@@ -64,6 +64,8 @@ export interface SerializableJobData {
     /** Quoted excerpts referenced on this turn, carried so resumable/aborted
      *  reconstructions of the user message keep their `MessageQuotes`. */
     quotes?: string[];
+    /** Parts of a file marked on this turn, carried the same way as `quotes`. */
+    marks?: FileMark[];
     /** Skill selections, carried so a HITL-resumed turn's requestMessage keeps its pills. */
     manualSkills?: string[];
     alwaysAppliedSkills?: string[];

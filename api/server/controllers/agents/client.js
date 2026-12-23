@@ -99,6 +99,7 @@ const {
   countFormattedMessageTokens,
   prependFileContext,
   prependQuotes,
+  prependMarks,
   applyAttachmentOnlyText,
   hydrateMissingIndexTokenCounts,
   injectSkillPrimes,
@@ -1593,6 +1594,11 @@ class AgentClient extends BaseClient {
         prependQuotes(formattedMessage, message.quotes);
         prependQuotes(memoryFormattedMessage, message.quotes);
       }
+      const hasMarks = Array.isArray(message.marks) && message.marks.length > 0;
+      if (hasMarks) {
+        prependMarks(formattedMessage, message.marks);
+        prependMarks(memoryFormattedMessage, message.marks);
+      }
 
       /**
        * An attachment-only turn whose files reach the model out-of-band (file
@@ -1612,7 +1618,7 @@ class AgentClient extends BaseClient {
       const dbTokenCount = Number(orderedMessages[i].tokenCount);
       const hasDbTokenCount = Number.isFinite(dbTokenCount) && dbTokenCount > 0;
       /**
-       * Force a recount when the message carries quotes: a plain text-only
+       * Force a recount when the message carries quotes or marks: a plain text-only
        * "Save" edit recomputes `tokenCount` from `text` alone while leaving
        * `message.quotes` persisted, so the stored count would undercount the
        * quote block this turn prepends. Recounting from the quote-merged memory
@@ -1621,7 +1627,8 @@ class AgentClient extends BaseClient {
       const needsCanonicalTokenCount =
         !hasDbTokenCount ||
         (this.isVisionModel && (message.image_urls || message.files)) ||
-        (Array.isArray(message.quotes) && message.quotes.length > 0);
+        (Array.isArray(message.quotes) && message.quotes.length > 0) ||
+        hasMarks;
 
       let canonicalTokenCount = hasDbTokenCount ? dbTokenCount : 0;
       if (needsCanonicalTokenCount) {

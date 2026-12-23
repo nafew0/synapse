@@ -10,13 +10,16 @@ import { TOOL_ARTIFACT_TYPES, isCodeOnlyArtifact, isPreviewOnlyArtifact } from '
 import { displayFilename } from '~/components/Chat/Messages/Content/Parts/attachmentTypes';
 import CopyButton from '~/components/Messages/Content/CopyButton';
 import { useShareContext, useMutationState } from '~/Providers';
+import useFileVersions from '~/hooks/Artifacts/useFileVersions';
 import useArtifacts from '~/hooks/Artifacts/useArtifacts';
 import { useFocusTrap, useLocalize } from '~/hooks';
+import { Banner, Menu, Status } from './Versions';
 import DownloadArtifact from './DownloadArtifact';
 import ArtifactVersion from './ArtifactVersion';
 import MermaidExport from './Mermaid/Export';
 import ArtifactTabs from './ArtifactTabs';
 import { cn, logger } from '~/utils';
+import Marks from './Marks';
 import store from '~/store';
 
 const MAX_BLUR_AMOUNT = 32;
@@ -42,6 +45,7 @@ export default function Artifacts() {
   const [isDragging, setIsDragging] = useState(false);
   const [blurAmount, setBlurAmount] = useState(0);
   const [isCopied, setIsCopied] = useState(false);
+  const [markSlot, setMarkSlot] = useState<HTMLElement | null>(null);
   const [mermaidExportState, setMermaidExportState] = useState<{
     artifactId: string;
     data: ProcessedMermaidSvg | null;
@@ -119,6 +123,8 @@ export default function Artifacts() {
     setCurrentArtifactId,
     downloadPending,
   } = useArtifacts();
+  const versions = useFileVersions(currentArtifact, isSharedConvo === true);
+  const { page, viewed } = versions;
 
   const restoreArtifactTriggerFocus = useCallback(() => {
     const opener = openerRef.current;
@@ -215,14 +221,14 @@ export default function Artifacts() {
   }, [constrainedTab, activeTab, setActiveTab]);
 
   const handleCopyArtifact = useCallback(() => {
-    const content = currentArtifact?.content ?? '';
+    const content = page?.content ?? '';
     if (!content) {
       return;
     }
     copy(content, { format: 'text/plain' });
     setIsCopied(true);
     setTimeout(() => setIsCopied(false), 3000);
-  }, [currentArtifact?.content]);
+  }, [page?.content]);
 
   const handleDragStart = (e: React.PointerEvent) => {
     setIsDragging(true);
@@ -311,6 +317,11 @@ export default function Artifacts() {
       logger.error('Failed to toggle artifact fullscreen mode:', error);
     }
   };
+
+  const markedFileId =
+    displayedTab === 'preview' && isSharedConvo !== true
+      ? currentArtifact.download?.file_id
+      : undefined;
 
   const backdropOpacity =
     blurAmount > 0
@@ -420,6 +431,7 @@ export default function Artifacts() {
                 isVisible && !isClosing ? 'translate-x-0 opacity-100' : 'translate-x-2 opacity-0',
               )}
             >
+              <span ref={setMarkSlot} className="contents" />
               {/* Refresh drives the Sandpack preview client; the Mermaid
                   renderer has no such client and offers its own retry, so the
                   action would spin over an unchanged diagram. */}
@@ -463,7 +475,13 @@ export default function Artifacts() {
               {displayedTab !== 'preview' && isMutating && (
                 <RefreshCw size={16} className="animate-spin text-text-secondary" />
               )}
-              {orderedArtifactIds.length > 1 && (
+              {versions.versions.length > 1 && (
+                <Menu
+                  versions={versions}
+                  portalElement={isFullscreen ? fullscreenPortalRef.current : undefined}
+                />
+              )}
+              {versions.versions.length <= 1 && orderedArtifactIds.length > 1 && (
                 <ArtifactVersion
                   currentIndex={currentIndex}
                   totalVersions={orderedArtifactIds.length}
@@ -489,7 +507,9 @@ export default function Artifacts() {
                   portalElement={isFullscreen ? fullscreenPortalRef.current : undefined}
                 />
               )}
-              {downloadPending !== true && <DownloadArtifact artifact={currentArtifact} />}
+              {downloadPending !== true && viewed == null && (
+                <DownloadArtifact artifact={currentArtifact} />
+              )}
               <Button
                 size="icon"
                 variant="ghost"
@@ -504,12 +524,30 @@ export default function Artifacts() {
 
           <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-surface-primary">
             <div className="absolute inset-0 flex flex-col">
-              <ArtifactTabs
-                artifact={currentArtifact}
-                previewRef={previewRef as React.MutableRefObject<SandpackPreviewRef>}
-                isSharedConvo={isSharedConvo}
-                onMermaidExportReady={handleMermaidExportReady}
-              />
+              {versions.isOn && <Banner versions={versions} />}
+              <div className="min-h-0 w-full flex-1">
+                {page != null ? (
+                  <ArtifactTabs
+                    key={viewed?.version ?? 'current'}
+                    artifact={page}
+                    previewRef={previewRef as React.MutableRefObject<SandpackPreviewRef>}
+                    isSharedConvo={isSharedConvo}
+                    readOnly={viewed != null}
+                    onMermaidExportReady={handleMermaidExportReady}
+                  />
+                ) : (
+                  <Status status={versions.status} retry={versions.retry} />
+                )}
+              </div>
+              {markedFileId && (
+                <Marks
+                  key={markedFileId}
+                  artifact={currentArtifact}
+                  versions={versions}
+                  previewRef={previewRef}
+                  headerSlot={markSlot}
+                />
+              )}
             </div>
 
             <div

@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { v4 as uuidv4 } from 'uuid';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { EToolResources, FileContext } from 'librechat-data-provider';
+import type { IFileVersion, IMongoFile } from '~/types/file';
 import { _resetStrictCache } from '~/models/plugins/tenantIsolation';
 import { runAsSystem } from '~/config/tenantContext';
 import { createFileMethods } from './file';
@@ -1452,6 +1453,88 @@ describe('File Methods', () => {
       ).toBe(0);
       const file = await readFile(fileId);
       expect(file.expiresAt!.getTime()).toBe(soon.getTime());
+    });
+  });
+
+  describe('file versions', () => {
+    const createDelivered = (extra: Partial<IMongoFile> = {}) =>
+      fileMethods.createFile(
+        {
+          file_id: uuidv4(),
+          user: new mongoose.Types.ObjectId(),
+          filename: 'plan.xlsx',
+          filepath: '/uploads/plan.xlsx',
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          bytes: 10,
+          context: FileContext.execute_code,
+          ...extra,
+        },
+        true,
+      ) as Promise<IMongoFile>;
+
+    const entry = (version: number): IFileVersion => ({
+      version,
+      bytes: version,
+      source: 'local',
+      filepath: `/uploads/v${version}`,
+      messageId: `reply-${version}`,
+      createdAt: new Date('2026-12-23T00:00:00.000Z'),
+      storageUserId: 'user-1',
+      storageTenantId: null,
+      changes: [
+        {
+          what: 'value',
+          mark: 1,
+          label: 'Sheet1!B2',
+          outside: false,
+          locator: { kind: 'cells', sheet: 'Sheet1', range: 'B2' },
+        },
+      ],
+      check: { status: 'done', more: 3 },
+    });
+
+    it('persists a version and reloads it whole', async () => {
+      const file = await createDelivered();
+      expect(await fileMethods.pushFileVersion(file.file_id, entry(1), 10)).toEqual({
+        dropped: [],
+      });
+      expect(await fileMethods.getFileVersions([file.file_id])).toEqual([
+        { file_id: file.file_id, versions: [entry(1)] },
+      ]);
+    });
+
+    it('leaves versions out of default reads and keeps currentVersion in them', async () => {
+      const currentVersion = { version: 2, messageId: 'reply-2' };
+      const file = await createDelivered({ currentVersion });
+      await fileMethods.pushFileVersion(file.file_id, entry(1), 10);
+
+      const [listed] = (await fileMethods.getFiles({ file_id: file.file_id })) ?? [];
+      const found = await fileMethods.findFileById(file.file_id);
+      for (const read of [listed, found]) {
+        expect(read).not.toHaveProperty('versions');
+        expect(read?.currentVersion).toEqual(currentVersion);
+      }
+    });
+
+    it('keeps the newest entries and returns the ones that fell off', async () => {
+      const file = await createDelivered();
+      await fileMethods.pushFileVersion(file.file_id, entry(1), 2);
+      await fileMethods.pushFileVersion(file.file_id, entry(2), 2);
+      const pushed = await fileMethods.pushFileVersion(file.file_id, entry(3), 2);
+
+      expect(pushed?.dropped).toEqual([entry(1)]);
+      const [record] = await fileMethods.getFileVersions([file.file_id]);
+      expect(record.versions.map(({ version }) => version)).toEqual([2, 3]);
+    });
+
+    it('refuses a number that is already taken and leaves updatedAt alone', async () => {
+      const file = await createDelivered();
+      await fileMethods.pushFileVersion(file.file_id, entry(1), 10);
+
+      expect(await fileMethods.pushFileVersion(file.file_id, entry(1), 10)).toBeNull();
+      expect(await fileMethods.pushFileVersion('gone', entry(1), 10)).toBeNull();
+      const found = await fileMethods.findFileById(file.file_id);
+      expect(found?.updatedAt).toEqual(file.updatedAt);
     });
   });
 

@@ -2,13 +2,10 @@ import { memo, useRef, useState, useEffect, useCallback } from 'react';
 import * as Ariakit from '@ariakit/react';
 import { TextQuote, X } from 'lucide-react';
 import { useRecoilValue, useSetRecoilState } from 'recoil';
+import { CHIP_CLASS, REMOVE_BTN_CLASS } from './chip';
 import { useLocalize } from '~/hooks';
 import store from '~/store';
 
-const CHIP_CLASS =
-  'inline-flex max-w-full items-center gap-1 rounded-2xl border border-border-light bg-surface-secondary px-2.5 py-1.5 text-sm text-text-secondary';
-const REMOVE_BTN_CLASS =
-  '-mr-0.5 shrink-0 rounded-full p-0.5 text-text-secondary hover:bg-surface-tertiary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-xheavy';
 const TRIGGER_CLASS =
   'inline-flex min-w-0 items-center gap-1.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-xheavy';
 /** Grace period so moving the pointer between the chip and the popup doesn't close it. */

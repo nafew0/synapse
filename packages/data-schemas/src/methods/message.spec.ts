@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { v4 as uuidv4 } from 'uuid';
 import { RetentionMode } from 'librechat-data-provider';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import type { FileMark } from 'librechat-data-provider';
 import type { IMessage } from '..';
 import { createMessageMethods, CLIENT_MESSAGE_SELECT } from './message';
 import { tenantStorage, runAsSystem } from '~/config/tenantContext';
@@ -102,6 +103,41 @@ describe('Message Operations', () => {
       const savedMessage = await Message.findOne({ messageId: 'msg123', user: 'user123' });
       expect(savedMessage).toBeTruthy();
       expect(savedMessage?.text).toBe('Hello, world!');
+    });
+
+    it('saves and reloads the marks of a message', async () => {
+      const marks: FileMark[] = [
+        {
+          kind: 'cells',
+          file_id: 'f1',
+          sheet: 'Sheet1',
+          range: 'B2:D9',
+          note: 'Round these',
+          label: 'Sheet1!B2:D9',
+          filename: 'plan.xlsx',
+        },
+        {
+          kind: 'text',
+          file_id: 'f1',
+          quote: 'late',
+          paragraph: 'It was late.',
+          occurrence: 2,
+          target: { paragraph: 14 },
+        },
+        { kind: 'shape', file_id: 'f1', slide: 3, shapeIds: [4, 7] },
+        { kind: 'area', file_id: 'f1', page: 2, rect: [0.1, 0.2, 0.3, 0.4] },
+      ];
+      await saveMessage(mockCtx, { ...mockMessageData, marks });
+
+      const [saved] = await getMessages({ messageId: 'msg123' }, CLIENT_MESSAGE_SELECT);
+      expect(saved.marks).toEqual(marks);
+    });
+
+    it('stores no marks field on a message without marks', async () => {
+      await saveMessage(mockCtx, mockMessageData);
+
+      const [saved] = await getMessages({ messageId: 'msg123' });
+      expect(saved).not.toHaveProperty('marks');
     });
 
     it('should throw an error for unauthenticated user', async () => {

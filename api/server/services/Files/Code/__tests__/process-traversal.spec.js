@@ -20,6 +20,12 @@ jest.mock('@librechat/api', () => {
   const http = require('http');
   const https = require('https');
   return {
+    PREVIEW_FORMAT: 1,
+    areFileMarksOn: () => true,
+    prepareVersionCheck: () => null,
+    keepVersion: jest.fn(async () => ({ current: { version: 2 } })),
+    findSourceFileId: jest.fn(async () => undefined),
+    isSandboxWorkingFile: (name) => name.includes('/'),
     logAxiosError: jest.fn(),
     getBasePath: jest.fn(() => ''),
     sanitizeArtifactPath: mockSanitizeArtifactPath,

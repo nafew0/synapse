@@ -251,6 +251,7 @@ export default function EditContentParts({
             overrideFiles: editedMessage.files,
             overrideManualSkills: editedMessage.manualSkills,
             overrideQuotes: editedMessage.quotes,
+            overrideMarks: editedMessage.marks ?? [],
             addedConvo: getAddedConvo() || undefined,
           },
         ) === false;
@@ -283,6 +284,7 @@ export default function EditContentParts({
             isEdited: true,
             overrideManualSkills: parentMessage.manualSkills,
             overrideQuotes: parentMessage.quotes,
+            overrideMarks: parentMessage.marks,
             addedConvo: getAddedConvo() || undefined,
           },
         ) === false;

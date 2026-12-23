@@ -1,5 +1,23 @@
 import { Document, Types } from 'mongoose';
-import type { CodeEnvRef, CodeEnvRefMap, FilePreparationMetadata } from 'librechat-data-provider';
+import type {
+  CodeEnvRef,
+  CodeEnvRefMap,
+  FileVersionInfo,
+  FilePreparationMetadata,
+} from 'librechat-data-provider';
+
+/** An earlier version of a delivered file, with what is needed to read its bytes back. */
+export interface IFileVersion extends FileVersionInfo {
+  filepath: string;
+  bytes: number;
+  type?: string;
+  source: string;
+  storageKey?: string;
+  storageRegion?: string;
+  /** The user and tenant in the stored object's key, which a later member move does not change. */
+  storageUserId: string;
+  storageTenantId: string | null;
+}
 
 export interface IMongoFile extends Omit<Document, 'model'> {
   user: Types.ObjectId;
@@ -49,6 +67,12 @@ export interface IMongoFile extends Omit<Document, 'model'> {
    * and for files that never expect a preview.
    */
   previewRevision?: string;
+  /** Format number of the stored HTML preview; see `PREVIEW_FORMAT` in `packages/api`. */
+  previewFormat?: number;
+  /** The version the stored bytes are. Absent on records from before versions: read as version 1. */
+  currentVersion?: FileVersionInfo;
+  /** Earlier versions, oldest first. Not selected by default; read with `getFileVersions`. */
+  versions?: IFileVersion[];
   filename: string;
   filepath: string;
   storageKey?: string;
@@ -80,6 +104,12 @@ export interface IMongoFile extends Omit<Document, 'model'> {
     preparation?: FilePreparationMetadata;
     /** Storage holding the uploaded original when `source` is `text`; see `getStorageSource`. */
     storageSource?: string;
+    /** Dispatch time of the run that last wrote the bytes; an older run must not overwrite them. */
+    sourceDispatchedAt?: number;
+    /** The user's upload this generated file was first made from. */
+    sourceFileId?: string;
+    /** The sandbox copies no longer match the stored bytes, so the next run uploads them again. */
+    codeEnvStale?: boolean;
   };
   expiresAt?: Date;
   expiredAt?: Date | null;

@@ -288,6 +288,31 @@ describe('useAttachmentHandler upsert-by-file_id', () => {
       expect(previewEvictions).toHaveLength(0);
     });
 
+    it('keeps the checked version when the pending snapshot is replayed, and refreshes the list', () => {
+      const queryClient = new QueryClient();
+      const invalidateSpy = jest.spyOn(queryClient, 'invalidateQueries');
+      const { result } = renderHook(
+        () => ({
+          handler: useAttachmentHandler(queryClient),
+          map: useRecoilValue(store.messageAttachmentsMap),
+        }),
+        { wrapper },
+      );
+      const checked = { version: 2, messageId, check: { status: 'done' as const } };
+      const pending = { version: 2, messageId, check: { status: 'pending' as const } };
+      const receive = (overrides: Partial<AttachmentFixture>) =>
+        act(() => result.current.handler({ data: makeAttachment(overrides), submission }));
+
+      receive({ status: 'pending', currentVersion: pending });
+      receive({ status: 'ready', text: '<p/>', currentVersion: checked });
+      receive({ status: 'pending', currentVersion: pending });
+
+      expect((result.current.map[messageId]?.[0] as AttachmentFixture).currentVersion).toEqual(
+        checked,
+      );
+      expect(invalidateSpy).toHaveBeenCalledWith(['fileVersions', 'fid-1']);
+    });
+
     it('does NOT use invalidateQueries (would leave stale cache readable per round-3 review)', () => {
       /* Lock in the choice of `removeQueries` over `invalidateQueries`.
        * Invalidate marks data stale but does not remove it; an

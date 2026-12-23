@@ -260,6 +260,18 @@ describe('messageFilterPii middleware', () => {
     expect(capturedRes.body).toMatchObject({ error: 'message_filter_pii_block' });
   });
 
+  it('scans the comment on a marked part of a file', () => {
+    const mark = { kind: 'cells', file_id: 'f1', sheet: 'Sheet1', range: 'B2' };
+    const { capturedRes, nextCalls } = runMiddleware(
+      {},
+      { text: '', marks: [{ ...mark, note: 'use api-key: foo123bar' }] },
+    );
+    expect(nextCalls).toBe(0);
+    expect(capturedRes.body).toMatchObject({ error: 'message_filter_pii_block' });
+
+    expect(runMiddleware({}, { text: '', marks: [{ ...mark, note: 'Round' }] }).nextCalls).toBe(1);
+  });
+
   it('passes through when neither text nor quotes match', () => {
     const { capturedRes, nextCalls } = runMiddleware(
       {},

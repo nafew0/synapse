@@ -747,6 +747,7 @@ const getAgentHandler = async (req, res, expandProperties = false) => {
         model_parameters: getSafeModelParameters(agent.model_parameters),
         isPublic: agent.isPublic,
         version: agent.version,
+        can_run_code: agent.tools?.includes(Tools.execute_code) === true,
         // Safe metadata
         createdAt: agent.createdAt,
         updatedAt: agent.updatedAt,

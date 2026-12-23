@@ -377,6 +377,8 @@ export type TOptions = {
    * context even though the references still show on the user bubble.
    */
   overrideQuotes?: string[];
+  /** Same as `overrideQuotes`, for the comments on parts of a file the message carried. */
+  overrideMarks?: t.FileMark[];
   /** Added conversation for multi-convo feature - sent to server as part of submission payload */
   addedConvo?: t.TConversation;
   /** Reuse a durable submission identity (terminal steer recovery). */

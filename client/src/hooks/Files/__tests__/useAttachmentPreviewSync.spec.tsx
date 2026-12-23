@@ -284,6 +284,23 @@ describe('useAttachmentPreviewSync', () => {
     expect(ctx.result.current.status).toBe('ready');
   });
 
+  it('copies the version of the polled bytes, and keeps the known one when none is sent', () => {
+    const before = { version: 2, messageId, check: { status: 'pending' as const } };
+    const after = { version: 2, messageId, check: { status: 'done' as const }, changes: [] };
+    const attachment = makeAttachment({ status: 'pending', currentVersion: before });
+    const resolved = { file_id: fileId, status: 'ready' as const, text: '<p/>' };
+
+    const sent = setup({
+      attachment,
+      isSubmitting: true,
+      preview: { ...resolved, currentVersion: after },
+    });
+    expect((sent.map[messageId]?.[0] as AttachmentFixture).currentVersion).toEqual(after);
+
+    const absent = setup({ attachment, isSubmitting: true, preview: resolved });
+    expect((absent.map[messageId]?.[0] as AttachmentFixture).currentVersion).toEqual(before);
+  });
+
   it('upserts the resolved preview when preview reports failed (with previewError)', () => {
     const ctx = setup({
       attachment: makeAttachment({ status: 'pending' }),

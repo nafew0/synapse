@@ -1,6 +1,11 @@
 import { useEffect } from 'react';
 import { createSearchParams } from 'react-router-dom';
-import { LocalStorageKeys, isEphemeralAgentId, Constants } from 'librechat-data-provider';
+import {
+  Constants,
+  fileMarksSchema,
+  LocalStorageKeys,
+  isEphemeralAgentId,
+} from 'librechat-data-provider';
 import {
   atom,
   selector,
@@ -15,6 +20,7 @@ import type {
   EModelEndpoint,
   TConversation,
   TSubmission,
+  FileMark,
   TMessage,
   TPreset,
 } from 'librechat-data-provider';
@@ -309,6 +315,43 @@ const pendingManualSkillsByConvoId = atomFamily<string[], string>({
 const pendingQuotesByConvoId = atomFamily<string[], string>({
   key: 'pendingQuotesByConvoId',
   default: [],
+});
+
+/** Comments saved by an earlier visit; anything unreadable or over the limits is dropped. */
+function readPendingMarks(key: string): FileMark[] {
+  try {
+    const parsed = fileMarksSchema.safeParse(JSON.parse(localStorage.getItem(key) ?? '[]'));
+    return parsed.success ? parsed.data : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Per-conversation comments on parts of a file, waiting to be sent. The submit pipeline
+ * (`useChatFunctions.ask`) moves them onto the user message's `marks` field, as with quotes.
+ * They are written one at a time while reading a file, so unlike quotes they are also kept in
+ * localStorage and survive a reload.
+ */
+const pendingMarksByConvoId = atomFamily<FileMark[], string>({
+  key: 'pendingMarksByConvoId',
+  default: [],
+  effects: (conversationId) => [
+    ({ setSelf, onSet }) => {
+      const key = `${LocalStorageKeys.PENDING_MARKS}${conversationId}`;
+      const saved = readPendingMarks(key);
+      if (saved.length > 0) {
+        setSelf(saved);
+      }
+      onSet((marks) => {
+        if (marks.length === 0) {
+          localStorage.removeItem(key);
+          return;
+        }
+        localStorage.setItem(key, JSON.stringify(marks));
+      });
+    },
+  ],
 });
 
 /**
@@ -716,6 +759,7 @@ export default {
   showSkillsPopoverFamily,
   pendingManualSkillsByConvoId,
   pendingQuotesByConvoId,
+  pendingMarksByConvoId,
   pendingSteersByConvoId,
   queuedMessagesByConvoId,
   runEndByIndex,

@@ -2,6 +2,7 @@ import { nanoid } from 'nanoid';
 import { Types } from 'mongoose';
 import { Constants, ContentTypes, FileSources, Tools } from 'librechat-data-provider';
 import type { FilterQuery, Model } from 'mongoose';
+import type { FileMark } from 'librechat-data-provider';
 import type { SchemaWithMeiliMethods } from '~/models/plugins/mongoMeili';
 import type * as t from '~/types';
 import {
@@ -90,6 +91,8 @@ const SENSITIVE_SHARED_FILE_FIELDS = new Set([
   'embedded',
   'usage',
   'metadata',
+  'versions',
+  'currentVersion',
 ]);
 
 /**
@@ -443,6 +446,12 @@ function anonymizeSharedModel(
   return anonymizeAssistantId(model);
 }
 
+const toSharedMark = ({ kind, label, note }: FileMark): t.SharedMark => ({
+  kind,
+  ...(label && { label }),
+  ...(note && { note }),
+});
+
 /**
  * Build the public, anonymized view of shared messages. An allowlist of
  * render-relevant fields keeps internal message fields (endpoint,
@@ -532,6 +541,7 @@ function anonymizeMessages(
       ...(message.manualSkills && { manualSkills: message.manualSkills }),
       ...(message.alwaysAppliedSkills && { alwaysAppliedSkills: message.alwaysAppliedSkills }),
       ...(message.quotes && { quotes: message.quotes }),
+      ...(message.marks && { marks: message.marks.map(toSharedMark) }),
       ...(files && { files }),
       ...(attachments && { attachments }),
     };

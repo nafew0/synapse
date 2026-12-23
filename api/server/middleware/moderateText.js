@@ -3,6 +3,7 @@ const {
   isEnabled,
   getReferencedQuotes,
   mergeQuotedText,
+  getMarkFilterTexts,
   serializeAskUserAnswerVariants,
 } = require('@librechat/api');
 const { logger } = require('@librechat/data-schemas');
@@ -53,6 +54,9 @@ async function moderateText(req, res, next) {
     if (quotes != null) {
       inputs.push(...quotes);
       inputs.push(mergeQuotedText(safeText, quotes));
+    }
+    if (req.body.marks != null) {
+      inputs.push(...getMarkFilterTexts(req.body.marks, safeText));
     }
     // A tool-approval resume can carry user-authored text in `decisions[]`: the
     // `respond` substitute result, a `reject` reason, and `edit`ed tool arguments —

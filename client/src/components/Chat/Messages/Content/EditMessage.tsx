@@ -78,6 +78,7 @@ const EditMessage = ({
           /** Carry the edited user message's quoted excerpts forward so the new
            *  turn sends the same referenced context the pills still show. */
           overrideQuotes: message.quotes,
+          overrideMarks: message.marks ?? [],
           addedConvo: getAddedConvo() || undefined,
         },
       );
@@ -108,6 +109,7 @@ const EditMessage = ({
           /** Replaying the parent user turn: keep its quoted excerpts so the
            *  regenerated response is sent the same referenced context. */
           overrideQuotes: parentMessage.quotes,
+          overrideMarks: parentMessage.marks,
           addedConvo: getAddedConvo() || undefined,
         },
       );

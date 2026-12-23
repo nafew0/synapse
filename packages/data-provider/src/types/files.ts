@@ -1,4 +1,5 @@
 import type { CodeEnvRef, CodeEnvRefMap } from '../codeEnvRef';
+import type { FileMark, MarkPlace } from '../marks';
 import { EToolResources } from './assistants';
 
 export enum FileSources {
@@ -167,6 +168,89 @@ export type FilePreparationMetadata = {
   scan?: FilePageScan;
 };
 
+/**
+ * What differs in one place of a file: a cell's `value` or `formula`; a `look` (number format,
+ * font, fill, border, alignment); a `merge` of cells; the `size` or hiding of rows or columns; a
+ * whole `sheet`; a `setting` such as data validation or page setup; an `object` such as a chart.
+ */
+export type FileVersionChangeKind =
+  | 'value'
+  | 'formula'
+  | 'look'
+  | 'merge'
+  | 'size'
+  | 'sheet'
+  | 'setting'
+  | 'object';
+
+/** One part of a file that differs from what it was before the reply that produced the version. */
+export type FileVersionChange = {
+  what: FileVersionChangeKind;
+  /** 1-based number of the mark this change falls inside; absent when it belongs to none. */
+  mark?: number;
+  /** Such as `Sheet1!B2:C4`, or in words where there are no cells to name: `a chart on Sheet1`. */
+  label: string;
+  /** The change falls outside every mark of the message that asked for it. */
+  outside: boolean;
+  /** Where the change is in the new file; absent when it has no place there. */
+  locator?: MarkPlace;
+};
+
+/** A mark the user sent with the message that produced a version. */
+export type FileVersionMark = MarkPlace &
+  Pick<FileMark, 'label' | 'note'> & {
+    /** Whether anything inside the mark changed; absent until the check has run. */
+    result?: 'done' | 'unchanged';
+  };
+
+export type FileVersionCheckSkip =
+  | 'too_large'
+  | 'unsupported'
+  | 'unreadable'
+  | 'timeout'
+  | 'no_previous'
+  | 'failed';
+
+/**
+ * The comparison behind `changes`. Only `done` says anything about the file: with any other
+ * status, an empty or absent `changes` does not mean that nothing else changed.
+ */
+export type FileVersionCheck =
+  | {
+      status: 'done';
+      /** Part of a sheet was too large to compare. */
+      truncated?: boolean;
+      /** Changes left out of `changes` because the list is capped. */
+      more?: number;
+      /** How many of `more` fall outside the marks. */
+      moreOutside?: number;
+    }
+  | { status: 'pending' }
+  | { status: 'skipped'; reason: FileVersionCheckSkip };
+
+/** What is known about one version of a delivered file, apart from its bytes. */
+export type FileVersionInfo = {
+  version: number;
+  /** The reply that produced these bytes. */
+  messageId?: string;
+  createdAt?: string | Date;
+  /** Set when this version was made by putting an earlier one back. */
+  restoredFrom?: number;
+  marks?: FileVersionMark[];
+  changes?: FileVersionChange[];
+  /** Present when the reply had marks on this file. */
+  check?: FileVersionCheck;
+};
+
+export type TFileVersion = FileVersionInfo & { bytes: number };
+
+/** `GET /api/files/:file_id/versions`: newest first, the current version included. */
+export type TFileVersionsResponse = {
+  file_id: string;
+  current: number;
+  versions: TFileVersion[];
+};
+
 export type TFile = {
   _id?: string;
   __v?: number;
@@ -220,6 +304,10 @@ export type TFile = {
    * Suitable for tooltip text but not user-facing prose.
    */
   previewError?: string;
+  /** Format number of the stored HTML preview; absent on previews from before the number. */
+  previewFormat?: number;
+  /** The version the stored bytes are; earlier ones are listed by `/files/:file_id/versions`. */
+  currentVersion?: FileVersionInfo;
   metadata?: {
     fileIdentifier?: string;
     /**
@@ -231,6 +319,8 @@ export type TFile = {
     codeEnvRefs?: CodeEnvRefMap;
     preparation?: FilePreparationMetadata;
     storageSource?: string;
+    /** The user's upload this generated file was first made from. */
+    sourceFileId?: string;
   };
   createdAt?: string | Date;
   updatedAt?: string | Date;
@@ -260,6 +350,20 @@ export type TFilePreview = {
   text?: string;
   textFormat?: 'html' | 'text' | null;
   previewError?: string;
+  /** The version the stored bytes are, with its scope check; sent while file marks are on. */
+  currentVersion?: FileVersionInfo;
+};
+
+export type TRestoreFileVersionRequest = {
+  file_id: string;
+  version: number;
+};
+
+/** The file's status after a restore; poll `/files/:file_id/preview` while it is `pending`. */
+export type TRestoreFileVersionResponse = Pick<TFilePreview, 'file_id' | 'status'> & {
+  /** Number the restored bytes now carry. */
+  version: number;
+  bytes: number;
 };
 
 export type AvatarUploadResponse = {

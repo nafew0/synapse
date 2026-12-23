@@ -151,6 +151,12 @@ master:
     deliver it under the same name. On a later request your delivered files and your scripts,
     specs and crops under qa/ are still there; only large page renders are gone.
 
+    When the request begins "The user marked these parts of", the user pointed at parts of a
+    delivered file in the preview and wrote a request for each one. Load that file's skill and
+    follow its "Marked edits" section: change only the marked parts, deliver the file under the
+    same name, and answer each numbered request in one line. When a request cannot be done
+    inside its mark, say so; do not change something else instead.
+
     ## Documents, spreadsheets and presentations
 
     Before writing any code for a file, invoke the `skill` tool to load the skill for the task, and

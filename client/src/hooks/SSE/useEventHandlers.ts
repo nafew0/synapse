@@ -14,6 +14,7 @@ import {
   isAssistantsEndpoint,
 } from 'librechat-data-provider';
 import type {
+  FileMark,
   TMessage,
   TConversation,
   EventSubmission,
@@ -32,6 +33,7 @@ import {
   setDocumentTitle,
   requestChatFocus,
   getAllContentText,
+  hasStreamStartFailed,
   upsertConvoInAllQueries,
   updateConvoInAllQueries,
   removeConvoFromAllQueries,
@@ -325,6 +327,18 @@ export default function useEventHandlers({
       (convoId: string, quotes?: string[]) => {
         if (Array.isArray(quotes) && quotes.length > 0) {
           set(store.pendingQuotesByConvoId(convoId), quotes);
+        }
+      },
+    [],
+  );
+
+  /** Puts comments on parts of a file back in the waiting list when their message was not
+   *  accepted, so they can be fixed and sent again. Newer comments are never replaced. */
+  const restorePendingMarks = useRecoilCallback(
+    ({ set }) =>
+      (convoId: string, marks?: FileMark[] | null) => {
+        if (marks != null && marks.length > 0) {
+          set(store.pendingMarksByConvoId(convoId), (prev) => (prev.length > 0 ? prev : marks));
         }
       },
     [],
@@ -725,6 +739,7 @@ export default function useEventHandlers({
             );
             setDraft({ id: currentConvoId, value: requestMessage?.text });
             restorePendingQuotes(currentConvoId, requestMessage?.quotes);
+            restorePendingMarks(currentConvoId, requestMessage?.marks);
             return;
           }
 
@@ -740,6 +755,7 @@ export default function useEventHandlers({
             value: requestMessage?.text,
           });
           restorePendingQuotes(String(Constants.NEW_CONVO), requestMessage?.quotes);
+          restorePendingMarks(String(Constants.NEW_CONVO), requestMessage?.marks);
           if (location.pathname !== `/c/${Constants.NEW_CONVO}`) {
             navigate(`/c/${Constants.NEW_CONVO}`, { replace: true });
           }
@@ -808,6 +824,7 @@ export default function useEventHandlers({
             value: requestMessage?.text,
           });
           restorePendingQuotes(currentConvoId, requestMessage?.quotes);
+          restorePendingMarks(currentConvoId, requestMessage?.marks);
           if (isNewChat) {
             requestChatFocus();
             navigate(`/c/${Constants.NEW_CONVO}`, { replace: true });
@@ -941,6 +958,7 @@ export default function useEventHandlers({
       applyAgentTemplate,
       attachmentHandler,
       restorePendingQuotes,
+      restorePendingMarks,
     ],
   );
 
@@ -957,6 +975,11 @@ export default function useEventHandlers({
 
       const conversationId =
         userMessage.conversationId ?? submission.conversation?.conversationId ?? '';
+
+      const neverStarted = hasStreamStartFailed(data as Partial<TMessage> | undefined);
+      if (conversationId && neverStarted && !submission.isRegenerate && !submission.isEdited) {
+        restorePendingMarks(conversationId, userMessage.marks);
+      }
 
       const setErrorMessages = (convoId: string, errorMessage: TMessage) => {
         const finalMessages: TMessage[] = [...messages, userMessage, errorMessage];
@@ -1049,6 +1072,7 @@ export default function useEventHandlers({
       getMessages,
       queryClient,
       setQuotaUpgradePrompt,
+      restorePendingMarks,
     ],
   );
 
