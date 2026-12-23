@@ -160,6 +160,14 @@ describe('classifyError', () => {
     expect(classifyError(error)).toBe(PublicErrorCodes.SERVICE_UNAVAILABLE);
   });
 
+  it('maps a tool call cut off by the output token limit to output_too_long', () => {
+    const message =
+      'The model response was truncated at the maximum output token limit before the tool call arguments were complete (tool call: bash_tool).';
+    const error = Object.assign(new Error(message), { name: 'OutputTruncationError' });
+    expect(classifyError(error)).toBe(PublicErrorCodes.OUTPUT_TOO_LONG);
+    expect(classifyError(new Error(message))).toBe(PublicErrorCodes.OUTPUT_TOO_LONG);
+  });
+
   it('maps a LangGraph recursion limit to step_limit', () => {
     const error = new GraphRecursionError(
       'Recursion limit of 58 reached without hitting a stop condition. You can increase the limit by setting the "recursionLimit" config key.',

@@ -17,6 +17,8 @@ export enum PublicErrorCodes {
   CONNECTION_LOST = 'connection_lost',
   /** The agent used its whole step budget (LangGraph recursion limit) before finishing. */
   STEP_LIMIT = 'step_limit',
+  /** The model hit its output token limit while still writing a tool call. */
+  OUTPUT_TOO_LONG = 'output_too_long',
   NOT_FOUND = 'not_found',
   FORBIDDEN = 'forbidden',
   REQUEST_FAILED = 'request_failed',
