@@ -55,6 +55,22 @@ describe('PendingMarkChips', () => {
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
   });
 
+  it('shows a Word comment by its quote, with the whole quote at hand', () => {
+    const quote = 'a quote that is longer than what its label shows';
+    renderChips([
+      {
+        kind: 'text',
+        quote,
+        paragraph: quote,
+        occurrence: 1,
+        note: 'Shorter',
+        file_id: 'file-1',
+        label: '“a quote that is…”',
+      },
+    ]);
+    expect(screen.getByText('“a quote that is…”')).toHaveAttribute('title', quote);
+  });
+
   it('brings comments back after a reload', () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify([mark('B2', 'Bold')]));
     renderChips();

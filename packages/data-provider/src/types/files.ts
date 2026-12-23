@@ -172,6 +172,8 @@ export type FilePreparationMetadata = {
  * What differs in one place of a file: a cell's `value` or `formula`; a `look` (number format,
  * font, fill, border, alignment); a `merge` of cells; the `size` or hiding of rows or columns; a
  * whole `sheet`; a `setting` such as data validation or page setup; an `object` such as a chart.
+ * In a Word document: the `text` (wording) or `look` (formatting) of a paragraph; a paragraph,
+ * table or table row that was `added` or `removed`; an `object` such as a picture or a header.
  */
 export type FileVersionChangeKind =
   | 'value'
@@ -181,7 +183,10 @@ export type FileVersionChangeKind =
   | 'size'
   | 'sheet'
   | 'setting'
-  | 'object';
+  | 'object'
+  | 'text'
+  | 'added'
+  | 'removed';
 
 /** One part of a file that differs from what it was before the reply that produced the version. */
 export type FileVersionChange = {
@@ -192,7 +197,10 @@ export type FileVersionChange = {
   label: string;
   /** The change falls outside every mark of the message that asked for it. */
   outside: boolean;
-  /** Where the change is in the new file; absent when it has no place there. */
+  /**
+   * Where the change is in the new file; absent when it has no place there. In a Word document, the
+   * whole paragraph: its text is both `quote` and `paragraph`.
+   */
   locator?: MarkPlace;
 };
 
@@ -218,7 +226,7 @@ export type FileVersionCheckSkip =
 export type FileVersionCheck =
   | {
       status: 'done';
-      /** Part of a sheet was too large to compare. */
+      /** Part of the file was too large to compare. */
       truncated?: boolean;
       /** Changes left out of `changes` because the list is capped. */
       more?: number;

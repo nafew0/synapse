@@ -2,6 +2,7 @@ import { useId } from 'react';
 import { Button } from '@librechat/client';
 import { Pencil, Trash2 } from 'lucide-react';
 import type { FileMark } from 'librechat-data-provider';
+import { getFullLabel } from '~/utils/marks';
 import { useLocalize } from '~/hooks';
 import Apply from './Apply';
 import Row from './Row';
@@ -32,6 +33,7 @@ export default function Waiting({ marks, onShow, onEdit, onRemove }: WaitingProp
             key={`${index}-${mark.label}`}
             number={index + 1}
             label={mark.label}
+            title={getFullLabel(mark)}
             note={mark.note}
             onShow={() => onShow(index)}
           >

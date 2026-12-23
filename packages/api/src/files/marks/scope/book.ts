@@ -1,8 +1,9 @@
 import path from 'path';
 import JSZip from 'jszip';
 import { createHash } from 'crypto';
-import type { XmlNode, Tick } from './xml';
 import type { BookStyles, TextValue } from './styles';
+import type { ResolveLink } from './canonical';
+import type { XmlNode, Tick } from './xml';
 import { childOf, childrenOf, isOn, parseXml } from './xml';
 import { assertSafeZipSize } from '../../documents/zipSafety';
 import { readStrings, readStyles } from './styles';
@@ -73,8 +74,9 @@ function readRelations(xml: string, part: string, tick: Tick): Relations {
   return relations;
 }
 
-async function openParts(bytes: Buffer, tick: Tick): Promise<Parts> {
-  await assertSafeZipSize(bytes, { name: 'spreadsheet' });
+/** Unpacks an Office file. `name` says what it is in an error message. */
+export async function openParts(bytes: Buffer, tick: Tick, name: string): Promise<Parts> {
+  await assertSafeZipSize(bytes, { name });
   const zip = await JSZip.loadAsync(bytes);
   const names = new Set(Object.keys(zip.files).filter((name) => !zip.files[name].dir));
   const text = async (name: string) => zip.file(name)?.async('string');
@@ -123,7 +125,7 @@ async function readSheets(root: XmlNode, relations: Relations, parts: Parts): Pr
 }
 
 async function readBookParts(bytes: Buffer, tick: Tick): Promise<Book> {
-  const parts = await openParts(bytes, tick);
+  const parts = await openParts(bytes, tick, 'spreadsheet');
   const part = relationOf(await parts.relations(''), 'officeDocument')?.target ?? 'xl/workbook.xml';
   const [xml, relations] = await Promise.all([parts.text(part), parts.relations(part)]);
   if (!xml) {
@@ -150,7 +152,7 @@ async function readBookParts(bytes: Buffer, tick: Tick): Promise<Book> {
   };
 }
 
-const isZip = (bytes: Buffer): boolean =>
+export const isZip = (bytes: Buffer): boolean =>
   bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
 
 /** Opens an `.xlsx`, hidden sheets included. Throws `ScopeSkip` when it is not a readable one. */
@@ -172,7 +174,7 @@ export async function openBook(bytes: Buffer, tick: Tick): Promise<Book> {
 export interface PartKeys {
   keyOf(name: string): Promise<string>;
   /** Links of a part as what they lead to, for the elements that name them by id. */
-  linksOf(relations: Relations): Promise<(id: string) => string | undefined>;
+  linksOf(relations: Relations): Promise<ResolveLink>;
   /** Every part read so far. */
   seen: Set<string>;
 }
@@ -182,7 +184,11 @@ const XML_PART = /\.(?:xml|rels|vml)$/i;
 const digest = (value: string | Buffer): string =>
   createHash('sha256').update(value).digest('base64');
 
-export function createPartKeys({ parts }: Book, tick: Tick): PartKeys {
+export function createPartKeys(
+  { parts }: Pick<Book, 'parts'>,
+  tick: Tick,
+  keyOfXml: (root: XmlNode, resolve: ResolveLink) => string = exactKey,
+): PartKeys {
   const known = new Map<string, Promise<string>>();
   const open = new Set<string>();
   const seen = new Set<string>();
@@ -206,7 +212,7 @@ export function createPartKeys({ parts }: Book, tick: Tick): PartKeys {
     const relations = await parts.relations(name);
     const links = await linksOf(relations);
     const linked = [...relations.keys()].map((id) => links(id) ?? '').sort();
-    return digest(`${exactKey(parseXml(bytes.toString('utf8'), tick), links)}${linked.join()}`);
+    return digest(`${keyOfXml(parseXml(bytes.toString('utf8'), tick), links)}${linked.join()}`);
   };
 
   /** Parts can link back to each other; the inner link then adds nothing. */

@@ -87,6 +87,33 @@ Same setup, after the Mark button was replaced.
 Screenshots: `logs/marks-05-drag.png`, `logs/marks-06-comment-box.png`. Seen but not changed:
 the Comment button sits over part of the next cell down and to the right.
 
+### Word (phase 3), built 2026-12-23
+
+Same select-then-Comment flow for `.docx`, on the in-browser Word preview.
+
+| Piece | Where |
+|---|---|
+| Paragraph numbering and text (every `w:p` under `w:body` in document order, tables included; text boxes, headers, footers and notes excluded) | `packages/api/src/files/marks/word/walk.ts`, `skill/docx/scripts/paragraphs.py`; shared fixtures in `tests/skill/docx/paragraphs/` |
+| Intake: the paragraph is found by its text and occurrence, with a "contains" fallback for a paragraph the preview split at a page break | `packages/api/src/files/marks/word/text.ts`, `intake.ts` |
+| Word change check: paragraphs aligned by text, wording and formatting compared by meaning, added and removed parts, headers, styles, pictures | `packages/api/src/files/marks/word/` |
+| Preview: one shared page core for Excel and Word; text selection, Comment button, pins over the selected words, highlights on changed paragraphs | `packages/api/src/files/documents/marks/channel.ts`, `marks/text.ts`, `html.ts` |
+| Panel wording for text marks, refusal messages, new change kinds | `client/src/components/Artifacts/Marks/`, `client/src/utils/marks.ts` |
+| Assistant tools: `replace.py --paragraph N`, `outline.py --paragraph N --context K`, "Marked edits" in the Word skill | `skill/docx/` |
+
+Local run in the real app (seeded `notice.docx`, sandbox blocked): double-click a word shows
+Comment; comment added with a pin over the word; a second comment on the second of two
+identical paragraphs; Send now sent both, resolved to paragraphs 2 and 5; the Office Assistant
+ran `replace.py … --paragraph 5 --expect 1` then `--paragraph 2`, the check and the move, as the
+skill says. Delivery through the real `processCodeOutput` with bytes from the real `replace.py`
+(plus one planted change in the last paragraph): version 2, both comments `done`, the planted
+change listed as "Wording changed" outside the marks; changed paragraphs highlighted and
+numbered; Undo put version 1 back. Screenshots `logs/marks-07` to `marks-09`.
+
+Limits: a selection must sit inside one body paragraph; the same words twice in one paragraph
+cannot be told apart (no offset in the mark); the LibreOffice (picture) Word preview cannot be
+commented on; paragraphs docx-preview does not draw (simple fields, tracked moves) are refused;
+`replace.py`'s validator needs Python 3.10 or later (fine in the sandbox, not on this Mac).
+
 Still not verified:
 - A marked edit executed by the real code sandbox, and with it the live second attachment event
   during a run and the recalculation step of `check.py`. The only sandbox configured is the

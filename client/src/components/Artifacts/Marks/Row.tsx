@@ -5,6 +5,8 @@ import { useLocalize } from '~/hooks';
 interface RowProps {
   number: number;
   label?: string;
+  /** The whole of a shortened label. */
+  title?: string;
   note?: string;
   onShow: () => void;
   /** Shown under the comment, inside the button that shows its place. */
@@ -14,7 +16,7 @@ interface RowProps {
 }
 
 /** One comment on the file; clicking it shows its place in the preview. */
-export default function Row({ number, label, note, onShow, outcome, children }: RowProps) {
+export default function Row({ number, label, title, note, onShow, outcome, children }: RowProps) {
   const localize = useLocalize();
 
   return (
@@ -27,7 +29,9 @@ export default function Row({ number, label, note, onShow, outcome, children }: 
       >
         <span className="shrink-0 font-medium text-text-primary">{number}</span>
         <span className="min-w-0">
-          <span className="block break-all text-xs text-text-secondary">{label}</span>
+          <span className="block break-words text-xs text-text-secondary" title={title}>
+            {label}
+          </span>
           <span className="line-clamp-2 break-words text-text-primary">{note}</span>
           {outcome}
         </span>

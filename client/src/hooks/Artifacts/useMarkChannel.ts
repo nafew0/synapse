@@ -7,6 +7,7 @@ import {
 import type {
   MarkPlace,
   MarkAppBody,
+  MarkRefusal,
   FileMarkKind,
   MarkAppMessage,
   MarkPageMessage,
@@ -20,28 +21,36 @@ export type MarkSelection = {
   commit: boolean;
 };
 
+/** Why what the user selected cannot be commented on; a new object each time they try. */
+export type MarkRefused = { reason: MarkRefusal };
+
 type PageState = {
   /** The content the page announced itself for; a newer content makes the rest out of date. */
   content?: string;
   ready: boolean;
   kinds: FileMarkKind[];
   selection: MarkSelection | null;
+  /** Until something else is selected. */
+  refused: MarkRefused | null;
 };
 
 type StandingMessages = Partial<Record<Exclude<MarkAppBody['type'], 'focus'>, MarkAppBody>>;
 
-const NO_PAGE: PageState = { ready: false, kinds: [], selection: null };
+const NO_PAGE: PageState = { ready: false, kinds: [], selection: null, refused: null };
 
 function nextState(state: PageState, message: MarkPageMessage, content?: string): PageState {
   if (message.type === 'ready') {
-    return { content, ready: true, kinds: message.kinds, selection: null };
+    return { content, ready: true, kinds: message.kinds, selection: null, refused: null };
   }
   if (!state.ready || state.content !== content) {
     return state;
   }
+  if (message.type === 'refused') {
+    return { ...state, refused: { reason: message.reason } };
+  }
   const selection =
     message.type === 'selection' ? { mark: message.mark, commit: message.commit === true } : null;
-  return { ...state, selection };
+  return { ...state, selection, refused: null };
 }
 
 /**
@@ -110,6 +119,6 @@ export default function useMarkChannel({
     return () => window.removeEventListener('message', onMessage);
   }, [post, previewRef]);
 
-  const { ready, kinds, selection } = state.content === content ? state : NO_PAGE;
-  return { ready, kinds, selection, send };
+  const { ready, kinds, selection, refused } = state.content === content ? state : NO_PAGE;
+  return { ready, kinds, selection, refused, send };
 }

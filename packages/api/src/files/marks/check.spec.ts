@@ -1,3 +1,4 @@
+import JSZip from 'jszip';
 import ExcelJS from 'exceljs';
 import type { FileMark } from 'librechat-data-provider';
 import type { ServerRequest } from '~/types';
@@ -49,6 +50,40 @@ describe('prepareVersionCheck', () => {
     expect(done).toMatchObject({ ...current, check: { status: 'done' } });
     expect(done?.marks?.map(({ result }) => result)).toEqual(['done', 'unchanged']);
     expect(done?.changes).toMatchObject([{ what: 'value', mark: 1, label: 'Plan!A1' }]);
+  });
+
+  it('checks a Word document through its text marks', async () => {
+    const letter = (days: number): Promise<Buffer> =>
+      new JSZip()
+        .file(
+          'word/document.xml',
+          `<w:document><w:body><w:p><w:r><w:t>Pay in ${days} days</w:t></w:r></w:p></w:body></w:document>`,
+        )
+        .generateAsync({ type: 'nodebuffer' });
+    const place = {
+      kind: 'text' as const,
+      quote: '30 days',
+      paragraph: 'Pay in 30 days',
+      occurrence: 1,
+      label: '“30 days”',
+      note: 'fix',
+    };
+    const target = { part: 'word/document.xml', paragraph: 1 };
+    const check = prepareVersionCheck({
+      req: request([{ ...place, file_id: 'letter', filename: 'letter.docx', target }]),
+      file_id: 'letter',
+      messageId: 'reply-2',
+      current,
+      previous: await letter(30),
+      buffer: await letter(45),
+    });
+
+    expect(check?.pending).toEqual({ ...current, marks: [place], check: { status: 'pending' } });
+    expect(await check?.run()).toMatchObject({
+      marks: [{ ...place, result: 'done' }],
+      changes: [{ what: 'text', mark: 1, label: '“Pay in 45 days”', outside: false }],
+      check: { status: 'done' },
+    });
   });
 
   it('says that it did not run when the earlier bytes are gone', async () => {

@@ -4,6 +4,8 @@ import type { ScopeLimits, ScopeResult } from './types';
 import type { Tick } from './xml';
 import { createConcurrencyLimiter } from '~/utils/promise';
 import { MAX_TEXT_EXTRACT_BYTES } from '../../code/extract';
+import { placeWordDifferences } from '../word/place';
+import { compareWords } from '../word/compare';
 import { placeDifferences } from './place';
 import { compareBooks } from './compare';
 import { ScopeSkip } from './types';
@@ -17,7 +19,7 @@ export const SCOPE_LIMITS: ScopeLimits = {
   timeoutMs: 12_000,
 };
 
-/** One at a time: a comparison holds two unpacked workbooks, and it competes with running chats. */
+/** One at a time: a comparison holds two unpacked files, and it competes with running chats. */
 const scopeLimit = createConcurrencyLimiter(1);
 
 export interface ScopeParams {
@@ -44,8 +46,29 @@ function createDeadline(timeoutMs: number): Tick {
   };
 }
 
+interface CompareParams {
+  before: Buffer;
+  after: Buffer;
+  marks: FileVersionMark[];
+  limits: ScopeLimits;
+}
+
+/** The comparison for the kind of file the marks are in: cells mean a workbook, text a document. */
+async function compareFiles(params: CompareParams): Promise<ScopeResult> {
+  const { before, after, marks, limits } = params;
+  const tick = createDeadline(limits.timeoutMs);
+  if (marks.every(({ kind }) => kind === 'cells')) {
+    const found = await compareBooks(before, after, limits.maxCells, tick);
+    return placeDifferences(found, marks, limits.maxChanges);
+  }
+  if (marks.every(({ kind }) => kind === 'text')) {
+    return placeWordDifferences(await compareWords(before, after, tick), marks, limits.maxChanges);
+  }
+  throw new ScopeSkip('unsupported', 'No comparison for these marks');
+}
+
 /**
- * Compares an `.xlsx` with what it was before the run and says which changes fall inside the
+ * Compares an `.xlsx` or `.docx` with what it was before the run and says which changes fall inside the
  * user's marks and which do not. Reads only, and never throws: a check that cannot be made is
  * `skipped` with a reason, never an empty list of changes that looks like a clean result.
  */
@@ -63,10 +86,7 @@ export async function checkScope({
     return skipScope(marks, 'too_large');
   }
   try {
-    const found = await scopeLimit(() =>
-      compareBooks(before, after, limits.maxCells, createDeadline(limits.timeoutMs)),
-    );
-    return placeDifferences(found, marks, limits.maxChanges);
+    return await scopeLimit(() => compareFiles({ before, after, marks, limits }));
   } catch (error) {
     const reason = error instanceof ScopeSkip ? error.reason : 'failed';
     logger.warn(`[checkScope] Not compared (${reason}): ${(error as Error).message}`);

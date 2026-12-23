@@ -11,11 +11,14 @@ import {
   getChangeHighlights,
 } from 'librechat-data-provider';
 import type { SandpackPreviewRef } from '@codesandbox/sandpack-react';
-import type { MarkPin, FileMarkOf, MarkPlace, MarkHighlight } from 'librechat-data-provider';
+import type { MarkPin, FileMark, MarkRefusal, MarkHighlight } from 'librechat-data-provider';
 import type { MutableRefObject } from 'react';
 import type { FileVersions } from '~/hooks/Artifacts/useFileVersions';
 import type { MarkSelection } from '~/hooks/Artifacts/useMarkChannel';
+import type { CommentPlace } from '~/utils/marks';
+import type { TranslationKeys } from '~/hooks';
 import type { Artifact } from '~/common';
+import { getPlace, getPlaceLabel, isCommentKind, isCommentPlace } from '~/utils/marks';
 import { useArtifactsContext } from '~/Providers/ArtifactsContext';
 import usePendingMarks from '~/hooks/Artifacts/usePendingMarks';
 import useAgentRunsCode from '~/hooks/Agents/useAgentRunsCode';
@@ -27,10 +30,8 @@ import Waiting from './Waiting';
 import Undo from './Undo';
 import store from '~/store';
 
-type CellsPlace = Extract<MarkPlace, { kind: 'cells' }>;
-
 type Draft = {
-  place: CellsPlace;
+  place: CommentPlace;
   note: string;
   /** Position of the waiting comment being edited; null for a new one. */
   index: number | null;
@@ -39,7 +40,11 @@ type Draft = {
 const NO_PINS: MarkPin[] = [];
 const NO_HIGHLIGHTS: MarkHighlight[] = [];
 
-const labelOf = ({ sheet, range }: CellsPlace): string => `${sheet}!${range}`;
+const REFUSAL_KEYS: Record<MarkRefusal, TranslationKeys> = {
+  several_paragraphs: 'com_ui_mark_refused_several_paragraphs',
+  outside_body: 'com_ui_mark_refused_outside_body',
+  too_long: 'com_ui_mark_refused_too_long',
+};
 
 interface MarksProps {
   artifact: Artifact;
@@ -61,7 +66,7 @@ export default function Marks({ artifact, versions, previewRef, headerSlot }: Ma
   const fileId = artifact.download?.file_id ?? '';
   const { conversationId } = useArtifactsContext();
   const { marks, save, remove } = usePendingMarks(conversationId ?? Constants.NEW_CONVO);
-  const { ready, kinds, selection, send } = useMarkChannel({
+  const { ready, kinds, selection, refused, send } = useMarkChannel({
     previewRef,
     content: versions.page?.content,
   });
@@ -80,7 +85,7 @@ export default function Marks({ artifact, versions, previewRef, headerSlot }: Ma
   const handledSelectionRef = useRef<MarkSelection | null>(null);
 
   const { isOn: isFileOn, page, viewed, shown } = versions;
-  const canMark = isFileOn && agentRunsCode && viewed == null && ready && kinds.includes('cells');
+  const canMark = isFileOn && agentRunsCode && viewed == null && ready && kinds.some(isCommentKind);
   const isMarking = canMark && !versions.isRestoring;
   const isOtherFile = marks.length > 0 && marks[0].file_id !== fileId;
   const fileMarks = useMemo(() => (isOtherFile ? [] : marks), [isOtherFile, marks]);
@@ -123,7 +128,7 @@ export default function Marks({ artifact, versions, previewRef, headerSlot }: Ma
       return;
     }
     const { mark, commit } = selection;
-    if (!commit || mark.kind !== 'cells') {
+    if (!commit || !isCommentPlace(mark)) {
       return;
     }
     setDraft((prev) => ({ note: '', index: null, ...prev, place: mark }));
@@ -178,11 +183,11 @@ export default function Marks({ artifact, versions, previewRef, headerSlot }: Ma
     if (!draft) {
       return;
     }
-    const mark: FileMarkOf<'cells'> = {
+    const mark: FileMark = {
       ...draft.place,
       file_id: fileId,
       note: draft.note.trim(),
-      label: labelOf(draft.place),
+      label: getPlaceLabel(draft.place),
     };
     save(mark, draft.index);
     setHasCommented(true);
@@ -191,11 +196,10 @@ export default function Marks({ artifact, versions, previewRef, headerSlot }: Ma
 
   const editMark = (index: number) => {
     const mark = fileMarks[index];
-    if (mark?.kind !== 'cells') {
+    if (!mark || !isCommentPlace(mark)) {
       return;
     }
-    const { kind, sheet, range, note = '' } = mark;
-    setDraft({ place: { kind, sheet, range }, note, index });
+    setDraft({ place: getPlace(mark), note: mark.note ?? '', index });
     setFocusRequests((count) => count + 1);
   };
 
@@ -213,7 +217,8 @@ export default function Marks({ artifact, versions, previewRef, headerSlot }: Ma
   }
 
   const isIdle = draft == null && marks.length === 0 && results == null;
-  const showsHint = canMark && isIdle && !hasCommented;
+  const refusal = isMarking ? refused : null;
+  const showsHint = canMark && isIdle && !hasCommented && refusal == null;
   const waiting = canMark && fileMarks.length > 0 ? fileMarks : null;
   const openDraft = canMark ? draft : null;
   const showsToggle = highlights.length > 0 && page != null;
@@ -234,12 +239,26 @@ export default function Marks({ artifact, versions, previewRef, headerSlot }: Ma
           </Button>,
           headerSlot,
         )}
-      {(openDraft != null || waiting != null || results != null || showsHint) && (
+      {(openDraft != null ||
+        waiting != null ||
+        results != null ||
+        refusal != null ||
+        showsHint) && (
         <div className="flex max-h-[45%] flex-shrink-0 flex-col gap-3 overflow-y-auto border-t border-border-light bg-surface-primary-alt p-3 text-sm">
-          {showsHint && <p className="text-text-secondary">{localize('com_ui_mark_hint')}</p>}
+          {showsHint && (
+            <p className="text-text-secondary">
+              {localize(kinds.includes('text') ? 'com_ui_mark_hint_text' : 'com_ui_mark_hint')}
+            </p>
+          )}
+          {refusal != null && (
+            <p role="alert" className="text-text-primary">
+              {localize(REFUSAL_KEYS[refusal.reason], { 0: MARK_LIMITS.text })}
+            </p>
+          )}
           {openDraft != null && (
             <Comment
-              label={labelOf(openDraft.place)}
+              label={getPlaceLabel(openDraft.place)}
+              title={openDraft.place.kind === 'text' ? openDraft.place.quote : undefined}
               note={openDraft.note}
               isEdit={openDraft.index != null}
               blocked={blocked}

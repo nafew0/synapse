@@ -1,5 +1,5 @@
-import { MARK_LIMITS } from 'librechat-data-provider';
 import type { GridBook, GridCell, GridColumn, GridRow, GridSheet } from './model';
+import { CHANNEL_SCRIPT, COMMENT_BUTTON, COMMENT_CSS } from '../marks/channel';
 import { columnName, widthToPixels } from './model';
 
 const HEADER_HEIGHT = 20;
@@ -65,7 +65,7 @@ const CSP =
  * workbook's paper: white with the workbook's own colours, as in Excel.
  */
 const BASE_CSS = `
-:root{color-scheme:light dark;--chrome:#f3f3f3;--chrome-fg:#4b5563;--line:#d4d4d4;--accent:#107c41;--mark:#b45309;--changed:#1d4ed8;--pick:rgba(16,124,65,.14);--cell-font:Calibri,Carlito,"Noto Sans Bengali","Segoe UI",Arial,sans-serif}
+:root{color-scheme:light dark;--chrome:#f3f3f3;--chrome-fg:#4b5563;--line:#d4d4d4;--accent:#107c41;--mark:#b45309;--mark-on:#fff;--changed:#1d4ed8;--pick:rgba(16,124,65,.14);--cell-font:Calibri,Carlito,"Noto Sans Bengali","Segoe UI",Arial,sans-serif}
 @media (prefers-color-scheme:dark){:root{--chrome:#24262b;--chrome-fg:#c4c7cc;--line:#3b3e45;--accent:#3fbf7f}}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;overflow:hidden;background:var(--chrome);color:var(--chrome-fg);font:12px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
@@ -96,6 +96,7 @@ nav label:hover{color:var(--accent)}
 const SELECTION_CSS = `
 td.in{background-image:linear-gradient(var(--pick),var(--pick))}
 td.sel{outline:2px solid var(--accent);outline-offset:-2px}
+.drag{user-select:none;-webkit-user-select:none}
 `;
 
 /**
@@ -115,42 +116,22 @@ label.mk::before{content:"\\25CF";margin-right:4px}
 label.hl::after{content:"\\25A1";margin-left:4px}
 `;
 
-/** The button beside the selected cells. It sits in the sheet's scroller, over every other layer. */
-const COMMENT_CSS = `
-.ask{position:absolute;top:0;left:0;z-index:5;display:inline-flex;align-items:center;gap:5px;height:26px;max-width:220px;padding:0 9px;border:1px solid #fff;border-radius:13px;background:var(--mark);color:#fff;font:600 12px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.35);cursor:pointer;user-select:none;-webkit-user-select:none}
-.ask[hidden]{display:none}
-.ask:hover{filter:brightness(.88)}
-.ask:focus-visible{outline:2px solid var(--mark);outline-offset:2px}
-.ask svg{flex:none}
-.ask span{overflow:hidden;text-overflow:ellipsis;line-height:1.4}
-.ask span:empty{display:none}
-.drag{user-select:none;-webkit-user-select:none}
-`;
-
-const COMMENT_BUTTON =
-  '<button type="button" id="lc-comment" class="ask" aria-label="Comment" aria-keyshortcuts="Enter" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM12 7v6M9 10h6"/></svg><span></span></button>';
-
 /**
  * View-only: select a cell, or a range by dragging, Shift-click or Shift and the arrow keys; copy
  * as tab-separated text.
  *
- * The app that shows this page can turn marking on (`mode`), have waiting comments (`pins`) and
- * changed cells (`highlight`) outlined, and scroll to one (`focus`). While marking is on, the page
- * reports what is selected and, once the selection has settled, shows a Comment button beside it.
- * That button, or Enter, asks the app for a comment box (`commit`); the app says which part has
- * one open (`draft`), and the button stays away from it.
- * Message types: `librechat-data-provider`, `marks.ts`.
+ * The app that shows this page can turn marking on, have waiting comments (`pins`) and changed
+ * cells (`highlight`) outlined, and scroll to one; `marks/channel.ts` holds that part. While
+ * marking is on, the page also reports what is selected once the selection has settled.
  *
- * `place` puts the button at the bottom right corner of the visible part of the selection, outside
- * it. Each axis flips to the other side when there is no room, and only a selection that fills the
- * view has the button inside it. Room ends at the headers and, for cells that scroll, at the frozen
- * rows and columns. It runs on scroll too, because frozen cells do not move with the scroller.
+ * `spot` gives the Comment button the visible part of the selection. Room for it ends at the
+ * headers and, for cells that scroll, at the frozen rows and columns. Frozen cells do not move with
+ * the scroller, so the button is placed again on every scroll.
  */
 const SCRIPT = `
-(function(){
+(function(){${CHANNEL_SCRIPT}
 var nameBox=document.getElementById('lc-name'),fx=document.getElementById('lc-fx');
-var layouts=new WeakMap(),active=null,anchor=null,marked=[],marking=false,moved=false;
-var ask=document.getElementById('lc-comment'),draft='',settled=false,dragging=false;
+var layouts=new WeakMap(),active=null,anchor=null,marked=[],moved=false,dragging=false;
 var DRAW={pins:['mk','data-mk'],highlight:['hl','data-hl']},spots={pins:{},highlight:{}};
 function letters(n){var s='';for(;n>0;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;return s}
 function layout(table){var m=layouts.get(table);if(m)return m;
@@ -163,31 +144,22 @@ m={cols:cols,rows:rows,taken:taken};layouts.set(table,m);return m}
 function at(m,r,p){return m.taken[r]&&m.taken[r][p]}
 function clear(){for(var i=0;i<marked.length;i++)marked[i].classList.remove('in','sel');marked=[]}
 function address(m,r,p){return letters(m.cols[p])+m.rows[r].cells[0].textContent}
-function post(message){message.source='lc-mark';message.version=1;parent.postMessage(message,'*')}
 function picked(){var m=layout(active.table);
 var from=address(m,Math.min(anchor.r,active.r),Math.min(anchor.p,active.p)),to=address(m,Math.max(anchor.r,active.r),Math.max(anchor.p,active.p));
 var tab=document.querySelector('label[for=lc-t'+active.table.closest('section').id.slice(4)+']');
 return {kind:'cells',sheet:tab.textContent,range:from===to?from:from+':'+to}}
-function key(mark){return mark?mark.sheet+'!'+mark.range:''}
-function report(commit){moved=false;if(!marking||!active)return;var message={type:'selection',mark:picked()};if(commit)message.commit=true;post(message)}
-function place(){ask.hidden=!marking||!settled||!active||key(picked())===draft;if(ask.hidden)return;
-var m=layout(active.table),sc=active.table.parentNode,gap=4;if(ask.parentNode!==sc)sc.appendChild(ask);
+function report(){moved=false;if(channel.on()&&active)channel.post({type:'selection',mark:picked()})}
+function spot(){var m=layout(active.table),sc=active.table.parentNode;
 var first=at(m,Math.min(anchor.r,active.r),Math.min(anchor.p,active.p))||active.td,last=at(m,Math.max(anchor.r,active.r),Math.max(anchor.p,active.p))||active.td;
 var o=sc.getBoundingClientRect(),a=first.getBoundingClientRect(),b=last.getBoundingClientRect(),css=getComputedStyle(sc);
 var headW=m.rows[0].cells[0].offsetWidth,headH=active.table.tHead.offsetHeight;
-var minX=o.left+(/\\bk\\d/.test(first.className)?headW:parseFloat(css.scrollPaddingLeft)||headW),maxX=o.left+sc.clientWidth;
-var minY=o.top+(/\\bz\\d/.test(first.parentNode.className)?headH:parseFloat(css.scrollPaddingTop)||headH),maxY=o.top+sc.clientHeight;
-var left=Math.max(a.left,minX),right=Math.min(Math.max(a.right,b.right),maxX),top=Math.max(a.top,minY),bottom=Math.min(Math.max(a.bottom,b.bottom),maxY);
-if(right<left||bottom<top){ask.hidden=true;return}
-var w=ask.offsetWidth,h=ask.offsetHeight;
-var x=right+gap+w<=maxX?right+gap:left-gap-w>=minX?left-gap-w:Math.max(minX,right-gap-w);
-var y=bottom+gap+h<=maxY?bottom+gap:top-gap-h>=minY?top-gap-h:Math.max(minY,bottom-gap-h);
-ask.style.left=x-o.left+sc.scrollLeft+'px';ask.style.top=y-o.top+sc.scrollTop+'px'}
-function settle(){settled=true;report();place()}
-function unsettle(){settled=false;place()}
-function name(labels){var text=labels&&typeof labels.comment==='string'?labels.comment.trim().slice(0,${MARK_LIMITS.label}):'';if(!text)return;
-ask.lastChild.textContent=text;ask.removeAttribute('aria-label')}
-function leave(){clear();active=anchor=null;nameBox.value='';fx.textContent='';unsettle();if(marking)post({type:'cleared'})}
+var room={left:o.left+(/\\bk\\d/.test(first.className)?headW:parseFloat(css.scrollPaddingLeft)||headW),right:o.left+sc.clientWidth,
+top:o.top+(/\\bz\\d/.test(first.parentNode.className)?headH:parseFloat(css.scrollPaddingTop)||headH),bottom:o.top+sc.clientHeight};
+var box={left:Math.max(a.left,room.left),right:Math.min(Math.max(a.right,b.right),room.right),top:Math.max(a.top,room.top),bottom:Math.min(Math.max(a.bottom,b.bottom),room.bottom)};
+return box.right<box.left||box.bottom<box.top?null:{host:sc,box:box,room:room,left:o.left-sc.scrollLeft,top:o.top-sc.scrollTop}}
+function settle(){report();channel.settle(true)}
+function unsettle(){channel.settle(false)}
+function leave(){clear();active=anchor=null;nameBox.value='';fx.textContent='';unsettle();if(channel.on())channel.post({type:'cleared'})}
 function column(s){var n=0;for(var i=0;i<s.length;i++)n=n*26+s.charCodeAt(i)-64;return n}
 function area(table,range){var q=/^([A-Z]+)(\\d+)(?::([A-Z]+)(\\d+))?$/.exec(range),rows=[],cols=[];if(!q)return null;
 var m=layout(table),left=column(q[1]),right=column(q[3]||q[1]),top=+q[2],bottom=+(q[4]||q[2]);
@@ -227,13 +199,9 @@ var td=cellOf(e);if(!td||td===active.td||td.closest('table')!==active.table)retu
 document.body.classList.add('drag');getSelection().removeAllRanges();select(active.table,td,true)});
 document.addEventListener('mouseup',function(e){if(dragging&&e.button===0)drop()});
 document.addEventListener('click',function(e){var td=!e.detail&&cellOf(e);if(td){select(td.closest('table'),td,e.shiftKey);settle()}});
-ask.addEventListener('click',function(){report(true)});
-document.addEventListener('scroll',place,true);
-window.addEventListener('resize',place);
 document.addEventListener('keydown',function(e){
-if(marking&&active&&e.key==='Enter'&&e.target!==ask){e.preventDefault();if(!e.repeat)report(true);return}
-if(marking&&active&&e.key==='Escape'){if(!e.repeat)leave();return}
-var d={ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]}[e.key];if(!d||!active&&!marking)return;e.preventDefault();moved=true;unsettle();
+if(channel.on()&&active&&e.key==='Escape'){if(!e.repeat)leave();return}
+var d={ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]}[e.key];if(!d||!active&&!channel.on())return;e.preventDefault();moved=true;unsettle();
 if(!active){var first=document.querySelector('#lc-p'+document.querySelector('.t:checked').id.slice(4)+' tbody td');layout(first.closest('table'));select(first.closest('table'),first,false);return}
 var m=layout(active.table),r=active.r,p=active.p,next=active.td;
 while(next===active.td){r+=d[0];p+=d[1];next=at(m,r,p);if(!next)return}
@@ -245,13 +213,11 @@ for(var p=Math.min(anchor.p,active.p);p<=Math.max(anchor.p,active.p);p++){var c=
 lines.push(line.join('\\t'))}
 e.clipboardData.setData('text/plain',lines.join('\\n'));e.preventDefault()});
 document.addEventListener('change',function(e){if(e.target.name==='lc-sheet')leave()});
-window.addEventListener('message',function(e){var message=e.data;
-if(e.source!==parent||!message||message.source!=='lc-mark'||message.version!==1)return;
-if(message.type==='mode'){marking=message.on===true;name(message.labels);if(active&&!dragging)settle();else place()}
-else if(message.type==='draft'){draft=key(message.mark);place()}
-else if(message.type==='focus')go(message.number);
-else if((message.type==='pins'||message.type==='highlight')&&Array.isArray(message.items)){draw(message.type,message.items);place()}});
-post({type:'ready',kinds:['cells']});
+var channel=lcMarks({kinds:['cells'],draw:draw,go:go,spot:spot,
+key:function(mark){return mark.sheet+'!'+mark.range},
+selected:function(){return active?picked():null},
+mode:function(){if(active&&!dragging)settle()}});
+channel.ready();
 })();
 `;
 

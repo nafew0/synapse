@@ -14,6 +14,9 @@ const CHANGE_KEYS: Record<FileVersionChangeKind, TranslationKeys> = {
   sheet: 'com_ui_mark_changed_sheet',
   setting: 'com_ui_mark_changed_setting',
   object: 'com_ui_mark_changed_object',
+  text: 'com_ui_mark_changed_text',
+  added: 'com_ui_mark_changed_added',
+  removed: 'com_ui_mark_changed_removed',
 };
 
 /** Changes no comment asked for. */
@@ -34,7 +37,7 @@ export default function Outside({ listed, more }: OutsideChanges) {
         {listed.map(({ what, label }, index) => (
           <li key={`${index}-${label}`}>
             {localize(CHANGE_KEYS[what])}
-            <span className="block break-all text-xs text-text-secondary">{label}</span>
+            <span className="block break-words text-xs text-text-secondary">{label}</span>
           </li>
         ))}
         {more > 0 && <li>{localize('com_ui_mark_also_changed_more', { 0: more })}</li>}

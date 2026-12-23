@@ -259,7 +259,7 @@ describe('the mark script in the grid page', () => {
 
       press('Escape');
       expect(ask.hidden).toBe(true);
-      expect(posted.at(-1)).toEqual({ ...envelope, type: 'cleared' });
+      expect(posted[posted.length - 1]).toEqual({ ...envelope, type: 'cleared' });
 
       click('a4');
       document.querySelector<HTMLElement>('label[for=lc-t1]')?.click();

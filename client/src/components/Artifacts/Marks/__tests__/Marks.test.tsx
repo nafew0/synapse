@@ -46,6 +46,15 @@ const mark = (range: string, note: string, file_id = 'file-1'): FileMark => ({
   label: `Sheet1!${range}`,
 });
 
+const LONG_QUOTE = 'within 30 days of the date on which the notice was given';
+const LONG_LABEL = '“within 30 days of the date on which the…”';
+const words = (quote: string, occurrence = 1) => ({
+  kind: 'text' as const,
+  quote,
+  paragraph: `Reply ${quote}.`,
+  occurrence,
+});
+
 const artifact: Artifact = {
   id: 'tool-artifact-file-1',
   title: 'plan.xlsx',
@@ -103,12 +112,14 @@ function setup({
   isSubmitting = false,
   conversation = {},
   announce = true,
+  kinds = ['cells'],
 }: {
   marks?: FileMark[];
   file?: Artifact;
   isSubmitting?: boolean;
   conversation?: Partial<TConversation>;
   announce?: boolean;
+  kinds?: string[];
 } = {}) {
   const iframe = document.body.appendChild(document.createElement('iframe'));
   const page = iframe.contentWindow as Window;
@@ -156,7 +167,7 @@ function setup({
       .filter((message) => message.type === type)
       .at(-1);
   if (announce) {
-    receive({ type: 'ready', kinds: ['cells'] });
+    receive({ type: 'ready', kinds });
   }
   return { iframe, posted, receive, select, last, show: (next: Artifact) => rerender(tree(next)) };
 }
@@ -460,6 +471,113 @@ describe('Marks', () => {
     const comment = screen.getByTestId('mark-comment');
     expect(within(comment).getByText('Change for <img src=x>!A1')).toBeInTheDocument();
     expect(comment.querySelector('img')).toBeNull();
+  });
+
+  describe('in a Word page', () => {
+    const setupWord = (options: Parameters<typeof setup>[0] = {}) => {
+      const tools = setup({ ...options, kinds: ['text'] });
+      const pick = (place: object, commit = true) =>
+        tools.receive({ type: 'selection', mark: place, commit });
+      return { ...tools, pick };
+    };
+    const add = (note: string) => {
+      fireEvent.change(box(), { target: { value: note } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    };
+
+    it('asks for text rather than cells', () => {
+      const { last } = setupWord();
+      expect(last('mode')).toMatchObject({ on: true });
+      expect(screen.getByText(/^Select text in the preview/)).toBeInTheDocument();
+      expect(screen.queryByText(/Select cells/)).not.toBeInTheDocument();
+    });
+
+    it('names the part by its quote, cut short with the whole of it at hand', () => {
+      const { pick, last } = setupWord();
+      pick(words(LONG_QUOTE));
+      expect(last('draft')).toMatchObject({ mark: words(LONG_QUOTE) });
+      const label = screen.getByText(`Change for ${LONG_LABEL}`);
+      expect(label).toHaveAttribute('title', LONG_QUOTE);
+      expect(screen.getByLabelText(`Change for ${LONG_LABEL}`)).toBe(box());
+
+      add('Say 45 days');
+      expect(pending).toEqual([
+        { ...words(LONG_QUOTE), file_id: 'file-1', note: 'Say 45 days', label: LONG_LABEL },
+      ]);
+      expect(last('pins')).toMatchObject({ items: [{ number: 1, mark: words(LONG_QUOTE) }] });
+      expect(screen.getByText(LONG_LABEL)).toHaveAttribute('title', LONG_QUOTE);
+    });
+
+    it('edits a waiting comment without sending its note to the page as part of the place', () => {
+      const { pick, last } = setupWord();
+      pick(words('30 days'));
+      add('45');
+      fireEvent.click(screen.getByRole('button', { name: 'Edit comment 1' }));
+      expect(box()).toHaveValue('45');
+      expect((last('draft') as unknown as { mark: object }).mark).toEqual(words('30 days'));
+    });
+
+    it('joins a second comment on the same words of the same paragraph to the first', () => {
+      const { pick } = setupWord();
+      pick(words('30 days'));
+      add('Make it 45');
+      pick({ ...words('30\u00a0days'), paragraph: ' Reply 30  days.' });
+      add('Bold');
+      pick(words('30 days', 2));
+      add('Red');
+      expect(pending.map(({ note }) => note)).toEqual(['Make it 45\nBold', 'Red']);
+    });
+
+    it.each([
+      ['several_paragraphs', 'Select text inside one paragraph to comment on it.'],
+      ['outside_body', /^Headers, footers and notes cannot be commented on/],
+      ['too_long', /Select up to 1500 characters/],
+    ])('says why a selection was refused as %s, until the next one', (reason, message) => {
+      const { receive, pick } = setupWord();
+      receive({ type: 'refused', reason });
+      expect(screen.getByRole('alert')).toHaveTextContent(message);
+      expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+
+      receive({ type: 'cleared' });
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+      receive({ type: 'refused', reason });
+      pick(words('30 days'));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(box()).toBeInTheDocument();
+    });
+
+    it('keeps typed text when a later selection is refused', () => {
+      const { receive, pick } = setupWord();
+      pick(words('30 days'));
+      fireEvent.change(box(), { target: { value: 'Make it 45' } });
+      receive({ type: 'refused', reason: 'several_paragraphs' });
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+      expect(box()).toHaveValue('Make it 45');
+    });
+
+    it('sends the changed paragraphs to the page with Show changes', () => {
+      const changed = { ...words(LONG_QUOTE), quote: 'Reply now.', paragraph: 'Reply now.' };
+      const edited: FileVersionInfo = {
+        version: 2,
+        messageId: 'reply-2',
+        marks: [{ ...words(LONG_QUOTE), label: LONG_LABEL, note: 'Shorter', result: 'done' }],
+        changes: [
+          { what: 'text', mark: 1, label: '“Reply now.”', outside: false, locator: changed },
+          { what: 'removed', label: '“Old clause”', outside: true },
+        ],
+        check: { status: 'done' },
+      };
+      const { last } = setupWord({ file: { ...artifact, currentVersion: edited } });
+      expect(last('highlight')).toMatchObject({ items: [{ number: 1, mark: changed }] });
+      expect(screen.getByText(LONG_LABEL)).toHaveAttribute('title', LONG_QUOTE);
+      expect(screen.getByRole('region', { name: 'Also changed' })).toHaveTextContent(
+        'Part removed“Old clause”',
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Show changes' }));
+      expect(last('highlight')).toMatchObject({ items: [] });
+    });
   });
 
   describe('after an edit', () => {

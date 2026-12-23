@@ -1,5 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import JSZip from 'jszip';
 import ExcelJS from 'exceljs';
 import { MARK_LIMITS, FileMarkRejection } from 'librechat-data-provider';
 import type { IMongoFile } from '@librechat/data-schemas';
@@ -43,6 +44,150 @@ const rejected = (reason: FileMarkRejection) => ({
   ok: false,
   reason,
   message: expect.stringMatching(/\w+\.$/),
+});
+
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const LONG = Array.from({ length: 400 }, (_, index) => `word${index}`).join(' ');
+const PARAGRAPHS = [
+  'Agreement',
+  'Payment is due within 30 days.',
+  'Signed',
+  'সময়সীমা ৩০ দিন।',
+  'Signed',
+  LONG,
+  'Clause one: pay on time.',
+  'Clause two: pay on time.',
+];
+
+const documentOf = (paragraphs: string[]): Promise<Buffer> =>
+  new JSZip()
+    .file(
+      'word/document.xml',
+      `<w:document><w:body>${paragraphs.map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join('')}</w:body></w:document>`,
+    )
+    .generateAsync({ type: 'nodebuffer' });
+
+describe('getReferencedMarks for a Word document', () => {
+  const wordFile = (fields: Partial<IMongoFile> = {}) =>
+    file({ filename: 'contract.docx', type: DOCX_MIME, ...fields });
+  const word = (fields: Partial<FileMarkDeps> = {}): Partial<FileMarkDeps> => ({
+    findFile: async (file_id, userId) => (file_id === 'f1' && userId === 'u1' ? wordFile() : null),
+    readBytes: () => documentOf(PARAGRAPHS),
+    ...fields,
+  });
+  const text = (
+    paragraph: string,
+    fields: Partial<Extract<FileMark, { kind: 'text' }>> = {},
+  ): FileMark => ({
+    kind: 'text',
+    file_id: 'f1',
+    quote: paragraph,
+    paragraph,
+    occurrence: 1,
+    ...fields,
+  });
+  const paragraphOf = async (mark: FileMark) => {
+    const result = await check([mark], word());
+    return result.ok ? result.marks[0].target?.paragraph : result.reason;
+  };
+
+  it('finds the paragraph and names the mark itself', async () => {
+    const mark = text('Payment is\u2003due within\u00a030 days.', {
+      quote: ' within\u00a030 days',
+      note: ' Make it 45 ',
+      label: 'forged',
+      filename: '../../etc/passwd',
+      target: { part: 'forged', paragraph: 99 },
+    });
+
+    expect(await check([mark], word())).toEqual({
+      ok: true,
+      marks: [
+        {
+          kind: 'text',
+          file_id: 'f1',
+          quote: 'within 30 days',
+          paragraph: 'Payment is due within 30 days.',
+          occurrence: 1,
+          note: 'Make it 45',
+          label: '“within 30 days”',
+          filename: 'contract.docx',
+          target: { part: 'word/document.xml', paragraph: 2 },
+        },
+      ],
+    });
+  });
+
+  it('tells equal paragraphs apart, and reads Bangla in either spelling', async () => {
+    expect(await paragraphOf(text('Signed', { occurrence: 2 }))).toBe(5);
+    expect(await paragraphOf(text('Signed', { occurrence: 3 }))).toBe('text_not_found');
+    expect(await paragraphOf(text('সম\u09dfসীমা ৩০ দিন।', { quote: '৩০ দিন' }))).toBe(4);
+    expect(await paragraphOf(text('সম\u09af\u09bcসীমা ৩০ দিন।', { quote: '৩০ দিন' }))).toBe(4);
+  });
+
+  it('accepts part of a paragraph when only one has it', async () => {
+    const window = LONG.slice(500, 1900);
+    expect(await paragraphOf(text(window, { quote: 'word120' }))).toBe(6);
+    expect(await paragraphOf(text('due within 30 days.'))).toBe(2);
+    expect(await paragraphOf(text('pay on time.'))).toBe('text_ambiguous');
+  });
+
+  it('rejects text that is not there', async () => {
+    expect(await check([text('Gone')], word())).toEqual(rejected(FileMarkRejection.TEXT_NOT_FOUND));
+    expect(await paragraphOf(text('Agreement', { quote: 'Payment' }))).toBe('text_not_found');
+    expect(await check([text('pay on time.')], word())).toEqual(
+      rejected(FileMarkRejection.TEXT_AMBIGUOUS),
+    );
+  });
+
+  it('rejects marks of the wrong kind for the file', async () => {
+    const unsupported = rejected(FileMarkRejection.UNSUPPORTED_FILE);
+    expect(await check([mark()], word())).toEqual(unsupported);
+    expect(await check([text('Signed')])).toEqual(unsupported);
+    expect(await check([text('Signed'), mark()], word())).toEqual(unsupported);
+    const legacy = { findFile: async () => wordFile({ filename: 'old.doc' }) };
+    expect(await check([text('Signed')], word(legacy))).toEqual(unsupported);
+  });
+
+  it("rejects another user's document and never reads it", async () => {
+    const readBytes = jest.fn(async () => sample);
+    expect(await check([text('Signed')], word({ userId: 'u2', readBytes }))).toEqual(
+      rejected(FileMarkRejection.FILE_NOT_FOUND),
+    );
+    expect(readBytes).not.toHaveBeenCalled();
+  });
+
+  it('rejects a document that cannot be read', async () => {
+    const damaged = { readBytes: async () => Buffer.from('not a document') };
+    expect(await check([text('Signed')], word(damaged))).toEqual(
+      rejected(FileMarkRejection.FILE_UNREADABLE),
+    );
+  });
+
+  it('merges marks on the same words only, and accepts its own result again', async () => {
+    const pay = 'Payment is due within 30 days.';
+    const result = await check(
+      [
+        text(pay, { quote: '30 days', note: 'Make it 45' }),
+        text(pay, { quote: 'Payment', note: 'Say fee' }),
+        text(pay, { quote: '30\u00a0days', note: 'Bold' }),
+        text('Signed', { occurrence: 2, note: 'Date it' }),
+        text('Signed', { note: 'Name it' }),
+      ],
+      word(),
+    );
+
+    expect(result).toMatchObject({
+      ok: true,
+      marks: [
+        { quote: '30 days', note: 'Make it 45\nBold' },
+        { quote: 'Payment', note: 'Say fee' },
+        { note: 'Date it', target: { paragraph: 5 } },
+        { note: 'Name it', target: { paragraph: 3 } },
+      ],
+    });
+    expect(result.ok && (await check(result.marks, word()))).toEqual(result);
+  });
 });
 
 describe('getReferencedMarks', () => {

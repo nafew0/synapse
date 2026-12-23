@@ -1,15 +1,16 @@
 import type {
   CellBounds,
   FileMark,
+  MarkPlace,
   FileMarkOf,
   FileVersionMark,
-  FileVersionCheck,
   FileVersionChange,
   FileVersionChangeKind,
 } from 'librechat-data-provider';
 import { parseCellRange } from 'librechat-data-provider';
 import type { BookDifferences, Difference, ScopeResult } from './types';
 import { contains, isWholeLine, joinCells, rangeName } from './ranges';
+import { settleChanges } from './result';
 import { cellKey } from './sheet';
 
 interface MarkedCells {
@@ -17,16 +18,25 @@ interface MarkedCells {
   bounds: CellBounds;
 }
 
-const isCells = (mark: FileMark): mark is FileMarkOf<'cells'> => mark.kind === 'cells';
+type CheckedMark = FileMarkOf<'cells'> | FileMarkOf<'text'>;
+
+const isChecked = (mark: FileMark): mark is CheckedMark =>
+  mark.kind === 'cells' || mark.kind === 'text';
+
+function toPlace(mark: CheckedMark): MarkPlace {
+  if (mark.kind === 'cells') {
+    return { kind: mark.kind, sheet: mark.sheet, range: mark.range };
+  }
+  const { kind, quote, paragraph, occurrence } = mark;
+  return { kind, quote, paragraph, occurrence };
+}
 
 /** The marks of a message as a version keeps them. */
 export function toVersionMarks(marks: FileMark[]): FileVersionMark[] {
-  return marks.filter(isCells).map(({ kind, sheet, range, label, note }) => ({
-    kind,
-    sheet,
-    range,
-    ...(label && { label }),
-    ...(note && { note }),
+  return marks.filter(isChecked).map((mark) => ({
+    ...toPlace(mark),
+    ...(mark.label && { label: mark.label }),
+    ...(mark.note && { note: mark.note }),
   }));
 }
 
@@ -61,26 +71,6 @@ const isSingleCell = ({ label, sheet, bounds }: Difference): boolean =>
   bounds?.length === 1 &&
   bounds[0].top === bounds[0].bottom &&
   bounds[0].left === bounds[0].right;
-
-/**
- * Keeps at most `limit` changes. Half of the room goes to changes outside the marks first,
- * because those are the ones the user did not ask for.
- */
-function capChanges(
-  changes: FileVersionChange[],
-  limit: number,
-): Pick<ScopeResult, 'changes'> & { more: number; moreOutside: number } {
-  const inside = changes.filter(({ outside }) => !outside);
-  const outside = changes.filter((change) => change.outside);
-  const outsideRoom = Math.max(Math.ceil(limit / 2), limit - inside.length);
-  const keptOutside = outside.slice(0, outsideRoom);
-  const keptInside = inside.slice(0, limit - keptOutside.length);
-  return {
-    changes: [...keptInside, ...keptOutside],
-    more: changes.length - keptInside.length - keptOutside.length,
-    moreOutside: outside.length - keptOutside.length,
-  };
-}
 
 /** Matches the differences to the marks, joins neighbouring cells and caps the list. */
 export function placeDifferences(
@@ -139,19 +129,5 @@ export function placeDifferences(
     }
   }
 
-  const { changes: kept, more, moreOutside } = capChanges([...changes.values()], limit);
-  const check: FileVersionCheck = {
-    status: 'done',
-    ...(truncated && { truncated }),
-    ...(more && { more }),
-    ...(moreOutside && { moreOutside }),
-  };
-  return {
-    marks: marks.map((mark, index) => ({
-      ...mark,
-      result: touched.has(index) ? ('done' as const) : ('unchanged' as const),
-    })),
-    changes: kept,
-    check,
-  };
+  return settleChanges({ changes: [...changes.values()], marks, touched, truncated, limit });
 }

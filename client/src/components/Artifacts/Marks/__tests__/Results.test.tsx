@@ -100,6 +100,25 @@ describe('Results', () => {
     expect(screen.queryByText(CLEAN)).not.toBeInTheDocument();
   });
 
+  it('words the changes a Word document can have', () => {
+    setup({
+      changes: (['text', 'added', 'removed', 'setting'] as const).map((what) => ({
+        what,
+        label: what,
+        outside: true,
+      })),
+    });
+    const items = within(screen.getByRole('region', { name: 'Also changed' })).getAllByRole(
+      'listitem',
+    );
+    expect(items.map((item) => item.textContent)).toEqual([
+      'Wording changedtext',
+      'New part addedadded',
+      'Part removedremoved',
+      'Settings changedsetting',
+    ]);
+  });
+
   it('warns when every outside change was left out of the list', () => {
     setup({ check: { status: 'done', moreOutside: 3 } });
     expect(screen.getByRole('region', { name: 'Also changed' })).toHaveTextContent('and 3 more');

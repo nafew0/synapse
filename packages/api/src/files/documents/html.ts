@@ -1,5 +1,6 @@
 import yauzl from 'yauzl';
 import { excelMimeTypes, megabyte } from 'librechat-data-provider';
+import { TEXT_MARK_CSS, TEXT_MARK_HTML, TEXT_MARK_SCRIPT, TEXT_PAGE_EVENTS } from './marks/text';
 import { tryLibreOfficePreview } from './libreoffice';
 import { workbookGridHtml } from './grid';
 import { SHEET_MAX_ROWS } from './grid/model';
@@ -154,12 +155,12 @@ export async function sanitizeOfficeHtml(html: string): Promise<string> {
  * the iframe inherits dark/light from its parent (Sandpack iframes inherit
  * the prefers-color-scheme media query from the host document).
  */
-function wrapAsDocument(bodyHtml: string, extraHeadHtml = ''): string {
+function wrapAsDocument(bodyHtml: string, extraHeadHtml = '', csp = ''): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1">${csp && `\n<meta http-equiv="Content-Security-Policy" content="${csp}">`}
 <title>Preview</title>
 <style>
 :root {
@@ -442,6 +443,7 @@ html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); fon
 #lc-fallback-notice { font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); padding-bottom: 8px; margin: 0 0 16px; }
 .lc-docx-loading { display: flex; align-items: center; justify-content: center; height: 60vh; color: var(--muted); font-size: 14px; }
 ${DOCX_EXTRA_CSS}
+${TEXT_MARK_CSS}
 /* docx-preview emits its own per-document <style> tags inside #lc-render
  * — leave them be. These rules only restyle the host frame. */
 /* The document keeps its real page geometry. Forcing every section to
@@ -490,8 +492,13 @@ ${DOCX_EXTRA_CSS}
 <article class="lc-docx">${mammothFallbackHtml}</article>
 </div>
 <script id="lc-doc-data" type="application/octet-stream;base64">${base64}</script>
+${TEXT_MARK_HTML}
+<script>${TEXT_MARK_SCRIPT}</script>
 <script>
 (function () {
+  /* Tells the mark script above what the renderer did. */
+  function tell(event) { document.dispatchEvent(new Event(event)); }
+
   function showFallback(reason) {
     var loading = document.querySelector('.lc-docx-loading');
     if (loading) { loading.remove(); }
@@ -511,6 +518,7 @@ ${DOCX_EXTRA_CSS}
     if (typeof console !== 'undefined' && console.warn) {
       console.warn('[docx-preview] CDN renderer fell through to mammoth:', reasonText);
     }
+    tell('${TEXT_PAGE_EVENTS.rendered}');
   }
   /* A4 at 96dpi, the size docx-preview falls back to when a document
    * carries no page size of its own. Only used if a page measures zero. */
@@ -579,6 +587,7 @@ ${DOCX_EXTRA_CSS}
       page.style.transformOrigin = 'top left';
       page.style.transform = 'scale(' + scale + ')';
     }
+    tell('${TEXT_PAGE_EVENTS.fitted}');
   }
 
   if (typeof docx === 'undefined' || typeof docx.renderAsync !== 'function') {
@@ -613,6 +622,7 @@ ${DOCX_EXTRA_CSS}
       var loading = document.querySelector('.lc-docx-loading');
       if (loading) { loading.remove(); }
       fitPages();
+      tell('${TEXT_PAGE_EVENTS.rendered}');
     }).catch(function (err) {
       showFallback(err && err.message);
     });
@@ -642,9 +652,29 @@ async function wordDocToHtmlViaCdn(buffer: Buffer, mammothFallbackBody: string):
   return buildDocxCdnDocument(buffer.toString('base64'), mammothFallbackBody);
 }
 
+/** Only the mark script runs. Pictures may be linked, as `sanitizeOfficeHtml` allows. */
+const MAMMOTH_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: http: https:; base-uri 'none'; form-action 'none'";
+
+const MAMMOTH_CSS = `${DOCX_EXTRA_CSS}
+${TEXT_MARK_CSS}
+@media (prefers-color-scheme: dark) {
+  :root { --mark: #f59e0b; --mark-on: #1a1a2e; --mark-tint: rgba(245, 158, 11, 0.2); --changed: #60a5fa; --changed-on: #1a1a2e; --changed-tint: rgba(96, 165, 250, 0.1); }
+}`;
+
+function wrapMammothBody(body: string): string {
+  return wrapAsDocument(
+    `<article class="lc-docx">${body}</article>
+${TEXT_MARK_HTML}
+<script>${TEXT_MARK_SCRIPT}
+document.dispatchEvent(new Event('${TEXT_PAGE_EVENTS.rendered}'));</script>`,
+    MAMMOTH_CSS,
+    MAMMOTH_CSP,
+  );
+}
+
 async function wordDocToHtmlViaMammoth(buffer: Buffer): Promise<string> {
-  const sanitized = await renderMammothBody(buffer);
-  return wrapAsDocument(`<article class="lc-docx">${sanitized}</article>`, DOCX_EXTRA_CSS);
+  return wrapMammothBody(await renderMammothBody(buffer));
 }
 
 /**
@@ -722,7 +752,7 @@ export async function wordDocToHtml(buffer: Buffer): Promise<string> {
   const mammothBody = await renderMammothBody(buffer);
   const cdnDoc = await wordDocToHtmlViaCdn(buffer, mammothBody);
   if (Buffer.byteLength(cdnDoc, 'utf-8') > OFFICE_HTML_OUTPUT_CAP) {
-    return wrapAsDocument(`<article class="lc-docx">${mammothBody}</article>`, DOCX_EXTRA_CSS);
+    return wrapMammothBody(mammothBody);
   }
   return cdnDoc;
 }

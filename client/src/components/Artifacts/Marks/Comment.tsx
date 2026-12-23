@@ -11,6 +11,8 @@ const REMAINING_SHOWN_FROM = 50;
 interface CommentProps {
   /** The marked part, such as `Sheet1!B2:D9`. */
   label: string;
+  /** The whole of a shortened label. */
+  title?: string;
   note: string;
   /** The comment is already waiting and is being changed. */
   isEdit: boolean;
@@ -28,6 +30,7 @@ interface CommentProps {
 /** The box where the user says what should change in the part they selected. */
 export default function Comment({
   label,
+  title,
   note,
   isEdit,
   blocked,
@@ -80,7 +83,12 @@ export default function Comment({
 
   return (
     <div ref={boxRef} className="flex flex-col gap-2" data-testid="mark-comment">
-      <label htmlFor={id} className="break-all text-sm text-text-secondary" aria-live="polite">
+      <label
+        htmlFor={id}
+        title={title}
+        className="break-words text-sm text-text-secondary"
+        aria-live="polite"
+      >
         {localize('com_ui_mark_note_label', { 0: label })}
       </label>
       {blocked == null ? (

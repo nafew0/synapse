@@ -59,6 +59,22 @@ export const cellRangeSchema = z
   .max(21)
   .refine((range) => parseCellRange(range) != null, 'Not a valid cell range');
 
+const REMOVED_CHARACTERS = /[\u200B-\u200D\u2060\uFEFF\u00AD]/g;
+const SPACE_RUNS = /[\t-\r \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+/g;
+
+/**
+ * Text of a Word paragraph in the form the preview page, the server and the skill scripts compare:
+ * 1. Unicode NFC.
+ * 2. Remove zero-width characters (U+200B-U+200D, U+2060, U+FEFF) and soft hyphens (U+00AD).
+ * 3. Turn every space, tab, line break (U+0009-U+000D), U+00A0, U+1680, U+2000-U+200A, U+2028,
+ *    U+2029, U+202F, U+205F and U+3000 into a space.
+ * 4. Collapse runs of spaces to one.
+ * 5. Trim.
+ */
+export function normalizeMarkText(text: string): string {
+  return text.normalize('NFC').replace(REMOVED_CHARACTERS, '').replace(SPACE_RUNS, ' ').trim();
+}
+
 const position = z.number().int().min(1).max(1_000_000);
 const fraction = z.number().min(0).max(1);
 
@@ -112,7 +128,7 @@ const markFields = {
   file_id: z.string().min(1).max(128),
   /** What the user asks for in this part. */
   note: z.string().trim().max(MARK_LIMITS.note).optional(),
-  /** Set by the server, such as `Sheet1!B2:D9`. A value from the client is replaced. */
+  /** Set by the server, such as `Sheet1!B2:D9` or `“within 30 days”`. A value from the client is replaced. */
   label: z.string().max(512).optional(),
   /** Set by the server: the file's name in the sandbox. A value from the client is replaced. */
   filename: z.string().max(1024).optional(),
@@ -157,11 +173,18 @@ export enum FileMarkRejection {
   UNSUPPORTED_FILE = 'unsupported_file',
   SHEET_NOT_FOUND = 'sheet_not_found',
   RANGE_NOT_FOUND = 'range_not_found',
+  TEXT_NOT_FOUND = 'text_not_found',
+  /** Several places have the text, so the server cannot tell which one was marked. */
+  TEXT_AMBIGUOUS = 'text_ambiguous',
 }
 
 /** On every message between a preview page and the app, so other `postMessage` traffic is ignored. */
 export const MARK_MESSAGE_SOURCE = 'lc-mark';
 export const MARK_PROTOCOL_VERSION = 1;
+
+/** Why a page cannot offer a comment on what is selected in it. */
+export const MARK_REFUSALS = ['several_paragraphs', 'outside_body', 'too_long'] as const;
+export type MarkRefusal = (typeof MARK_REFUSALS)[number];
 
 const envelope = {
   source: z.literal(MARK_MESSAGE_SOURCE),
@@ -187,6 +210,7 @@ export const markPageMessageSchema = z.discriminatedUnion('type', [
     commit: z.boolean().optional(),
   }),
   z.object({ ...envelope, type: z.literal('cleared') }),
+  z.object({ ...envelope, type: z.literal('refused'), reason: z.enum(MARK_REFUSALS) }),
 ]);
 export type MarkPageMessage = z.infer<typeof markPageMessageSchema>;
 

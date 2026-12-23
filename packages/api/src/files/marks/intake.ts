@@ -3,13 +3,17 @@ import {
   MARK_LIMITS,
   parseCellRange,
   fileMarksSchema,
+  normalizeMarkText,
   FileMarkRejection,
 } from 'librechat-data-provider';
-import type { FileMark, FileMarkOf } from 'librechat-data-provider';
+import type { FileMark, FileMarkOf, FileMarkKind } from 'librechat-data-provider';
 import type { IMongoFile } from '@librechat/data-schemas';
+import type { OfficeHtmlBucket } from '../documents/html';
+import { findParagraph, quoteLabel, readParagraphs } from './word/text';
 import { officeHtmlBucket } from '../documents/html';
 import { MAX_TEXT_EXTRACT_BYTES } from '../code/extract';
 import { createCellsCheck, readBook } from './cells';
+import { DOCUMENT_PART } from './word/open';
 
 export interface FileMarkDeps {
   userId: string;
@@ -34,11 +38,16 @@ const MESSAGES: Record<FileMarkRejection, string> = {
   [FileMarkRejection.FILE_NOT_FOUND]: 'The marked file is not in this conversation.',
   [FileMarkRejection.FILE_UNREADABLE]: 'The marked file could not be read.',
   [FileMarkRejection.FILE_TOO_LARGE]: 'The marked file is too large to edit by marking parts.',
-  [FileMarkRejection.UNSUPPORTED_FILE]: 'Marking parts is not supported yet for this file type.',
+  [FileMarkRejection.UNSUPPORTED_FILE]:
+    'This part of the file cannot be marked, or its file type is not supported yet.',
   [FileMarkRejection.SHEET_NOT_FOUND]:
     'A marked sheet is not in the file. It may have changed since you marked it.',
   [FileMarkRejection.RANGE_NOT_FOUND]:
     'Marked cells are not in the sheet. It may have changed since you marked them.',
+  [FileMarkRejection.TEXT_NOT_FOUND]:
+    'Marked text is not in the document. It may have changed since you marked it. Select the text again.',
+  [FileMarkRejection.TEXT_AMBIGUOUS]:
+    'Marked text appears in more than one place, so it is not clear which one you mean. Select more of its paragraph, or another part of it.',
 };
 
 export const rejectMarks = (reason: FileMarkRejection): Extract<FileMarkResult, { ok: false }> => ({
@@ -68,14 +77,14 @@ function shortRange(range: string): string {
 }
 
 /**
- * Joins the notes of marks on the same cells. When the joined note would pass the limit for one
+ * Joins the notes of marks on the same part. When the joined note would pass the limit for one
  * note the marks stay apart, so a saved message can always be sent again.
  */
-function mergeMarks(marks: FileMarkOf<'cells'>[]): FileMarkOf<'cells'>[] {
-  const merged: FileMarkOf<'cells'>[] = [];
+function mergeMarks<T extends FileMark>(marks: T[], partOf: (mark: T) => string): T[] {
+  const merged: T[] = [];
   const positions = new Map<string, number>();
   for (const mark of marks) {
-    const key = JSON.stringify([mark.sheet, mark.range]);
+    const key = partOf(mark);
     const position = positions.get(key);
     const known = position == null ? undefined : merged[position];
     const notes = [known?.note, mark.note].filter(Boolean);
@@ -90,7 +99,7 @@ function mergeMarks(marks: FileMarkOf<'cells'>[]): FileMarkOf<'cells'>[] {
   return merged;
 }
 
-const toSavedMark = (
+const toSavedCells = (
   { kind, file_id, sheet, range, note }: FileMarkOf<'cells'>,
   filename: string,
 ): FileMarkOf<'cells'> => ({
@@ -103,12 +112,87 @@ const toSavedMark = (
   filename,
 });
 
-async function readMarkedBook(file: IMongoFile, readBytes: FileMarkDeps['readBytes']) {
+const toSavedText = (
+  { kind, file_id, quote, paragraph, occurrence, note }: FileMarkOf<'text'>,
+  filename: string,
+  number: number,
+): FileMarkOf<'text'> => ({
+  kind,
+  file_id,
+  quote: normalizeMarkText(quote),
+  paragraph: normalizeMarkText(paragraph),
+  occurrence,
+  ...(note && { note }),
+  label: quoteLabel(quote),
+  filename,
+  target: { part: DOCUMENT_PART, paragraph: number },
+});
+
+/** The checked marks, or why they are refused. */
+type CheckedMarks = FileMark[] | FileMarkRejection;
+
+async function checkCells(
+  marks: FileMarkOf<'cells'>[],
+  bytes: Buffer,
+  filename: string,
+): Promise<CheckedMarks> {
+  const check = createCellsCheck(await readBook(bytes));
+  for (const mark of marks) {
+    const reason = check(mark);
+    if (reason) {
+      return reason;
+    }
+  }
+  const saved = marks.map((mark) => toSavedCells(mark, filename));
+  return mergeMarks(saved, ({ sheet, range }) => JSON.stringify([sheet, range]));
+}
+
+async function checkText(
+  marks: FileMarkOf<'text'>[],
+  bytes: Buffer,
+  filename: string,
+): Promise<CheckedMarks> {
+  const read = await readParagraphs(bytes);
+  if (!read.ok) {
+    return read.reason === 'too_large'
+      ? FileMarkRejection.FILE_TOO_LARGE
+      : FileMarkRejection.FILE_UNREADABLE;
+  }
+  const saved: FileMarkOf<'text'>[] = [];
+  for (const mark of marks) {
+    const found = findParagraph(read.texts, mark);
+    if ('reason' in found) {
+      return found.reason;
+    }
+    saved.push(toSavedText(mark, filename, found.number));
+  }
+  return mergeMarks(saved, ({ quote, target }) => JSON.stringify([target?.paragraph, quote]));
+}
+
+/** The kind of mark each kind of file takes; other files take none yet. */
+const KINDS: Partial<Record<OfficeHtmlBucket, FileMarkKind>> = {
+  spreadsheet: 'cells',
+  docx: 'text',
+};
+
+const isKind =
+  <K extends FileMarkKind>(kind: K) =>
+  (mark: FileMark): mark is FileMarkOf<K> =>
+    mark.kind === kind;
+
+async function checkMarks(
+  marks: FileMark[],
+  file: IMongoFile,
+  readBytes: FileMarkDeps['readBytes'],
+): Promise<CheckedMarks> {
   try {
     const bytes = await readBytes(file);
-    return bytes.length > MAX_TEXT_EXTRACT_BYTES
-      ? FileMarkRejection.FILE_TOO_LARGE
-      : await readBook(bytes);
+    if (bytes.length > MAX_TEXT_EXTRACT_BYTES) {
+      return FileMarkRejection.FILE_TOO_LARGE;
+    }
+    return marks[0].kind === 'text'
+      ? await checkText(marks.filter(isKind('text')), bytes, file.filename)
+      : await checkCells(marks.filter(isKind('cells')), bytes, file.filename);
   } catch (error) {
     logger.warn(`[getReferencedMarks] Could not read file ${file.file_id}:`, error);
     return FileMarkRejection.FILE_UNREADABLE;
@@ -118,7 +202,7 @@ async function readMarkedBook(file: IMongoFile, readBytes: FileMarkDeps['readByt
 /**
  * Checks the marks sent with a message against the user's own file: shape and limits, that the
  * file belongs to the user and to this conversation, and that each marked part exists in it.
- * Accepted marks carry the server's `label` and `filename`, never the client's.
+ * Accepted marks carry the server's `label`, `filename` and `target`, never the client's.
  */
 export async function getReferencedMarks(
   raw: unknown,
@@ -134,26 +218,15 @@ export async function getReferencedMarks(
     return rejectMarks(FileMarkRejection.FILE_NOT_FOUND);
   }
 
-  const cells = parsed.data.filter((mark): mark is FileMarkOf<'cells'> => mark.kind === 'cells');
-  const isWorkbook = officeHtmlBucket(file.filename, file.type) === 'spreadsheet';
-  if (!isWorkbook || cells.length !== parsed.data.length) {
+  const bucket = officeHtmlBucket(file.filename, file.type);
+  const kind = bucket ? KINDS[bucket] : undefined;
+  if (!kind || parsed.data.some((mark) => mark.kind !== kind)) {
     return rejectMarks(FileMarkRejection.UNSUPPORTED_FILE);
   }
   if (file.bytes > MAX_TEXT_EXTRACT_BYTES) {
     return rejectMarks(FileMarkRejection.FILE_TOO_LARGE);
   }
 
-  const book = await readMarkedBook(file, readBytes);
-  if (typeof book === 'string') {
-    return rejectMarks(book);
-  }
-
-  const check = createCellsCheck(book);
-  for (const mark of cells) {
-    const reason = check(mark);
-    if (reason) {
-      return rejectMarks(reason);
-    }
-  }
-  return { ok: true, marks: mergeMarks(cells.map((mark) => toSavedMark(mark, file.filename))) };
+  const marks = await checkMarks(parsed.data, file, readBytes);
+  return typeof marks === 'string' ? rejectMarks(marks) : { ok: true, marks };
 }

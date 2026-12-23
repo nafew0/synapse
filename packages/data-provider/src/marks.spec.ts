@@ -5,8 +5,10 @@ import {
   parseMarkLabels,
   fileMarkSchema,
   fileMarksSchema,
+  normalizeMarkText,
   parseMarkPageMessage,
 } from './marks';
+import { getChangeHighlights } from './changes';
 import { tMessageSchema } from './schemas';
 import { interfaceSchema } from './config';
 
@@ -90,6 +92,7 @@ describe('hasMarkNotes', () => {
 
 describe('parseMarkPageMessage', () => {
   const place = { kind: 'cells', sheet: 'Sheet1', range: 'B2' };
+  const { quote, paragraph } = text;
 
   it('accepts each message a page can send', () => {
     const messages = [
@@ -97,6 +100,10 @@ describe('parseMarkPageMessage', () => {
       { ...envelope, type: 'selection', mark: place },
       { ...envelope, type: 'selection', mark: place, commit: true },
       { ...envelope, type: 'cleared' },
+      { ...envelope, type: 'selection', mark: { kind: 'text', quote, paragraph, occurrence: 2 } },
+      { ...envelope, type: 'refused', reason: 'several_paragraphs' },
+      { ...envelope, type: 'refused', reason: 'outside_body' },
+      { ...envelope, type: 'refused', reason: 'too_long' },
     ];
     expect(messages.map(parseMarkPageMessage)).toEqual(messages);
   });
@@ -122,10 +129,62 @@ describe('parseMarkPageMessage', () => {
       'oversize text',
       { ...envelope, type: 'selection', mark: { ...text, quote: 'x'.repeat(1501) } },
     ],
+    ['an unknown refusal', { ...envelope, type: 'refused', reason: 'locked' }],
+    ['a refusal without a reason', { ...envelope, type: 'refused' }],
     ['a string', 'lc-mark'],
     ['nothing', null],
   ])('ignores %s', (_, message) => {
     expect(parseMarkPageMessage(message)).toBeNull();
+  });
+});
+
+describe('normalizeMarkText', () => {
+  it.each([
+    ['a no-break space', 'Pay\u00A0now', 'Pay now'],
+    ['the em space the preview draws for a tab', 'Name:\u2003Rahim', 'Name: Rahim'],
+    ['tabs and line breaks', 'a\t\tb\r\nc\u2028d', 'a b c d'],
+    ['runs of mixed spaces', '  a \u3000\u202F b ', 'a b'],
+    ['zero-width characters', '\uFEFFin\u200Bvo\u2060ice', 'invoice'],
+    ['a soft hyphen', 'agree\u00ADment', 'agreement'],
+    ['letters written as base and mark', 'cafe\u0301', 'caf\u00E9'],
+    ['Bangla vowel signs in two parts', '\u0995\u09C7\u09BE', '\u0995\u09CB'],
+    ['joiners in Bangla', '\u09B0\u200D\u09CD\u09AF', '\u09B0\u09CD\u09AF'],
+    ['only spaces', ' \u00A0\t', ''],
+  ])('evens out %s', (_, input, expected) => {
+    expect(normalizeMarkText(input)).toBe(expected);
+    expect(normalizeMarkText(expected)).toBe(expected);
+  });
+
+  it('keeps case, punctuation and ordinary hyphens', () => {
+    expect(normalizeMarkText('Re-send “IT”, now!')).toBe('Re-send “IT”, now!');
+  });
+});
+
+describe('getChangeHighlights', () => {
+  const paragraph = { kind: 'text' as const, quote: 'New', paragraph: 'New', occurrence: 1 };
+  const range = { kind: 'cells' as const, sheet: 'Sheet1', range: 'B2' };
+
+  it('outlines changed and added paragraphs, and skips what has no place', () => {
+    const changes = [
+      { what: 'text' as const, mark: 2, label: 'a', outside: false, locator: paragraph },
+      { what: 'look' as const, label: 'b', outside: true, locator: paragraph },
+      { what: 'added' as const, label: 'c', outside: true, locator: paragraph },
+      { what: 'removed' as const, label: 'd', outside: true },
+      { what: 'object' as const, label: 'e', outside: true },
+    ];
+    expect(getChangeHighlights({ changes })).toEqual([
+      { number: 2, mark: paragraph },
+      { mark: paragraph },
+      { mark: paragraph },
+    ]);
+  });
+
+  it('still leaves out sheet changes that are not to cells', () => {
+    const changes = [
+      { what: 'value' as const, mark: 1, label: 'a', outside: false, locator: range },
+      { what: 'size' as const, label: 'b', outside: true, locator: range },
+    ];
+    expect(getChangeHighlights({ changes })).toEqual([{ number: 1, mark: range }]);
   });
 });
 

@@ -5,9 +5,7 @@ import type { GridBook } from '../documents/grid';
 import { assertSafeZipSize } from '../documents/zipSafety';
 import { withFiller } from '../documents/grid/render';
 import { readGrid } from '../documents/grid';
-
-const isZip = (bytes: Buffer): boolean =>
-  bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+import { isZip } from './scope/book';
 
 /** The workbook as the preview shows it: hidden sheets are left out. */
 export async function readBook(bytes: Buffer): Promise<GridBook> {

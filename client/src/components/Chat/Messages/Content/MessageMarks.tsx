@@ -1,9 +1,10 @@
 import { memo } from 'react';
 import type { FileMark } from 'librechat-data-provider';
+import { getFullLabel } from '~/utils/marks';
 import { useLocalize } from '~/hooks';
 
 /** A shared conversation carries only these fields of a mark. */
-export type SentMark = Pick<FileMark, 'kind' | 'label' | 'note'>;
+export type SentMark = Pick<FileMark, 'kind' | 'label' | 'note'> & { quote?: string };
 
 /** The comments on parts of a file that a submitted message carried. */
 function MessageMarks({ marks }: { marks?: SentMark[] | null }) {
@@ -26,7 +27,11 @@ function MessageMarks({ marks }: { marks?: SentMark[] | null }) {
         >
           <span className="shrink-0 font-medium text-text-primary">{index + 1}</span>
           <span className="min-w-0 break-words">
-            {mark.label && <span className="block break-all text-xs">{mark.label}</span>}
+            {mark.label && (
+              <span className="block text-xs" title={getFullLabel(mark)}>
+                {mark.label}
+              </span>
+            )}
             {mark.note && (
               <span className="block whitespace-pre-wrap text-text-primary">{mark.note}</span>
             )}

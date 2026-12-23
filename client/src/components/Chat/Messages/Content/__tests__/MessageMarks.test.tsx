@@ -8,6 +8,19 @@ describe('MessageMarks', () => {
     expect(screen.queryByTestId('message-marks')).not.toBeInTheDocument();
   });
 
+  it('shows a Word comment by its quote, with the whole quote at hand', () => {
+    render(
+      <MessageMarks
+        marks={[
+          { kind: 'text', label: '“within 30…”', quote: 'within 30 days', note: 'Shorter' },
+          { kind: 'text', label: '“shared”' },
+        ]}
+      />,
+    );
+    expect(screen.getByText('“within 30…”')).toHaveAttribute('title', 'within 30 days');
+    expect(screen.getByText('“shared”')).toHaveAttribute('title', '“shared”');
+  });
+
   it('numbers each comment and shows its part and note, as text', () => {
     render(
       <MessageMarks

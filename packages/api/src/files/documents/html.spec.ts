@@ -14,6 +14,7 @@ import {
   wordDocToHtml,
 } from './html';
 import { MAX_OFFICE_HTML_CACHE_BYTES } from '~/files/code/extract';
+import { TEXT_MARK_SCRIPT } from './marks/text';
 import { ZipBombError } from './zipSafety';
 
 const fixturesDir = __dirname;
@@ -57,9 +58,13 @@ describe('Office HTML producers', () => {
       expect(html).toContain('This is a sample DOCX file.');
     });
 
-    test('mammoth fallback strips <script> tags and event handlers', async () => {
+    test('mammoth fallback runs only the mark script and strips event handlers', async () => {
       const html = await _internal.wordDocToHtmlViaMammoth(readFixture('sample.docx'));
-      expect(html).not.toMatch(/<script\b/i);
+      expect(html.match(/<script\b/gi)).toHaveLength(1);
+      expect(html).toContain(`<script>${TEXT_MARK_SCRIPT}`);
+      expect(html).toContain(
+        `content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: http: https:; base-uri 'none'; form-action 'none'"`,
+      );
       expect(html).not.toMatch(/onerror=/i);
     });
 

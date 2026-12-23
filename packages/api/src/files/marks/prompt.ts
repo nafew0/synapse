@@ -16,17 +16,33 @@ const quoteData = (text: string): string =>
 
 const percent = (fraction: number): string => `${Math.round(fraction * 1000) / 10}%`;
 
+const EXCERPT = 200;
+
+/** The part of a paragraph around the quote, about 200 characters; an ellipsis stands for the rest. */
+function excerpt(paragraph: string, quote: string): string {
+  if (paragraph.length <= EXCERPT) {
+    return paragraph;
+  }
+  const middle = Math.max(0, paragraph.indexOf(quote)) + quote.length / 2;
+  const last = paragraph.length - EXCERPT;
+  const from = Math.min(last, Math.max(0, Math.round(middle - EXCERPT / 2)));
+  const start = from > 0 ? paragraph.indexOf(' ', from) + 1 || from : 0;
+  const to = from + EXCERPT;
+  const space = to < paragraph.length ? paragraph.lastIndexOf(' ', to) : -1;
+  const end = space > start ? space : to;
+  return `${start > 0 ? '…' : ''}${paragraph.slice(start, end)}${end < paragraph.length ? '…' : ''}`;
+}
+
 function describePart(mark: FileMark): string {
   const part = mark.target?.part ? ` (${mark.target.part})` : '';
   switch (mark.kind) {
     case 'cells':
       return `sheet ${quoteData(mark.sheet)}, cells ${mark.range}`;
     case 'text': {
-      const paragraph =
-        mark.target?.paragraph == null
-          ? `the paragraph ${quoteData(mark.paragraph)}`
-          : `paragraph ${mark.target.paragraph}`;
-      return `${paragraph}, text ${quoteData(mark.quote)}`;
+      const number = mark.target?.paragraph;
+      const paragraph = number == null ? 'the paragraph' : `paragraph ${number},`;
+      const reads = quoteData(excerpt(mark.paragraph, mark.quote));
+      return `${paragraph} which reads ${reads}, the text ${quoteData(mark.quote)}`;
     }
     case 'shape':
       return `slide ${mark.slide}${part}, shape id ${mark.shapeIds.join(', ')}`;

@@ -64,10 +64,39 @@ describe('formatMarks', () => {
     ]);
 
     expect(block.split('\n').slice(-3)).toEqual([
-      '1. paragraph 14, text "late"',
+      '1. paragraph 14, which reads "It was late.", the text "late"',
       '2. slide 3 (ppt/slides/slide7.xml), shape id 4, 7',
       '3. page 2, area 10% from the left, 20% from the top, 30% wide, 5.5% high',
     ]);
+  });
+
+  it('cuts a long paragraph around the marked text', () => {
+    const words = (word: string) => Array.from({ length: 80 }, () => word).join(' ');
+    const paragraph = `${words('before')} within 30 days ${words('after')} the end`;
+    const text = (fields: Partial<Extract<FileMark, { kind: 'text' }>>): FileMark => ({
+      ...base,
+      kind: 'text',
+      quote: 'within 30 days',
+      paragraph,
+      occurrence: 1,
+      target: { part: 'word/document.xml', paragraph: 3 },
+      ...fields,
+    });
+    const shown = (mark: FileMark): string => {
+      const line = formatMarks([mark]).split('\n')[2];
+      const [, quoted] = /which reads (".*"), the text/.exec(line) ?? [];
+      return JSON.parse(quoted);
+    };
+
+    const middle = shown(text({}));
+    expect(middle).toMatch(/^…before .* within 30 days .* after…$/);
+    expect(middle.length).toBeLessThanOrEqual(202);
+    expect(shown(text({ quote: 'before' }))).toMatch(/^before .* before…$/);
+    expect(shown(text({ quote: 'the end' }))).toMatch(/^…after .* the end$/);
+    expect(shown(text({ quote: paragraph })).length).toBeLessThanOrEqual(202);
+    expect(shown(text({ paragraph: 'Pay "now"\nor later', quote: 'now' }))).toBe(
+      'Pay "now"\nor later',
+    );
   });
 
   it('is empty without marks', () => {

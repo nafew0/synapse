@@ -10,6 +10,7 @@ import type {
 import type { ReactNode } from 'react';
 import type { TranslationKeys } from '~/hooks';
 import { getOutsideChanges, isCleanVersion } from '~/utils/versions';
+import { getFullLabel } from '~/utils/marks';
 import { useLocalize } from '~/hooks';
 import Outside from './Outside';
 import Row from './Row';
@@ -90,6 +91,7 @@ export default function Results({ version, marks, onShow, action }: ResultsProps
             key={`${index}-${mark.label}`}
             number={index + 1}
             label={mark.label}
+            title={getFullLabel(mark)}
             note={mark.note}
             onShow={() => onShow(index)}
             outcome={check?.status === 'done' ? <Outcome result={mark.result} /> : undefined}

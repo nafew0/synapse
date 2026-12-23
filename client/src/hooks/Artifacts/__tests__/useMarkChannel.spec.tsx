@@ -92,6 +92,24 @@ describe('useMarkChannel', () => {
     ]);
   });
 
+  it('keeps why a selection was refused until something else is selected', () => {
+    const { result, receive } = setup();
+    const refused = { ...envelope, type: 'refused', reason: 'outside_body' };
+    receive(refused);
+    expect(result.current.refused).toBeNull();
+
+    receive(ready);
+    receive({ ...refused, reason: 'other' });
+    expect(result.current.refused).toBeNull();
+    receive(refused);
+    expect(result.current.refused).toEqual({ reason: 'outside_body' });
+    receive({ ...envelope, type: 'cleared' });
+    expect(result.current.refused).toBeNull();
+    receive(refused);
+    receive(selected);
+    expect(result.current.refused).toBeNull();
+  });
+
   it('is not ready again, and forgets highlights, once other content is shown', () => {
     const { result, receive, rerender, posted } = setup();
     receive(ready);

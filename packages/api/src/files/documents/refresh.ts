@@ -11,8 +11,9 @@ import { areFileMarksOn } from '~/files/marks/handler';
  * way old files need too: their stored previews are then rendered again when next asked for.
  * 1: spreadsheet pages can be marked.
  * 2: spreadsheet pages offer a Comment button beside the selection.
+ * 3: Word pages can be marked.
  */
-export const PREVIEW_FORMAT: number = 2;
+export const PREVIEW_FORMAT: number = 3;
 
 export interface RefreshPreviewDeps {
   getStrategyFunctions: GetVersionStorage;
