@@ -4,3 +4,4 @@ export * from './auth';
 export * from './model';
 export * from './handlers';
 export * from './report';
+export * from './web';

@@ -8,12 +8,14 @@ const {
   createExtensionAuth,
   isExtensionConfigured,
   createExtensionHandlers,
+  createExtensionWebHandlers,
   createReportHandler,
   createExtensionEnabledCheck,
   getStorageSource,
 } = require('@librechat/api');
 const { requireJwtAuth, configMiddleware } = require('~/server/middleware');
 const { getStrategyFunctions } = require('~/server/services/Files/strategies');
+const { createServiceMeter } = require('~/server/services/serviceMeter');
 const db = require('~/models');
 
 const streamToBuffer = async (stream) => {
@@ -58,6 +60,8 @@ const exchangeLimiter = limiter(10, 60_000);
 const codeLimiter = limiter(10, 60_000);
 const modelLimiter = limiter(120, 60_000, true);
 const documentLimiter = limiter(20, 60_000, true);
+/** The agent searches and reads pages as it works, but not without end. */
+const webLimiter = limiter(30, 60_000, true);
 
 const configured = (_req, res, next) =>
   isExtensionConfigured()
@@ -76,6 +80,7 @@ const handlers = createExtensionHandlers({
   getInstitutionByTenantId: db.getInstitutionByTenantId,
   files,
 });
+const web = createExtensionWebHandlers({ meter: createServiceMeter });
 const model = createModelHandlers({ config: getExtensionConfig, store: db });
 const report = createReportHandler({ store: db });
 
@@ -99,6 +104,10 @@ ext.post(
   express.json(),
   handlers.attachment,
 );
+
+/** Web search and page reads through Synapse's own tools, charged like a chat's. `configMiddleware` for pricing. */
+ext.post('/search', auth, enabled, webLimiter, configMiddleware, express.json(), web.search);
+ext.post('/read', auth, enabled, webLimiter, configMiddleware, express.json(), web.read);
 
 /** A run the user chose to send when it went wrong: steps and outcomes only, kept 30 days. */
 ext.post('/report', auth, enabled, documentLimiter, express.json({ limit: '256kb' }), report);
