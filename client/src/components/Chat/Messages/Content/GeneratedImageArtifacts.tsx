@@ -1,4 +1,5 @@
-import type { TAttachment } from 'librechat-data-provider';
+import type { TFile, TAttachment } from 'librechat-data-provider';
+import { ImageOutcome } from './ImageMarks';
 import Image from './Image';
 
 /**
@@ -32,10 +33,12 @@ export default function GeneratedImageArtifacts({ attachments }: { attachments?:
   return (
     <>
       {images.map((image) => {
-        /** `file_id`/`width`/`height` only exist on the `TFile`-backed branch of
+        /** These fields only exist on the `TFile`-backed branch of
          *  the `TAttachment` union; runtime objects saved via `saveBase64Image`
          *  always carry them, so this narrows what the union type can't. */
-        const file = image as TAttachment & { file_id?: string; width?: number; height?: number };
+        const file = image as TAttachment &
+          Partial<Pick<TFile, 'file_id' | 'type' | 'width' | 'height' | 'currentVersion'>>;
+        const { currentVersion } = file;
         return (
           <Image
             key={file.file_id ?? file.filepath}
@@ -43,6 +46,14 @@ export default function GeneratedImageArtifacts({ attachments }: { attachments?:
             altText={file.filename ?? 'Generated image'}
             width={file.width}
             height={file.height}
+            fileId={file.file_id}
+            type={file.type}
+            currentVersion={currentVersion}
+            caption={
+              currentVersion?.marks?.length
+                ? (openDialog) => <ImageOutcome version={currentVersion} onOpen={openDialog} />
+                : undefined
+            }
           />
         );
       })}

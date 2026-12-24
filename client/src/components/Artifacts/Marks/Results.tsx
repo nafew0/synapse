@@ -1,28 +1,15 @@
 import { useId } from 'react';
 import { Spinner } from '@librechat/client';
 import { Check, Info, Minus } from 'lucide-react';
-import type {
-  FileVersionInfo,
-  FileVersionMark,
-  FileVersionCheck,
-  FileVersionCheckSkip,
-} from 'librechat-data-provider';
+import type { FileVersionInfo, FileVersionMark, FileVersionCheck } from 'librechat-data-provider';
 import type { ReactNode } from 'react';
 import type { TranslationKeys } from '~/hooks';
 import { getOutsideChanges, isCleanVersion } from '~/utils/versions';
-import { getFullLabel } from '~/utils/marks';
+import { getFullLabel, getMarkLabel } from '~/utils/marks';
 import { useLocalize } from '~/hooks';
+import { SKIP_KEYS } from './keys';
 import Outside from './Outside';
 import Row from './Row';
-
-const SKIP_KEYS: Record<FileVersionCheckSkip, TranslationKeys> = {
-  too_large: 'com_ui_mark_unchecked_too_large',
-  unsupported: 'com_ui_mark_unchecked_unsupported',
-  unreadable: 'com_ui_mark_unchecked_unreadable',
-  timeout: 'com_ui_mark_unchecked_timeout',
-  no_previous: 'com_ui_mark_unchecked_no_previous',
-  failed: 'com_ui_mark_unchecked_failed',
-};
 
 function Outcome({ result }: Pick<FileVersionMark, 'result'>) {
   const localize = useLocalize();
@@ -67,20 +54,24 @@ interface ResultsProps {
   onShow: (index: number) => void;
   /** Goes beside the heading. */
   action?: ReactNode;
+  /** The version is a picture, so the texts say picture where they would say file. */
+  picture?: boolean;
 }
 
 /** What became of each comment that asked for this version, and what else changed. */
-export default function Results({ version, marks, onShow, action }: ResultsProps) {
+export default function Results({ version, marks, onShow, action, picture }: ResultsProps) {
   const localize = useLocalize();
   const headingId = useId();
   const { check } = version;
   const summary = getSummary(version, check);
+  const summaryKey =
+    picture && summary?.key === 'com_ui_mark_clean' ? 'com_ui_mark_clean_picture' : summary?.key;
 
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
         <h2 id={headingId} className="text-sm font-medium text-text-primary">
-          {localize('com_ui_mark_results')}
+          {localize(picture ? 'com_ui_mark_results_picture' : 'com_ui_mark_results')}
         </h2>
         {action}
       </div>
@@ -90,7 +81,7 @@ export default function Results({ version, marks, onShow, action }: ResultsProps
           <Row
             key={`${index}-${mark.label}`}
             number={index + 1}
-            label={mark.label}
+            label={getMarkLabel(mark, index + 1, localize)}
             title={getFullLabel(mark)}
             note={mark.note}
             onShow={() => onShow(index)}
@@ -99,12 +90,12 @@ export default function Results({ version, marks, onShow, action }: ResultsProps
         ))}
       </ol>
       <p role="status" className="flex items-center gap-1.5 text-text-secondary empty:hidden">
-        {summary && (
+        {summary && summaryKey && (
           <>
             <span className="shrink-0" aria-hidden="true">
               {summary.icon}
             </span>
-            {localize(summary.key)}
+            {localize(summaryKey)}
           </>
         )}
       </p>

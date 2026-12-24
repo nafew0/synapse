@@ -38,4 +38,19 @@ describe('MessageMarks', () => {
       '3',
     ]);
   });
+
+  it('names an area of a picture itself until the server has', () => {
+    render(
+      <MessageMarks
+        marks={[
+          { kind: 'area', note: 'Red' },
+          { kind: 'area', label: 'Area two', note: 'Blue' },
+        ]}
+      />,
+    );
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      '1Area 1Red',
+      '2Area twoBlue',
+    ]);
+  });
 });

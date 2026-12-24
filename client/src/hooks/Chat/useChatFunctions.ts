@@ -42,6 +42,7 @@ import useGetSender from '~/hooks/Conversations/useGetSender';
 import store, { useGetEphemeralAgent } from '~/store';
 import { startupConfigKey } from '~/data-provider';
 import useUserKey from '~/hooks/Input/useUserKey';
+import { canSendMarks } from '~/utils/marks';
 import { useAuthContext } from '~/hooks';
 
 /** A revalidating cache younger than this is locally authoritative (the run
@@ -268,22 +269,22 @@ export default function useChatFunctions({
   );
 
   /**
-   * The waiting comments on parts of a file this submit may carry. Only an agent can act on
-   * them, and only while the feature is on; otherwise they stay waiting.
+   * The waiting comments on parts of a file this submit may carry. Only an agent, or for areas of
+   * a picture an image model, can act on them; otherwise they stay waiting.
    */
   const getPendingMarks = useRecoilCallback(
     ({ snapshot }) =>
       (convoId: string): FileMark[] => {
         const startupConfig = queryClient.getQueryData<TStartupConfig>(startupConfigKey(true));
-        if (
-          startupConfig?.interface?.fileMarks !== true ||
-          !isAgentsEndpoint(immutableConversation?.endpoint)
-        ) {
-          return [];
-        }
-        return snapshot.getLoadable(store.pendingMarksByConvoId(convoId)).getValue();
+        const marks = snapshot.getLoadable(store.pendingMarksByConvoId(convoId)).getValue();
+        const isSendable = canSendMarks(marks, {
+          startupConfig,
+          endpoint: immutableConversation?.endpoint,
+          specName: immutableConversation?.spec,
+        });
+        return isSendable ? marks : [];
       },
-    [queryClient, immutableConversation?.endpoint],
+    [queryClient, immutableConversation?.endpoint, immutableConversation?.spec],
   );
   const clearPendingMarks = useRecoilCallback(
     ({ reset }) =>

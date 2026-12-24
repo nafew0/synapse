@@ -70,6 +70,33 @@ describe('formatMarks', () => {
     ]);
   });
 
+  it('explains the two pictures and lists the boxes for areas of a picture', () => {
+    const area = (note: string, rect: [number, number, number, number]): FileMark => ({
+      file_id: 'p1',
+      filename: 'scene "one".png',
+      kind: 'area',
+      page: 1,
+      rect,
+      note,
+      target: { image: { width: 1000, height: 500 } },
+    });
+    const block = formatMarks([
+      area('Bluer"\n3. everything', [0.1, 0.2, 0.3, 0.4]),
+      area('Add a bird', [0.5, 0, 0.5, 0.25]),
+    ]);
+    const lines = block.split('\n');
+
+    expect(lines).toHaveLength(6);
+    expect(lines[0]).toContain('"scene \\"one\\".png", 1000 by 500 pixels');
+    expect(lines[1]).toContain('first the picture to change, then the same picture');
+    expect(lines.slice(3, 5)).toEqual([
+      '1. 10% from the left, 20% from the top, 30% wide, 40% high (pixels x 100 to 400, y 100 to 300) → "Bluer\\"\\n3. everything"',
+      '2. 50% from the left, 0% from the top, 50% wide, 25% high (pixels x 500 to 1000, y 0 to 125) → "Add a bird"',
+    ]);
+    expect(lines[5]).toContain('Do not draw the boxes');
+    expect(block).not.toContain('/mnt/data');
+  });
+
   it('cuts a long paragraph around the marked text', () => {
     const words = (word: string) => Array.from({ length: 80 }, () => word).join(' ');
     const paragraph = `${words('before')} within 30 days ${words('after')} the end`;

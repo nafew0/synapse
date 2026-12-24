@@ -1,10 +1,19 @@
 import { Schema } from 'mongoose';
 import { MARK_KINDS } from 'librechat-data-provider';
 
+const imageSizeSchema: Schema = new Schema(
+  {
+    width: { type: Number },
+    height: { type: Number },
+  },
+  { _id: false },
+);
+
 const markTargetSchema: Schema = new Schema(
   {
     part: { type: String },
     paragraph: { type: Number },
+    image: { type: imageSizeSchema, default: undefined },
   },
   { _id: false },
 );

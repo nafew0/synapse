@@ -79,6 +79,7 @@ import { registerMemoryTools, memoryToolUsageGuard } from './memory';
 import { applyIntentLabels, sanitizeIntentLabels } from './intent';
 import { buildUnreachableAttachmentsNote } from './attachments';
 import { applyBackgroundToolCalls } from './background';
+import { fitPictureShape } from '~/files/marks/image/shape';
 import { filterFilesByEndpointConfig } from '~/files';
 import { generateArtifactsPrompt } from '~/prompts';
 import { getProviderConfig } from '~/endpoints';
@@ -749,9 +750,7 @@ export async function initializeAgent(
     maxContextTokens,
     maxToolResultChars: agentMaxToolResultChars,
     modelOptions,
-  } = extractLibreChatParams(
-    _modelOptions as Record<string, unknown>,
-  );
+  } = extractLibreChatParams(_modelOptions as Record<string, unknown>);
 
   const provider = agent.provider;
   agent.endpoint = provider;
@@ -1443,7 +1442,10 @@ export async function initializeAgent(
     tools = structuredTools.concat(providerTools as GenericTool[]);
   }
 
-  agent.model_parameters = { ...options.llmConfig } as Agent['model_parameters'];
+  agent.model_parameters = fitPictureShape(
+    { ...options.llmConfig },
+    req.fileMarks,
+  ) as Agent['model_parameters'];
   if (options.configOptions) {
     (agent.model_parameters as Record<string, unknown>).configuration = options.configOptions;
   }
@@ -1587,9 +1589,7 @@ export async function initializeAgent(
       ? agentMaxToolResultChars
       : undefined;
   const maxToolResultCharsResolved =
-    agentToolResultLimit ??
-    providerMaxToolResultChars ??
-    endpointConfigs?.all?.maxToolResultChars;
+    agentToolResultLimit ?? providerMaxToolResultChars ?? endpointConfigs?.all?.maxToolResultChars;
   const fileAuthoringToolNames = new Set(
     (toolDefinitions ?? [])
       .filter((toolDefinition) => isFileAuthoringToolDefinition(toolDefinition))

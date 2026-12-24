@@ -31,6 +31,7 @@ import {
 import { cn, getModelSpec, hasIncompleteFiles, removeFocusRings } from '~/utils';
 import { useGetStartupConfig, useGetUserQuery } from '~/data-provider';
 import PendingManualSkillsChips from './PendingManualSkillsChips';
+import { BrowserTaskButton } from '~/components/BrowserExtension';
 import useAskAnswerMode from '~/hooks/Input/useAskAnswerMode';
 import AskUserQuestionPopover from './AskUserQuestionPopover';
 import InterruptSteerButton from './InterruptSteerButton';
@@ -46,6 +47,7 @@ import FileFormChat from './Files/FileFormChat';
 import InFlightSteers from './InFlightSteers';
 import TextareaHeader from './TextareaHeader';
 import PromptsCommand from './PromptsCommand';
+import { canSendMarks } from '~/utils/marks';
 import SkillsCommand from './SkillsCommand';
 import AudioRecorder from './AudioRecorder';
 import CollapseChat from './CollapseChat';
@@ -57,7 +59,6 @@ import StopButton from './StopButton';
 import SendButton from './SendButton';
 import EditBadges from './EditBadges';
 import BadgeRow from './BadgeRow';
-import { BrowserTaskButton } from '~/components/BrowserExtension';
 import Mention from './Mention';
 import store from '~/store';
 
@@ -149,7 +150,9 @@ const ChatForm = memo(function ChatForm({
    */
   const quotesEnabled = useMemo(() => !isAssistantsEndpoint(endpoint), [endpoint]);
 
-  const marksEnabled = startupConfig?.interface?.fileMarks === true && isAgentsEndpoint(endpoint);
+  const marksEnabled =
+    startupConfig?.interface?.fileMarks === true &&
+    (isAgentsEndpoint(endpoint) || modelSpec?.imageMarks === true);
   const pendingMarks = useRecoilValue(store.pendingMarksByConvoId(conversationId));
 
   const isRTL = useMemo(
@@ -424,7 +427,10 @@ const ChatForm = memo(function ChatForm({
    *  hands the composer text straight to the paused run, which answers with
    *  values and cannot consume files, so an empty draft must stay unsubmittable
    *  there rather than enabling a button whose submit is silently dropped. */
-  const sendableMarkCount = marksEnabled && hasMarkNotes(pendingMarks) ? pendingMarks.length : 0;
+  const areMarksSendable =
+    hasMarkNotes(pendingMarks) &&
+    canSendMarks(pendingMarks, { endpoint, startupConfig, specName: conversation?.spec });
+  const sendableMarkCount = areMarksSendable ? pendingMarks.length : 0;
   const submittableFileCount = answerMode.active ? 0 : files.size + sendableMarkCount;
 
   const { ref, ...registerProps } = methods.register('text', {

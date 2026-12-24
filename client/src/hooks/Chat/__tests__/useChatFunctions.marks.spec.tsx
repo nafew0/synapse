@@ -28,20 +28,31 @@ const mark = (note?: string): FileMark => ({
   ...(note != null && { note }),
 });
 
+const areaMark: FileMark = {
+  kind: 'area',
+  file_id: 'picture-1',
+  page: 1,
+  rect: [0.1, 0.1, 0.5, 0.5],
+  note: 'Red',
+};
+
 function setup({
   waiting = [mark('Bold')],
   messages = [] as TMessage[],
   endpoint = EModelEndpoint.agents,
   fileMarks = true,
+  spec,
 }: {
   waiting?: FileMark[];
   messages?: TMessage[];
   endpoint?: EModelEndpoint;
   fileMarks?: boolean;
+  spec?: string;
 } = {}) {
   const queryClient = new QueryClient();
   queryClient.setQueryData(startupConfigKey(true), {
     interface: { fileMarks },
+    modelSpecs: { list: [{ name: 'image', imageMarks: true }, { name: 'plain' }] },
   } as unknown as TStartupConfig);
   const setSubmission = jest.fn();
   const wrapper = ({ children }: { children: React.ReactNode }) => (
@@ -64,6 +75,7 @@ function setup({
           conversationId: CONVO_ID,
           endpoint,
           agent_id: 'agent_1',
+          spec,
         } as TConversation,
         getMessages: () => messages,
         setMessages: jest.fn(),
@@ -108,6 +120,32 @@ describe('sending comments on parts of a file', () => {
     });
     expect(sent()?.userMessage.marks).toBeUndefined();
     expect(result.current.waiting).toEqual([mark('Bold')]);
+  });
+
+  it('sends areas of a picture to an image model that is not an agent', () => {
+    const { result, sent } = setup({
+      waiting: [areaMark],
+      endpoint: EModelEndpoint.custom,
+      spec: 'image',
+    });
+    act(() => {
+      expect(result.current.chat.ask({ text: '' })).not.toBe(false);
+    });
+    expect(sent()?.userMessage.marks).toEqual([areaMark]);
+    expect(result.current.waiting).toEqual([]);
+  });
+
+  it.each<[string, Parameters<typeof setup>[0]]>([
+    ['areas, when the model takes none', { waiting: [areaMark], spec: 'plain' }],
+    ['areas, when the switch is off', { waiting: [areaMark], spec: 'image', fileMarks: false }],
+    ['cells, when an image model answers', { endpoint: EModelEndpoint.custom, spec: 'image' }],
+  ])('leaves waiting: %s', (_, options) => {
+    const { result, sent } = setup(options);
+    act(() => {
+      result.current.chat.ask({ text: 'Hello' });
+    });
+    expect(sent()?.userMessage.marks).toBeUndefined();
+    expect(result.current.waiting).toHaveLength(1);
   });
 
   it('leaves them waiting when the caller gives its own list, as queued messages do', () => {

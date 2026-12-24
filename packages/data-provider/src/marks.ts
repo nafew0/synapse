@@ -13,6 +13,8 @@ export const MARK_LIMITS = {
   /** Characters of a text the app gives a preview page to show. */
   label: 60,
   shapes: 50,
+  /** Smallest width or height of an `area` mark, as a fraction of the page. */
+  areaSide: 0.02,
 } as const;
 
 export const MARK_KINDS = ['cells', 'text', 'shape', 'area'] as const;
@@ -121,6 +123,8 @@ export const markTargetSchema = z.object({
   part: z.string().max(255).optional(),
   /** Paragraph number in `word/document.xml`, from 1. */
   paragraph: position.optional(),
+  /** Pixel size of the picture an `area` mark is on; absent when the file is not a picture. */
+  image: z.object({ width: position, height: position }).optional(),
 });
 export type MarkTarget = z.infer<typeof markTargetSchema>;
 

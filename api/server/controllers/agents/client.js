@@ -100,6 +100,7 @@ const {
   prependFileContext,
   prependQuotes,
   prependMarks,
+  addMarkedPicture,
   applyAttachmentOnlyText,
   hydrateMissingIndexTokenCounts,
   injectSkillPrimes,
@@ -1544,6 +1545,14 @@ class AgentClient extends BaseClient {
       this.options.attachments = files;
     } else {
       agentScopedContextPromise = startAgentScopedContext();
+    }
+
+    const latestIndex = orderedMessages.length - 1;
+    if (this.options.req?.markedPicture && latestIndex >= 0) {
+      orderedMessages[latestIndex] = await addMarkedPicture(
+        this.options.req,
+        orderedMessages[latestIndex],
+      );
     }
 
     /** Note: Bedrock uses legacy RAG API handling */

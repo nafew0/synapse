@@ -1,5 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import sharp from 'sharp';
 import JSZip from 'jszip';
 import ExcelJS from 'exceljs';
 import { MARK_LIMITS, FileMarkRejection } from 'librechat-data-provider';
@@ -25,6 +26,7 @@ const deps = (fields: Partial<FileMarkDeps> = {}): FileMarkDeps => ({
   userId: 'u1',
   conversationId: 'c1',
   findFile: async (file_id, userId) => (file_id === 'f1' && userId === 'u1' ? file() : null),
+  isInConversation: async () => false,
   readBytes: async () => sample,
   ...fields,
 });
@@ -66,6 +68,107 @@ const documentOf = (paragraphs: string[]): Promise<Buffer> =>
       `<w:document><w:body>${paragraphs.map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join('')}</w:body></w:document>`,
     )
     .generateAsync({ type: 'nodebuffer' });
+
+describe('getReferencedMarks for a picture', () => {
+  const pictureOf = (width = 200, height = 100) =>
+    sharp({ create: { width, height, channels: 3, background: '#88aa55' } });
+  const pictureFile = (fields: Partial<IMongoFile> = {}) =>
+    file({ filename: 'scene.png', type: 'image/png', conversationId: undefined, ...fields });
+  const picture = (fields: Partial<FileMarkDeps> = {}): Partial<FileMarkDeps> => ({
+    findFile: async (file_id, userId) =>
+      file_id === 'f1' && userId === 'u1' ? pictureFile() : null,
+    isInConversation: async (file_id, userId, conversationId) =>
+      file_id === 'f1' && userId === 'u1' && conversationId === 'c1',
+    readBytes: () => pictureOf().png().toBuffer(),
+    ...fields,
+  });
+  const area = (fields: Partial<Extract<FileMark, { kind: 'area' }>> = {}): FileMark => ({
+    kind: 'area',
+    file_id: 'f1',
+    page: 1,
+    rect: [0.1, 0.2, 0.3, 0.4],
+    ...fields,
+  });
+
+  it('labels the areas, joins equal ones and hands over the bytes', async () => {
+    const marks = [
+      area({ note: 'Bluer', label: 'forged', filename: '../x', target: { part: 'forged' } }),
+      area({ rect: [0.5, 0.5, 0.5005, 0.5], note: 'Add a bird' }),
+      area({ note: 'And larger' }),
+    ];
+    const target = { image: { width: 200, height: 100 } };
+
+    expect(await check(marks, picture())).toEqual({
+      ok: true,
+      marks: [
+        { ...area({ note: 'Bluer\nAnd larger' }), label: 'Area 1', filename: 'scene.png', target },
+        {
+          ...area({ rect: [0.5, 0.5, 0.5, 0.5], note: 'Add a bird' }),
+          label: 'Area 2',
+          filename: 'scene.png',
+          target,
+        },
+      ],
+      picture: { file: pictureFile(), bytes: await pictureOf().png().toBuffer() },
+    });
+  });
+
+  it('gives the size the browser shows for a turned photo', async () => {
+    const readBytes = () => pictureOf().withMetadata({ orientation: 6 }).jpeg().toBuffer();
+    const findFile = async () => pictureFile({ type: 'image/jpeg' });
+
+    const result = await check([area()], picture({ readBytes, findFile }));
+
+    expect(result.ok && result.marks[0].target?.image).toEqual({ width: 100, height: 200 });
+  });
+
+  it.each([
+    ['past the right edge', area({ rect: [0.8, 0.2, 0.3, 0.4] })],
+    ['past the bottom edge', area({ rect: [0.1, 0.9, 0.3, 0.2] })],
+    ['narrower than the limit', area({ rect: [0.1, 0.2, 0.01, 0.4] })],
+    ['lower than the limit', area({ rect: [0.1, 0.2, 0.3, 0.01] })],
+    ['on a second page', area({ page: 2 })],
+  ])('refuses an area %s', async (_, mark) => {
+    expect(await check([mark], picture())).toEqual(rejected(FileMarkRejection.INVALID));
+  });
+
+  it('refuses a picture no message of the conversation carries, without reading it', async () => {
+    const readBytes = jest.fn();
+    const deps = picture({ isInConversation: async () => false, readBytes });
+
+    expect(await check([area()], deps)).toEqual(rejected(FileMarkRejection.FILE_NOT_FOUND));
+    expect(readBytes).not.toHaveBeenCalled();
+  });
+
+  it('takes only areas on a picture, and no areas on an Office file', async () => {
+    const unsupported = rejected(FileMarkRejection.UNSUPPORTED_FILE);
+
+    expect(await check([mark()], picture())).toEqual(unsupported);
+    expect(await check([area(), mark()], picture())).toEqual(unsupported);
+    expect(await check([area()])).toEqual(unsupported);
+  });
+
+  it('refuses a file that is not the picture it says it is', async () => {
+    const gif = () => pictureOf().gif().toBuffer();
+    const cut = async () => (await pictureOf().jpeg().toBuffer()).subarray(0, 300);
+    const read = (readBytes: FileMarkDeps['readBytes']) => check([area()], picture({ readBytes }));
+
+    expect(await read(gif)).toEqual(rejected(FileMarkRejection.UNSUPPORTED_FILE));
+    expect(await read(cut)).toEqual(rejected(FileMarkRejection.FILE_UNREADABLE));
+    expect(await read(async () => Buffer.from('no'))).toEqual(
+      rejected(FileMarkRejection.FILE_UNREADABLE),
+    );
+  });
+
+  it('refuses pictures that are too large', async () => {
+    const tooLarge = rejected(FileMarkRejection.FILE_TOO_LARGE);
+    const findFile = async () => pictureFile({ bytes: 21 * 1024 * 1024 });
+    const readBytes = () => pictureOf(5100, 5000).png().toBuffer();
+
+    expect(await check([area()], picture({ findFile }))).toEqual(tooLarge);
+    expect(await check([area()], picture({ readBytes }))).toEqual(tooLarge);
+  });
+});
 
 describe('getReferencedMarks for a Word document', () => {
   const wordFile = (fields: Partial<IMongoFile> = {}) =>

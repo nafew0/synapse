@@ -1144,6 +1144,42 @@ describe('initializeAgent — maxContextTokens', () => {
   });
 });
 
+describe('initializeAgent — marked areas of a picture', () => {
+  it('asks for the shape nearest the marked picture instead of the pinned one', async () => {
+    const { agent, req, res, loadTools, db } = createMocks();
+    const { getOptions } = mockGetProviderConfig();
+    const image_config = { resolution: '1K', aspect_ratio: '16:9' };
+    getOptions.mockResolvedValue({ llmConfig: { model: 'any', modelKwargs: { image_config } } });
+    req.fileMarks = [
+      {
+        kind: 'area',
+        file_id: 'p1',
+        page: 1,
+        rect: [0, 0, 0.5, 0.5],
+        target: { image: { width: 768, height: 1024 } },
+      },
+    ];
+
+    const { model_parameters } = await initializeAgent(
+      {
+        req,
+        res,
+        agent,
+        loadTools,
+        endpointOption: { endpoint: EModelEndpoint.agents },
+        allowedProviders: new Set([Providers.OPENAI]),
+        isInitialAgent: true,
+      },
+      db,
+    );
+
+    expect(model_parameters).toMatchObject({
+      modelKwargs: { image_config: { resolution: '1K', aspect_ratio: '3:4' } },
+    });
+    expect(image_config.aspect_ratio).toBe('16:9');
+  });
+});
+
 describe('initializeAgent — manual skill priming (Phase 3)', () => {
   beforeEach(() => {
     jest.clearAllMocks();

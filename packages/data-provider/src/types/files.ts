@@ -174,6 +174,7 @@ export type FilePreparationMetadata = {
  * whole `sheet`; a `setting` such as data validation or page setup; an `object` such as a chart.
  * In a Word document: the `text` (wording) or `look` (formatting) of a paragraph; a paragraph,
  * table or table row that was `added` or `removed`; an `object` such as a picture or a header.
+ * In a picture: `picture`, when parts outside the marked areas differ too.
  */
 export type FileVersionChangeKind =
   | 'value'
@@ -186,7 +187,8 @@ export type FileVersionChangeKind =
   | 'object'
   | 'text'
   | 'added'
-  | 'removed';
+  | 'removed'
+  | 'picture';
 
 /** One part of a file that differs from what it was before the reply that produced the version. */
 export type FileVersionChange = {

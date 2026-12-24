@@ -21,6 +21,7 @@ const {
   GenerationJobManager,
   writeAttachmentEvent,
   createToolExecuteHandler,
+  editMarkedPicture,
   buildDescriptiveImageFilename,
   createBackgroundCodeResultHandler: createCodeHarvestHandler,
   HOST_FILE_AUTHORING_ARTIFACT_KEY,
@@ -118,12 +119,19 @@ class ModelEndHandler {
       }
       this.artifactPromises.push(
         (async () => {
-          const filename = buildDescriptiveImageFilename(this.req?.body?.text, 'generated_img');
-          const file = await saveBase64Image(url, {
+          const edit = this.req?.markedPicture
+            ? await editMarkedPicture(this.req, { url, messageId: metadata.run_id })
+            : null;
+          const filename = buildDescriptiveImageFilename(
+            edit?.title ?? this.req?.body?.text,
+            'generated_img',
+          );
+          const file = await saveBase64Image(edit?.url ?? url, {
             req: this.req,
             filename,
             endpoint: metadata.provider,
             context: FileContext.image_generation,
+            ...edit?.options,
           });
           const fileMetadata = Object.assign(file, {
             messageId: metadata.run_id,

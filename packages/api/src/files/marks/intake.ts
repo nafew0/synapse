@@ -9,10 +9,13 @@ import {
 import type { FileMark, FileMarkOf, FileMarkKind } from 'librechat-data-provider';
 import type { IMongoFile } from '@librechat/data-schemas';
 import type { OfficeHtmlBucket } from '../documents/html';
+import type { MarkedPicture } from './image/intake';
+import { checkAreas, isAreaMark, isMarkablePicture, labelAreas } from './image/intake';
 import { findParagraph, quoteLabel, readParagraphs } from './word/text';
 import { officeHtmlBucket } from '../documents/html';
 import { MAX_TEXT_EXTRACT_BYTES } from '../code/extract';
 import { createCellsCheck, readBook } from './cells';
+import { MAX_PICTURE_BYTES } from './image/limits';
 import { DOCUMENT_PART } from './word/open';
 
 export interface FileMarkDeps {
@@ -21,11 +24,16 @@ export interface FileMarkDeps {
   conversationId?: string | null;
   /** Finds a file by id among the user's own. The query itself must be limited to that user. */
   findFile: (file_id: string, userId: string) => Promise<IMongoFile | null | undefined>;
+  /**
+   * Whether a message of the user's conversation carries the file. Asked for pictures only: their
+   * records do not always name the conversation they are in.
+   */
+  isInConversation: (file_id: string, userId: string, conversationId: string) => Promise<boolean>;
   readBytes: (file: IMongoFile) => Promise<Buffer>;
 }
 
 export type FileMarkResult =
-  | { ok: true; marks: FileMark[] }
+  | { ok: true; marks: FileMark[]; picture?: MarkedPicture }
   | { ok: false; reason: FileMarkRejection; message: string };
 
 const MESSAGES: Record<FileMarkRejection, string> = {
@@ -199,6 +207,35 @@ async function checkMarks(
   }
 }
 
+async function checkPicture(
+  marks: FileMark[],
+  file: IMongoFile,
+  readBytes: FileMarkDeps['readBytes'],
+): Promise<FileMarkResult> {
+  const areas = marks.filter(isAreaMark);
+  if (areas.length < marks.length) {
+    return rejectMarks(FileMarkRejection.UNSUPPORTED_FILE);
+  }
+  if (file.bytes > MAX_PICTURE_BYTES) {
+    return rejectMarks(FileMarkRejection.FILE_TOO_LARGE);
+  }
+  try {
+    const picture = { file, bytes: await readBytes(file) };
+    if (picture.bytes.length > MAX_PICTURE_BYTES) {
+      return rejectMarks(FileMarkRejection.FILE_TOO_LARGE);
+    }
+    const checked = await checkAreas(areas, picture);
+    if (typeof checked === 'string') {
+      return rejectMarks(checked);
+    }
+    const merged = mergeMarks(checked, ({ rect }) => JSON.stringify(rect));
+    return { ok: true, marks: labelAreas(merged), picture };
+  } catch (error) {
+    logger.warn(`[getReferencedMarks] Could not read picture ${file.file_id}:`, error);
+    return rejectMarks(FileMarkRejection.FILE_UNREADABLE);
+  }
+}
+
 /**
  * Checks the marks sent with a message against the user's own file: shape and limits, that the
  * file belongs to the user and to this conversation, and that each marked part exists in it.
@@ -206,7 +243,7 @@ async function checkMarks(
  */
 export async function getReferencedMarks(
   raw: unknown,
-  { userId, conversationId, findFile, readBytes }: FileMarkDeps,
+  { userId, conversationId, findFile, isInConversation, readBytes }: FileMarkDeps,
 ): Promise<FileMarkResult> {
   const parsed = fileMarksSchema.safeParse(raw);
   if (!parsed.success) {
@@ -214,8 +251,18 @@ export async function getReferencedMarks(
   }
 
   const file = await findFile(parsed.data[0].file_id, userId);
-  if (!file || !conversationId || file.conversationId !== conversationId) {
+  if (!file || !conversationId) {
     return rejectMarks(FileMarkRejection.FILE_NOT_FOUND);
+  }
+  const isPicture = isMarkablePicture(file.type);
+  const isPresent = isPicture
+    ? await isInConversation(file.file_id, userId, conversationId)
+    : file.conversationId === conversationId;
+  if (!isPresent) {
+    return rejectMarks(FileMarkRejection.FILE_NOT_FOUND);
+  }
+  if (isPicture) {
+    return checkPicture(parsed.data, file, readBytes);
   }
 
   const bucket = officeHtmlBucket(file.filename, file.type);

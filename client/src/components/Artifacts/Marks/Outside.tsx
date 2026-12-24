@@ -17,6 +17,7 @@ const CHANGE_KEYS: Record<FileVersionChangeKind, TranslationKeys> = {
   text: 'com_ui_mark_changed_text',
   added: 'com_ui_mark_changed_added',
   removed: 'com_ui_mark_changed_removed',
+  picture: 'com_ui_mark_changed_picture',
 };
 
 /** Changes no comment asked for. */
@@ -26,6 +27,14 @@ export default function Outside({ listed, more }: OutsideChanges) {
 
   if (listed.length === 0 && more === 0) {
     return null;
+  }
+
+  if (listed[0]?.what === 'picture') {
+    return (
+      <Alert variant="warning" role="note">
+        {localize(CHANGE_KEYS.picture)}
+      </Alert>
+    );
   }
 
   return (

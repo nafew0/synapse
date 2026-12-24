@@ -125,7 +125,13 @@ describe('Message Operations', () => {
           target: { paragraph: 14 },
         },
         { kind: 'shape', file_id: 'f1', slide: 3, shapeIds: [4, 7] },
-        { kind: 'area', file_id: 'f1', page: 2, rect: [0.1, 0.2, 0.3, 0.4] },
+        {
+          kind: 'area',
+          file_id: 'f1',
+          page: 2,
+          rect: [0.1, 0.2, 0.3, 0.4],
+          target: { image: { width: 640, height: 480 } },
+        },
       ];
       await saveMessage(mockCtx, { ...mockMessageData, marks });
 

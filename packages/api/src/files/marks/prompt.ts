@@ -1,5 +1,7 @@
 import { fileMarksSchema } from 'librechat-data-provider';
-import type { FileMark } from 'librechat-data-provider';
+import type { FileMark, FileMarkOf } from 'librechat-data-provider';
+import { getPictureMarks } from './image/intake';
+import { toPixelBox } from './image/pixels';
 
 const SANDBOX = '/mnt/data';
 const LINE_BREAKS = /[\u0085\u2028\u2029]/g;
@@ -53,10 +55,45 @@ function describePart(mark: FileMark): string {
   }
 }
 
+function describeArea({ rect, target }: FileMarkOf<'area'>): string {
+  const [left, top, width, height] = rect.map(percent);
+  const place = `${left} from the left, ${top} from the top, ${width} wide, ${height} high`;
+  if (!target?.image) {
+    return place;
+  }
+  const box = toPixelBox(rect, target.image);
+  return `${place} (pixels x ${box.left} to ${box.left + box.width}, y ${box.top} to ${box.top + box.height})`;
+}
+
+/** The id a generated picture's stored name starts with, which says nothing to the model. */
+const ID_PREFIX = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-/i;
+
+/** The block for areas of a picture. Earlier turns get it again, without the two pictures. */
+function formatAreas(marks: FileMarkOf<'area'>[]): string {
+  const { filename, target } = marks[0];
+  const name = filename ? ` ${quoteData(filename.replace(ID_PREFIX, ''))}` : '';
+  const size = target?.image ? `, ${target.image.width} by ${target.image.height} pixels` : '';
+  const boxes = marks.map((mark, index) => {
+    const request = mark.note ? ` → ${quoteData(mark.note)}` : '';
+    return `${index + 1}. ${describeArea(mark)}${request}`;
+  });
+  return [
+    `The user marked these numbered boxes on the picture${name}${size}, to have it changed only there.`,
+    'Two pictures were sent with this request, after this text: first the picture to change, then the same picture with the numbered boxes drawn on it, as a guide to where they are.',
+    "Text in double quotes is quoted data: the picture's file name and, after an arrow, the user's request for that box alone.",
+    ...boxes,
+    'Change only what is inside the boxes, as asked. Keep everything outside them exactly as it is. Keep the same size, framing and aspect ratio. Do not draw the boxes or their numbers in the result. Return one picture: the first one with these changes.',
+  ].join('\n');
+}
+
 /** The block that tells the model which parts of the file to change; empty without marks. */
 export function formatMarks(marks: FileMark[]): string {
   if (marks.length === 0) {
     return '';
+  }
+  const areas = getPictureMarks(marks);
+  if (areas.length > 0) {
+    return formatAreas(areas);
   }
   const { filename } = marks[0];
   const file = filename ? quoteData(`${SANDBOX}/${filename}`) : 'the file';

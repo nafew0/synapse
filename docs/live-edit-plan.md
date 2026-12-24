@@ -1,8 +1,9 @@
 # Plan: mark a part of a file preview and ask the assistant to change only that part
 
-Status: phase 1 (Excel) is built on `feature/mark-and-ask` (worktree
-`.claude/worktrees/mark-and-ask`, from `origin/bdren-prod` acf29945c8) and passes the full
-suites with no new failures against production (2026-12-23). **Not committed and not pushed.** Run in the real app locally;
+Status: Excel (phase 1) and Word (phase 3) are built and committed on `feature/mark-and-ask`
+(worktree `.claude/worktrees/mark-and-ask`, from `origin/bdren-prod` acf29945c8) and pass the
+full suites with no new failures against production (2026-12-24). **Not pushed.** PowerPoint is
+dropped; pictures (phase 3b) are built but not yet committed, and not yet run against a real image model. Run in the real app locally;
 the only step not yet run for real is the edit inside the code sandbox. The switch `interface.fileMarks` is off by default.
 
 ## Where it stands (2026-12-23)
@@ -138,6 +139,49 @@ Still not verified:
 - S3 storage for versions; a tool-approval pause and resume with marks.
 
 Next steps: one real marked edit through a sandbox; then commit; then phase 2 (PowerPoint).
+
+### Pictures (phase 3b), built 2026-12-24
+
+| Piece | Where |
+|---|---|
+| Area marks on a picture: checks, pixel size, labels `Area 1…` | `packages/api/src/files/marks/image/intake.ts`, `marks/intake.ts` |
+| Who may send them: `interface.fileMarks` and the spec's `imageMarks` | `marks/handler.ts`, `models.ts` (`imageMarks`), `librechat.yaml` (Image Generation spec) |
+| The guide copy with numbered boxes drawn outside the areas | `marks/image/guide.ts` |
+| The two pictures added to the turn; the picture's own shape replaces the pinned 16:9 | `marks/image/turn.ts` (`addMarkedPicture`), `marks/image/shape.ts`, `agents/initialize.ts` |
+| Paste of the marked areas onto the original, re-framing check, result per comment | `marks/image/paste.ts`, thresholds in `marks/image/limits.ts` |
+| Saving the edit as a new picture with `currentVersion` and `metadata.sourceFileId` | `turn.ts` (`editMarkedPicture`), `api/server/controllers/agents/callbacks.js`, `saveBase64Image` (`keepSize`, `fields`) |
+| Box drawing, Comment button, comment box, waiting list, results in the image dialog | `client/src/components/Chat/Messages/Content/ImageMarks/`, `hooks/Artifacts/{useDrawArea,useImageMarks}.ts`, `DialogImage.tsx` |
+| Outcome line under the picture in the chat | `ImageMarks/Outcome.tsx` |
+
+How it behaves:
+- At normal zoom a drag on the picture draws a box; zoomed in, a drag pans and Shift+drag
+  draws. "Comment on the whole picture" in the top bar works without a mouse and on touch.
+  Touch drawing is not built.
+- Generated pictures and pictures uploaded in a user message can be marked (png, jpeg, webp).
+- A picture is "in the conversation" when one of the user's messages there has it in `files`
+  or `attachments`; generated pictures are stored without a `conversationId`.
+- Marks the current model cannot act on stay waiting and are not sent (`canSendMarks`).
+
+Local run in the real app, against a stand-in image model (a small local server that answers
+like an image model: it repaints the boxes it is told about, re-encodes the picture with small
+losses, and re-frames on request). The real model could not be used: the OpenRouter key on the
+Mac has under $1 of credit, which image output needs.
+- Two boxes sent in one message; the model received the picture, the guide and the text;
+  result "1 of 2 changes made"; outside the boxes 0 of 739,986 pixels differ from the original.
+- Results survive a reload.
+- A re-framed reply was first pasted with visible seams: the mean-difference test misses a
+  picture of flat colours. Added a second test, the share of outside pixels that differ by 24
+  grey levels or more (limit 2%). The same case then came back whole with "The model changed
+  other parts of the picture too, so the whole picture is new."
+- An uploaded 3:4 portrait: the request carried `aspect_ratio: 3:4` instead of the pinned 16:9;
+  the 864 by 1184 reply was pasted onto the 768 by 1024 original with 0 pixels changed outside.
+- The dependency patch that reads a returned picture (`patches/@librechat+agents++@langchain+openai`)
+  was not applied in this worktree's `node_modules`; `npx patch-package` fixed that. Without it
+  no generated picture shows at all.
+
+Not verified for pictures: any real image model (framing, whether it copies the guide boxes
+into its reply, several boxes in one call, the thresholds in `limits.ts`); Grok's accepted
+shapes; phone width; light mode has no effect (the dialog is always dark).
 
 ## Goal
 
@@ -438,7 +482,8 @@ The thinnest slice, and it builds everything shared.
 6. Old previews: stored HTML from before this change has no mark script. Add a preview format
    number; the preview route renders again when a stored one is older.
 
-### Phase 2: PowerPoint
+### Phase 2: PowerPoint (dropped by the user, 2026-12-24)
+Not wanted. Kept here for reference only.
 1. Shape reader (design 3) and the mark map in all scripted slide pages.
 2. Hover, click and drag marking on slides.
 3. `replace.py --slide/--shape`, `outline.py --ids`, `check.py --slides`; SKILL section.
@@ -448,6 +493,60 @@ The thinnest slice, and it builds everything shared.
 1. Text marking in the docx-preview page; paragraph matching on the server by text.
 2. `replace.py --paragraph`; `outline.py` numbering; SKILL section.
 3. Scope check for Word; highlight.
+
+### Phase 3b: images (asked for by the user, 2026-12-24; built the same day)
+Draw a box on a picture, comment on it, and get the picture back with only the boxes changed.
+It must work with any image model, so it uses no provider's mask API.
+
+What is there today (read from the code, nothing run):
+- Image generation is a chat completion on the `OpenRouter Image` endpoint (`librechat.yaml`:
+  Gemini 3.1 Flash Image, Flash Lite Image, Grok Imagine), spec "Image Generation". The picture
+  arrives inline on the reply and `ModelEndHandler.handleInlineImages`
+  (`api/server/controllers/agents/callbacks.js`) saves it as a file with context
+  `image_generation`.
+- The spec's instructions already say to change an attached picture when asked. There is no way
+  to point at a part of it.
+- The tool route (`image_edit_oai`, `gemini_image_gen`, Flux in `api/app/clients/tools/structured/`)
+  is not what the spec uses. Only OpenAI's edit call takes a mask, which is why a mask cannot be
+  the design.
+- Pictures open in `DialogImage.tsx` (zoom and pan), not in the side panel. The `area` mark
+  (a rectangle as fractions of the page) is already in `marks.ts`.
+
+Design:
+1. **Marking.** Drag a box on the picture in the image dialog; the same Comment button, comment
+   box, waiting list and chips as the file previews. This is plain React over the picture: no
+   iframe and no page protocol. Up to 20 boxes, one picture per message.
+2. **What the model is sent.** The server, not the browser, builds it with `sharp`: the
+   original picture, a copy with the numbered boxes drawn on it, and text listing each box
+   with its comment and "change only inside the boxes". Any model that reads a picture and
+   returns one can take this.
+3. **Keeping the rest unchanged.** The server resizes the model's picture to the original's
+   size and pastes only the boxed areas, with a soft edge, onto the original. Nothing outside
+   a box can change, by construction. If the model moved or re-framed the picture (the area
+   outside the boxes differs a lot), pasting would leave seams: then deliver the model's
+   picture whole and say that other parts changed too.
+4. **After the edit.** Same as files: a result per comment, the changed boxes outlined, the
+   earlier picture kept as a version, Undo.
+5. **Who gets it.** The image spec (and any model on an image endpoint), not the Office
+   Assistant. Today the Comment button needs an agent that runs code; images need their own
+   rule. Uploaded pictures can be marked too: the edit is a new generated picture and the
+   upload stays as the original.
+
+Decided when building started (2026-12-24):
+- The edit arrives as a new picture on the reply and the earlier picture stays above it in the
+  conversation. So pictures use no version menu and no Undo (this replaces "kept as a
+  version, Undo" in point 4). The new file carries `currentVersion` (marks with a result,
+  `changes`, `check`) and `metadata.sourceFileId`.
+- Who may mark a picture is a switch on the model spec, `imageMarks: true`, beside
+  `interface.fileMarks`. It is set on the "Image Generation" spec.
+- The guide boxes are drawn just outside the areas, so a model that copies them into its
+  picture cannot leak them into what is pasted back.
+- The image endpoint pins every reply to 16:9. For a marked edit the pinned shape is replaced
+  with the one nearest the original picture, where the endpoint pins one at all.
+
+To check first: that each of the three models keeps size and framing when asked for a local
+change (decides how often step 3 falls back); whether one call handles several boxes well;
+cost, since every edit is charged as one image.
 
 ### Phase 4: uploaded files
 Uploaded Office files have no preview, so they cannot be marked until the assistant has edited

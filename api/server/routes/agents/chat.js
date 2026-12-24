@@ -24,7 +24,7 @@ const AgentController = require('~/server/controllers/agents/request');
 const ResumeController = require('~/server/controllers/agents/resume');
 const addTitle = require('~/server/services/Endpoints/agents/title');
 const { getStrategyFunctions } = require('~/server/services/Files/strategies');
-const { getRoleByName, getFiles } = require('~/models');
+const { getRoleByName, getFiles, getMessages } = require('~/models');
 
 const router = express.Router();
 
@@ -81,7 +81,7 @@ router.use(validateConvoAccess);
 router.use(guardSubagentThreadTurn);
 router.use(buildEndpointOption);
 
-const checkFileMarks = createFileMarkIntake({ getFiles, getStrategyFunctions });
+const checkFileMarks = createFileMarkIntake({ getFiles, getMessages, getStrategyFunctions });
 
 const controller = async (req, res, next) => {
   await AgentController(req, res, next, initializeClient, addTitle);

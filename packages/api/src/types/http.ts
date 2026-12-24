@@ -1,6 +1,12 @@
-import type { TConversation, TEndpointOption, FileMark } from 'librechat-data-provider';
+import type {
+  TConversation,
+  TEndpointOption,
+  ImageDetail,
+  FileMark,
+} from 'librechat-data-provider';
 import type { IUser, AppConfig, IInstitution } from '@librechat/data-schemas';
 import type { Request } from 'express';
+import type { MarkedPicture } from '~/files/marks/image/intake';
 
 /**
  * LibreChat-specific request body type that extends Express Request body
@@ -8,6 +14,8 @@ import type { Request } from 'express';
  */
 export type RequestBody = {
   messageId?: string;
+  text?: string;
+  imageDetail?: ImageDetail;
   fileTokenLimit?: number;
   conversationId?: string;
   parentMessageId?: string;
@@ -31,6 +39,8 @@ export type ServerRequest = Request<unknown, unknown, RequestBody> & {
   resolvedConversation?: Partial<TConversation> | null;
   /** Marks of this message after `createFileMarkIntake` checked them; absent when there are none. */
   fileMarks?: FileMark[];
+  /** The picture `fileMarks` are on, kept until its edit is made; absent for any other file. */
+  markedPicture?: MarkedPicture;
   /** Passport strategy that populated req.user for this request. */
   authStrategy?: string;
   /** The user's institution as read by `tenantContextMiddleware`; absent for users without one. */

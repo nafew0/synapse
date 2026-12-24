@@ -1,8 +1,8 @@
 import { memo } from 'react';
 import { X } from 'lucide-react';
 import usePendingMarks from '~/hooks/Artifacts/usePendingMarks';
+import { getFullLabel, getMarkLabel } from '~/utils/marks';
 import { CHIP_CLASS, REMOVE_BTN_CLASS } from './chip';
-import { getFullLabel } from '~/utils/marks';
 import { useLocalize } from '~/hooks';
 
 /** One chip per comment on a part of a file that goes with the next message. */
@@ -24,7 +24,7 @@ function PendingMarkChips({ conversationId }: { conversationId: string }) {
         <li key={`${index}-${mark.label}`} className={CHIP_CLASS}>
           <span className="shrink-0 font-medium text-text-primary">{index + 1}</span>
           <span className="max-w-[8rem] shrink-0 truncate" title={getFullLabel(mark)}>
-            {mark.label}
+            {getMarkLabel(mark, index + 1, localize)}
           </span>
           <span className="max-w-[12rem] truncate text-text-primary" title={mark.note}>
             {mark.note}
