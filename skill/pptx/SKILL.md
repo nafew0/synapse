@@ -19,54 +19,68 @@ license: Proprietary. LICENSE.txt has complete terms
    Only when the user gives brand colours or asks for a specific look, add `style` on top of the palette: `colors` takes RRGGBB for any of `dark`, `paper`, `ink`, `muted`, `primary`, `secondary`, `accent`, `rule`, `surface` (card fill), `border` (card outline); `titleFont`/`bodyFont` take Arial, Calibri, Cambria, Georgia, Segoe UI or Times New Roman; `cardRadius` (inches, 0–0.3) and `cardBorder` (true/false) shape the cards. Colours that fail the contrast check are dropped with a `note:` and the palette's are kept.
 
    Use the palette with restraint: `paper` and `ink` carry most slides, `primary` marks what matters, `accent` appears in one or two places per slide, and the dark surface is for the cover, the close and at most one emphasis slide. Never give each card its own colour. Pick one motif for the deck (a hero number, a row of cards, a full dark slide) and spend the boldness there. Avoid looks that belong to no topic: cream with a serif title and terracotta, near-black with one acid-bright accent, white with corporate blue on rounded grey-shadowed cards.
-2. Write one page spec per outline entry, at `qa/pages/01.json`, `qa/pages/02.json`, and so on. Copy its title exactly and compose the page around its focal element. Choose the positions independently on every page. Alternate information patterns, such as a large metric, editorial columns, a process diagram and a chart with an adjacent takeaway. Use verified photos only when their files are available. Keep factual claims within the requested source scope.
-3. Build, inspect and revise. Run the commands below. Read **every review sheet** with `read_file`, inspect each numbered slide for hierarchy, legibility, contrast, cropping and awkward gaps, then edit the affected page files. Rebuild, rerun QA, and reopen the changed review sheets before delivery. You can build a single page by appending its one-based number to the compose command. Only publish after QA passes and the latest renders have been reviewed.
+2. Write one page spec per outline entry, at `qa/pages/01.json`, `qa/pages/02.json`, and so on. Copy its title exactly. Every content slide is a **flow** page: you list the content, and compose.js chooses the arrangement, type size and every box so the slide is full and nothing overflows. Match the component to the content's shape and vary it: neighbouring slides should not use the same one. A page that does not fit becomes two, titled (1/2) and (2/2); when the user asked for an exact number of slides, put `"slideCount": <number>` in the outline and the build tells you what to shorten instead. Keep factual claims within the requested source scope.
+3. Build, inspect and revise. Run the commands below. Read **every review sheet** with `read_file`, inspect each numbered slide for hierarchy, legibility, contrast and cropping, then edit the affected page files. Rebuild, rerun QA, and reopen the changed review sheets before delivery. You can build a single page by appending its one-based number to the compose command. Only publish after QA passes and the latest renders have been reviewed.
 
-### Page spec
+### Content slides: flow pages
 
-All boxes are `[x, y, width, height]` in inches, within a 13.33 × 7.5 slide. Put shapes behind text. Leave space for an optional source footer at y 7.07. Every page uses the deck's palette. Color names: `dark`, `paper`, `ink`, `muted`, `primary`, `secondary`, `accent`, `rule`, `surface`, `border`, `white`. `panel` is the dark surface; `wash`, `chart` and `table` are pale surfaces. Use dark text on pale surfaces and white or accent text on dark surfaces.
+```json
+{
+  "title": "Three staff run the whole service",
+  "flow": [
+    {"type": "cards", "items": [["Lead", "Runs the service and meets departments"], ["Curator", "Checks and describes datasets"], ["Engineer", "Keeps storage running"]]},
+    {"type": "note", "text": "All three sit on the second floor of the library."}
+  ],
+  "source": "Source: service plan, 2026",
+  "urls": ["https://example.org/plan"]
+}
+```
+
+Give no positions, sizes or colours. `flow` takes 1–4 blocks, top to bottom; one or two is usual. For two columns use `"columns": [{"width": 5, "flow": [...]}, {"width": 7, "flow": [...]}]` in place of `flow`, for example a figure and its explanation beside a chart.
+
+| Block | Content | Use for |
+|---|---|---|
+| `cards` | `items`, 2–8 | parallel items to scan |
+| `list` | `items`, 2–8 | points in order of importance, or longer explanations; `"numbered": false` drops the numbers |
+| `steps` | `items`, 2–7 | a procedure, first step first |
+| `timeline` | `items`, 2–8, each `["Jan 2027", "What happens"]` | dates or phases |
+| `metrics` | `items`, 1–4, each `["94%", "What it measures"]` | figures; one alone is set very large |
+| `compare` | `left` and `right`, each `{"title", "points": [1–6]}` | before and after, two options |
+| `table` | `header`, `rows` (1–12) | rows and columns of facts |
+| `bars` | `series`, `items` of `{"label", "value"}`, 2–8 | comparing categories |
+| `line` | `labels` (3–16), `series` of `{"name", "values"}`, 1–3 | a trend over time |
+| `infographic` | `kind`, `items` | a drawn diagram, see below |
+| `quote` | `text`, `by` | someone's words |
+| `text` | `text`; `"lead": true` for larger | a short paragraph beside or above another block |
+| `note` | `text` | the one-line takeaway, on a dark band; at most two slides in three |
+| `image` | `path`, `width`, `height` (pixels), `alt`, `url` | a verified photo |
+
+An item is `["Heading", "Detail"]`, a plain sentence, or `{"label", "head", "detail"}`. Headings take 1–4 words and details up to about 25; write the detail the audience needs, not a fragment. `"highlight": 2` on `cards` or `metrics`, or `"left"`/`"right"` on `compare`, puts one item on the dark surface. If the build says the content does not fit, shorten it or move part of it to another slide.
+
+**Infographics** are drawn diagrams from the skill's library, recoloured to the palette: `{"type":"infographic","kind":"cycle","items":[["Plan","Agree the questions"],["Collect","Record at the shed"],["Review","Check with the co-op"]]}`. Kinds: `process` (4–6 steps), `cycle` (3–6 stages that repeat), `timeline` (3–6 dates), `funnel` (4–5, widest first), `pyramid` (4–6, top first), `matrix` (4), `swot` (4, in S, W, O, T order), `list` (3–6). Details stay under about 12 words, and every item has one or none does. Use one where the content has that shape, on a `paper` page without columns. The first `steps` page and the first `timeline` page with no other block become a `process` or `timeline` design by themselves when one fits; when none does, they are drawn plainly.
+
+`series` is shown above a chart, so put what it measures, the units and the period there ("Mean time to restore, hours, 2026"). Speaker notes go in `notes`, full source URLs in `urls`. Drop optional claims you cannot verify. Page numbers are added to every slide but the first and last; `"pageNumbers": false` in the outline drops them.
+
+**Bangla decks** work the same way: write the text in Bangla and compose.js sets it in Nikosh, 10% larger. Do not choose a Bangla font.
+
+### Cover, close and single-idea slides: placed elements
+
+Only these use `elements` with a box for each, `[x, y, width, height]` in inches on the 13.33 × 7.5 slide:
 
 ```json
 {
   "title": "A national campus network",
-  "background": "paper",
-  "heading": {"box":[0.65,0.55,12,1.15],"role":"title"},
+  "background": "dark",
+  "heading": {"box": [0.8, 2.2, 11.5, 1.9], "role": "display"},
   "elements": [
-    {"type":"rect","box":[0.65,2.1,6.25,3.3],"color":"dark"},
-    {"type":"text","box":[0.95,2.4,5.5,1],"role":"metric","color":"accent","text":"42 campuses"},
-    {"type":"text","box":[7.3,2.4,5.25,1.6],"role":"body","text":"Connected across the region."}
-  ],
-  "source": "Source: published network report",
-  "urls": ["https://example.org/report"]
+    {"type": "text", "box": [0.8, 4.3, 10, 0.8], "role": "subhead", "color": "secondary", "text": "What it connects, and what comes next"}
+  ]
 }
 ```
 
-Text roles: `hero` (88 pt), `display`, `title`, `subhead`, `body`, `label`, `metric`, `caption`. Optional `align` is left, center or right. Give the deck one memorable element on two or three slides: a `hero` number or word a reader remembers, a full-bleed `dark` slide, or a row of cards. Size type in big jumps (hero or metric over body), not in small steps.
+A closing slide with more than one point, such as next steps or decisions, is a flow page with `"background": "dark"`, not hand-placed text.
 
-A card is a filled, rounded, outlined panel with its text inside: `{"type":"card","box":[0.65,2.2,3.85,3.6],"label":"01","heading":"Store","body":"Up to 5 TB per project."}`. `label`, `heading` and `body` are each optional; `color` defaults to `surface`. Use cards for 2–4 parallel items, never for a single paragraph. Boxes for card text need room: about 0.35" of height per line of body text plus 0.5" of padding. The palette sets the cards' corners, outline and shadow, so do not try to style them per card.
-
-**Infographics** are professionally drawn diagrams (arrows, chevrons, cycles, pins, funnels, pyramids) from the skill's library, recoloured to the palette and filled with your items: `{"type":"infographic","kind":"process","box":[0.65,1.9,12,4.8],"items":[["Land","Grade the catch at the shed"],["Record","Log weight and price"],["Transport","Iced boxes by truck"],["Sell","Co-op stall in the city"]]}`. Use one wherever the content has a shape, instead of a row of cards:
-
-| Kind | Items | Use for |
-|---|---|---|
-| `process` | 4–6 | steps that lead to a result, first step first |
-| `cycle` | 3–6 | stages that repeat, clockwise |
-| `timeline` | 3–6 | dates or phases, earliest first, date or period as the heading |
-| `funnel` | 4–5 | stages that narrow, widest first |
-| `pyramid` | 4–6 | levels or priorities, top first |
-| `matrix` | 4 | four groups across two dimensions |
-| `swot` | 4 | a SWOT only, in S, W, O, T order |
-| `list` | 3–6 | parallel points that deserve more than cards |
-
-Give each item a 1–3 word heading and a detail under about 12 words, and give every item a detail or none. Infographics go on `paper` pages only, in a box of at least 8 × 4 inches (12 × 4.8 is best); put nothing else in that box. A deck of 6 or more slides usually has one or two. If the build says no design fits, shorten the text; do not change the kind.
-
-A **table** is `{"type":"table","box":[0.65,2,12,3],"header":["Phase","Cost","Months"],"rows":[["Survey","USD 20,000","6"]]}` (up to 8 rows): use it for rows and columns of facts. A **line chart** is `{"type":"line","box":[0.65,2,12,4.6],"labels":["Q1","Q2","Q3","Q4"],"series":[{"name":"Households","values":[120,340,610,1005]}]}` (1–3 series): use it for a trend over time, and `bars` for comparing categories.
-
-Page numbers are added in the footer of every slide but the first and last; set `"pageNumbers": false` in the outline to drop them. Keep the heading box in the same place on every content slide so titles do not jump.
-
-**Bangla decks** use the same workflow: write the text in Bangla and compose.js sets every Bangla run in Nikosh, 10% larger, with the bn-BD language, so do not choose a Bangla font. Bangla sentence titles run long: give the heading box room for two lines (1.6" at 34 pt).
-
-A line is `{"type":"rule","box":[0.65,2,12,0],"color":"rule"}`. A native chart is `{"type":"bars","box":[0.65,2.15,8,4.4],"series":"Traffic (TB)","items":[{"label":"Download","value":13308.57},{"label":"Upload","value":3297.34}]}`. Give each chart a visible statement of its units and period. An image has `type: "image"`, a `box`, local `path`, pixel `width` and `height`, `alt`, and source `url`. Put full source URLs in `urls` and any speaker notes in `notes`. Drop optional claims you cannot verify.
+Element types: `text`, `rect` (`color`), `card`, `rule` (`[x, y, width, 0]`), `image`, and the charts and tables above. Text roles: `hero` (88 pt), `display` (48), `title`, `subhead`, `body`, `label`, `metric`, `caption`; `align` is left, center or right. Colours: `dark`, `paper`, `ink`, `muted`, `primary`, `secondary`, `accent`, `rule`, `surface`, `border`, `white`. A page's `background` is `paper` or `dark`; flow pages take it too.
 
 ```bash
 node /mnt/data/skills/pptx/scripts/compose.js /mnt/data/qa/outline.json /mnt/data/qa/draft.pptx &&

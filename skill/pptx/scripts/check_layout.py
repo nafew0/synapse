@@ -62,6 +62,16 @@ class InputError(Exception):
     pass
 
 
+def _set_bold_axis(font):
+    """Fontconfig hands back a variable font (Gelasio for Georgia) at its default weight, which is
+    about 15% narrower than the bold that gets rendered."""
+    try:
+        axes = font.get_variation_axes()
+        font.set_variation_by_axes([700 if axis['name'] == b'Weight' else axis['default'] for axis in axes])
+    except (AttributeError, NotImplementedError, OSError):
+        return
+
+
 def resolve_font(name, bold, italic):
     """A PIL font for `name`, via fontconfig so the metrics match what LibreOffice renders."""
     from PIL import ImageFont
@@ -91,6 +101,8 @@ def resolve_font(name, bold, italic):
     if font is None:
         _report_unmeasured(key[0])
         font = ImageFont.load_default()
+    if bold:
+        _set_bold_axis(font)
     _font_cache[key] = font
     return font
 

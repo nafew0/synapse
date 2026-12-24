@@ -38,6 +38,9 @@ SLOT = re.compile(r"^slot:(?:item(\d+)\.(\w+)|(centre))$")
 MAX_GROWTH = 1.25
 SHAPE_TOLERANCE = 0.5
 FLOOR = 0.55
+# Smallest text a design may set. A page that has a native drawing to fall back on asks for more,
+# and its designs are not widened past their shapes either.
+DEFAULT_MIN_SIZE = 9
 """How much wider a slot may grow when one word does not fit, e.g. a long Bangla heading."""
 WIDEN = 1.3
 
@@ -226,7 +229,7 @@ def fill_all(elements, design, items, centre, factor, tools):
                 parts = [("", None)]
         text = "".join(part for part, _ in parts)
         size = fitted_size(shape, text, parts, elements, tools)
-        if size is None:
+        if size is None and tools.min_size <= DEFAULT_MIN_SIZE:
             widen(shape, WIDEN)
             size = fitted_size(shape, text, parts, elements, tools)
         if size is None:
@@ -238,7 +241,7 @@ def fill_all(elements, design, items, centre, factor, tools):
 def fitted_size(shape, text, parts, elements, tools):
     width, height = slot_width(shape, elements)
     start = original_size(shape)
-    floor = max(9, start * FLOOR)
+    floor = max(tools.min_size, start * FLOOR)
     size = start
     bold = any(b for _, b in parts) or (all(b is None for _, b in parts) and slot_bold(shape))
     while size >= floor and tools.height([text], width, size, bold) > height * 1.05:
@@ -296,12 +299,13 @@ def contrast(a, b):
 class Measure:
     """Measures text with check_layout's fonts and applies the deck's fonts to filled slots."""
 
-    def __init__(self, latin, accents, ink, paper):
+    def __init__(self, latin, accents, ink, paper, min_size=DEFAULT_MIN_SIZE):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from check_layout import resolve_font, text_width_emu
 
         self.resolve_font, self.text_width_emu = resolve_font, text_width_emu
         self.latin, self.accents, self.ink, self.paper = latin, accents, ink, paper
+        self.min_size = min_size
 
     @staticmethod
     def scaled(size, text):
@@ -380,7 +384,7 @@ def place_all(deck_path, placements):
         slide = deck.slides[spec["slide"] - 1]
         items = [item_fields(item) for item in spec["items"]]
         area = Area(spec["box"])
-        tools = Measure(spec["font"], spec["accents"], spec["ink"], spec["paper"])
+        tools = Measure(spec["font"], spec["accents"], spec["ink"], spec["paper"], spec.get("minSize", DEFAULT_MIN_SIZE))
         candidates = library.choose(spec["kind"], items, spec.get("centre"), area, spec["seed"], used)
         reason = "no design with these fields: give every item a detail, or none"
         for design in candidates:
@@ -395,7 +399,7 @@ def place_all(deck_path, placements):
                 break
             remove(elements)
         if reason is not None:
-            problems.append(f"Page {spec['slide']}: no {spec['kind']} design fits ({reason}); shorten the headings and details")
+            problems.append(f"Page {spec.get('page', spec['slide'])}: no {spec['kind']} design fits ({reason}); shorten the headings and details")
     if not problems:
         deck.save(deck_path)
     return problems
