@@ -251,3 +251,43 @@ def test_a_chart_says_what_it_measures(tmp_path):
     assert result.returncode == 0, result.stderr
     slide = Presentation(deck).slides[0]
     assert shape_with(slide, 'Incidents').left < shape_with(slide, 'Hours to restore').left
+
+
+def test_bangla_lists_count_in_bangla_across_columns(tmp_path):
+    result, deck = build(tmp_path, [{'flow': [{'type': 'list', 'items': items(8, 'bn')}]}])
+    assert result.returncode == 0, result.stderr
+    texts = [shape.text_frame.text for shape in Presentation(deck).slides[0].shapes if shape.has_text_frame]
+    assert [digit for digit in '১২৩৪৫৬৭৮' if digit not in texts] == []
+
+
+def test_an_outline_entry_needs_only_a_title(tmp_path):
+    build(tmp_path, [{'flow': [{'type': 'cards', 'items': items(3)}]}])
+    outline = json.loads((tmp_path / 'outline.json').read_text())
+    title = outline['slides'][0].pop('title')
+    command = ['node', str(SCRIPTS / 'compose.js'), str(tmp_path / 'outline.json'), str(tmp_path / 'x.pptx')]
+    (tmp_path / 'outline.json').write_text(json.dumps(outline))
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.returncode == 2
+    assert 'needs a "title"' in result.stderr
+    (tmp_path / 'outline.json').write_text(json.dumps({**outline, 'slides': [{'title': title}]}))
+    assert subprocess.run(command, capture_output=True, text=True).returncode == 0
+
+
+def test_different_decks_get_different_step_designs(tmp_path):
+    shapes = set()
+    for i, title in enumerate(['Survey plan', 'Phishing drill', 'Archive work', 'Solar grid', 'Fish market', 'Data service']):
+        folder = tmp_path / str(i)
+        folder.mkdir()
+        result, deck = build(folder, [{'title': title, 'flow': [{'type': 'steps', 'items': items(4)}]}])
+        assert result.returncode == 0, result.stderr
+        shapes.add(len(Presentation(deck).slides[0].shapes))
+    assert len(shapes) > 1
+
+
+def test_an_unknown_theme_family_is_replaced_and_reported(tmp_path):
+    build(tmp_path, [{'flow': [{'type': 'cards', 'items': items(3)}]}])
+    outline = json.loads((tmp_path / 'outline.json').read_text())
+    (tmp_path / 'outline.json').write_text(json.dumps({**outline, 'themeFamily': 'heritage'}))
+    result = subprocess.run(['node', str(SCRIPTS / 'compose.js'), str(tmp_path / 'outline.json'), str(tmp_path / 'x.pptx')], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert 'themeFamily "heritage" is not one of' in result.stdout

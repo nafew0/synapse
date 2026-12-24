@@ -26,10 +26,10 @@ const SAFETY = 1.04;
 /** How far a block may grow past its text to use spare height; more than this looks empty. */
 const GROW = 1.15;
 
-const bangla = /[ঀ-৿]/;
+const bangla = /[\u0980-\u09FF]/;
 const banglaFont = 'Nikosh';
 const banglaScale = 1.1;
-const numeric = /^[\s৳$€£+\-−~≈]*[\d০-৯][\d০-৯.,\s]*(%|[a-zA-Zঀ-৿/.]{0,9})$/;
+const numeric = /^[\s৳$€£+\-−~≈]*[\d\u09E6-\u09EF][\d\u09E6-\u09EF.,\s]*(%|[a-zA-Z\u0980-\u09FF/.]{0,9})$/;
 const link = /@|https?:|www\.|\.[a-z]{2,}\//i;
 
 const clamp = (value, low, high) => Math.round(Math.min(high, Math.max(low, value)));
@@ -138,6 +138,8 @@ function readItems(block, low, high, name = block.type) {
 }
 
 const sum = (values) => values.reduce((a, b) => a + b, 0);
+/** The item's number, in the digits its own text uses. */
+const numeral = (number, item) => (bangla.test(`${item.head ?? ''}${item.detail ?? ''}`) ? String(number).replace(/\d/g, (digit) => '০১২৩৪৫৬৭৮৯'[digit]) : String(number));
 const spread = (total, count, gap) => (total - gap * (count - 1)) / count;
 
 /** One arrangement: its natural height, how tall it may grow, and how to draw it. */
@@ -212,7 +214,7 @@ function rowStack(name, ruler, items, width, t, { boxed, mark, joined, lead, hig
       if (boxed) out.push({ type: 'card', box: [x, top, w, row], color: i + 1 === highlight ? 'dark' : 'surface' });
       else if (!joined && i) out.push({ type: 'rule', box: [x, top, w, 0], color: 'rule' });
       if (lead && item.label) out.push({ type: 'text', role: 'label', text: item.label, size: sizes.heading, color: 'primary', align: 'right', box: [x + side, top, leadW, row] });
-      if (dot) out.push({ type: 'dot', box: [dotX, top + (row - dot) / 2, dot, dot], ...(lead ? {} : { text: String(counted + i + 1) }), size: sizes.detail });
+      if (dot) out.push({ type: 'dot', box: [dotX, top + (row - dot) / 2, dot, dot], ...(lead ? {} : { text: numeral(counted + i + 1, item) }), size: sizes.detail });
       const { head, detail } = measured[i];
       if (split) {
         out.push({ type: 'text', role: 'subhead', face: 'title', text: item.head, size: sizes.heading, box: [x + textX, top, headW, row] });
@@ -231,13 +233,12 @@ function rowStack(name, ruler, items, width, t, { boxed, mark, joined, lead, hig
 function twoStacks(name, ruler, items, width, t, options) {
   const half = Math.ceil(items.length / 2);
   const w = spread(width, 2, COLUMN_GAP);
-  const parts = [items.slice(0, half), items.slice(half)].map((part) => rowStack(name, ruler, part, w, t, options));
+  const parts = [items.slice(0, half), items.slice(half)].map((part, i) => rowStack(name, ruler, part, w, t, { ...options, start: (options.start ?? 0) + i * half }));
   const rowH = parts[0].h / half;
   const need = Math.max(rowH, parts[1].h / (items.length - half)) * half;
   return option(name, need, (x, y, _w, h) => parts.flatMap((part, i) => {
     const count = i ? items.length - half : half;
-    return part.draw(x + i * (w + COLUMN_GAP), y, w, (h / half) * count)
-      .map((element) => (element.type === 'dot' && element.text && i ? { ...element, text: String(Number(element.text) + half) } : element));
+    return part.draw(x + i * (w + COLUMN_GAP), y, w, (h / half) * count);
   }), { pref: options.pref, max: need * 1.3 });
 }
 
@@ -284,7 +285,7 @@ const blocks = {
     const items = readItems(block, 1, 4);
     if (items.some((item) => !item.head)) fail('Each metrics item is ["Value", "What it measures"].');
     if (items.length === 1) return [heroMetric(ruler, items[0], width, t)];
-    const options = [metricCards('metric-row', ruler, items, items.length, width, t, block.highlight, 0)];
+    const options = [metricCards('metric-row', ruler, items, items.length, width, t, block.highlight, spread(width, items.length, GUTTER) < 2.2 ? -0.3 : 0)];
     if (width < 8) options.push(metricCards('metric-stack', ruler, items, 1, width, t, block.highlight, -0.05));
     return options;
   },
@@ -341,7 +342,7 @@ const blocks = {
   image: (block) => [stretchy(block, 2, 2)],
   infographic: (block, _ruler, width) => {
     if (width < 8) fail('An infographic needs the full page width: put it on a page without columns.');
-    return [stretchy(nativeKinds[block.kind] ? { ...block, minSize: 11 } : block, 4, 4)];
+    return [stretchy(nativeKinds[block.kind] ? { ...block, minSize: 12, tolerance: 1.5 } : block, 4, 4)];
   },
 };
 
