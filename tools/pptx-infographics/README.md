@@ -88,3 +88,39 @@ and work through its grid:
 
 The kinds and their keys live in `kinds.py`. Change them there before sorting starts: renaming
 a kind after slides carry it means relabelling those slides.
+
+## 4. Curate what ships (Finder)
+
+```bash
+# render the folder (LibreOffice needed, so in the image; packs mounted at their own paths)
+docker run --rm --network none -v "$PWD/../..":/r:ro -v "$OUT":/data -v "$A":"$A":ro -v "$B":"$B":ro \
+  --entrypoint python3 bangla-skill-test:latest -I /r/tools/pptx-infographics/curate.py export /data/curate /data/catalogue.jsonl
+```
+
+`$OUT/curate/` then holds:
+
+| Folder | Holds |
+|---|---|
+| `designs/kept/<kind>/<N items>/` | the designs the skill ships now, filled with sample text |
+| `designs/candidates/<kind>/<N items>/` | designs that passed the checks but are not shipped |
+| `themes/<Theme>/` | one picture per layout of each theme |
+
+To change what ships, edit the folder in Finder:
+- **Drop a design:** delete its picture from `kept/`.
+- **Add a design:** move its picture from `candidates/` into a kind folder in `kept/`. The kind
+  folder decides its kind.
+- **Add any slide from the packs:** copy it from `designs/all/<pack - deck>/` into a kind folder in
+  `kept/`. These pictures show the slide as it is in the pack; `apply` prepares it and reports it
+  if it cannot. `python3 curate.py all CURATE CATALOGUE` recreates `all/` on its own.
+- **Drop a layout:** delete its picture.
+- **Drop a theme:** delete the theme's whole folder.
+
+Then rebuild:
+
+```bash
+uv run --no-project --python 3.12 --with python-pptx --with lxml python -I curate.py apply "$OUT/curate" "$OUT/catalogue.jsonl"
+```
+
+This rewrites `picks-v1.json`, the theme JSON files and `../pptx-themes/config.json`, and rebuilds
+`skill/pptx/infographics` and the theme masters. It also prints the changes and any gaps: a kind
+and item count with fewer than 2 designs, or a theme with no cover or content layout.

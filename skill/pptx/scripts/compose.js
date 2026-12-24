@@ -1,0 +1,502 @@
+/**
+ * Compose editable pages from an outline and separately authored page specs.
+ * node compose.js outline.json draft.pptx [page-number]
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const PptxGenJS = require('pptxgenjs');
+const families = require('./overview-themes.json');
+const palettes = require('./palettes.json');
+const infographics = require('../infographics/manifest.json');
+
+/** Item counts each infographic kind has designs for. */
+const infographicCounts = infographics.reduce((counts, design) => {
+  (counts[design.kind] ??= new Set()).add(design.items);
+  return counts;
+}, {});
+const { addBars } = require('./overview-chart');
+
+const WIDTH = 40 / 3;
+const HEIGHT = 7.5;
+
+const roleStyles = {
+  hero: { fontSize: 88, bold: true },
+  display: { fontSize: 48, bold: true },
+  title: { fontSize: 34, bold: true },
+  subhead: { fontSize: 22, bold: true },
+  body: { fontSize: 17 },
+  label: { fontSize: 14, bold: true },
+  metric: { fontSize: 46, bold: true },
+  caption: { fontSize: 11 },
+};
+const titleRoles = new Set(['hero', 'display', 'title']);
+const largeRoles = new Set(['hero', 'display', 'title', 'metric', 'subhead']);
+const cardRoles = { label: { fontSize: 12, bold: true }, heading: { fontSize: 20, bold: true }, body: { fontSize: 15 } };
+
+/** Fonts a deck style may name: each is on Windows and macOS Office and has a metric-compatible
+ *  stand-in in the sandbox (Liberation, Carlito, Caladea, Gelasio, Selawik), so renders match. */
+const styleFonts = new Set(['Arial', 'Calibri', 'Cambria', 'Georgia', 'Segoe UI', 'Times New Roman']);
+const styleColors = ['dark', 'paper', 'ink', 'muted', 'primary', 'secondary', 'accent', 'rule', 'surface', 'border'];
+
+/** Bangla policy (kb/decisions/bangla-nikosh-font-policy.md): new Bangla text is set in Nikosh.
+ *  Nikosh draws smaller than Latin faces at the same size, so Bangla runs are set 10% larger. */
+const bangla = /[ঀ-৿]/;
+const banglaFont = 'Nikosh';
+const banglaScale = 1.1;
+
+const unresolvedCopy = /\[\s*(?:insert|add|confirm|verify)\b|\b(?:photo|image) pending\b/i;
+
+function readJson(file) {
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+function textValue(value) {
+  if (typeof value !== 'string' || !value.trim() || unresolvedCopy.test(value)) {
+    throw new Error('Use non-empty, resolved text.');
+  }
+  return value;
+}
+
+function bounds(value, flat = false) {
+  if (!Array.isArray(value) || value.length !== 4 || value.some((n) => !Number.isFinite(n))) {
+    throw new Error('Give box as [x, y, width, height] in inches.');
+  }
+  const [x, y, w, h] = value;
+  if (x < 0 || y < 0 || w < 0 || h < 0 || (!flat && (!w || !h)) ||
+      (!w && !h) || x + w > WIDTH + 0.001 || y + h > HEIGHT + 0.001) {
+    throw new Error(`Box [${value}] goes outside the 13.33 × 7.5 slide or has no size.`);
+  }
+  return { x, y, w, h };
+}
+
+function luminance(rgb) {
+  const channels = rgb.match(/../g).map((hex) => parseInt(hex, 16) / 255);
+  const [r, g, b] = channels.map((c) => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(a, b) {
+  const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+  return (high + 0.05) / (low + 0.05);
+}
+
+const hex = /^[0-9A-Fa-f]{6}$/;
+
+/**
+ * The deck's look: the theme family, overridden by the outline's optional `style` block where
+ * that block is valid. A colour set that fails a contrast check is dropped as a whole, so a
+ * deck never ships a palette nobody can read; `notes` says what was dropped and why.
+ */
+function resolveTheme(family, style, pack) {
+  const colors = { ...family.colors, ...family.surfaces, white: 'FFFFFF' };
+  colors.surface ??= 'FFFFFF';
+  colors.border ??= colors.rule;
+  const theme = { colors, titleFont: family.titleFont, bodyFont: 'Arial', radius: 0.12, border: true, custom: false, notes: [] };
+  if (pack) {
+    Object.assign(colors, pack.colors, { panel: pack.colors.dark, wash: pack.colors.surface, table: pack.colors.surface, chart: pack.colors.paper });
+    theme.titleFont = pack.titleFont;
+    theme.bodyFont = pack.bodyFont;
+    theme.radius = pack.shape?.radius ?? theme.radius;
+    theme.border = pack.shape?.border ?? theme.border;
+    theme.shadow = pack.shape?.shadow ?? false;
+  }
+  if (style === undefined) return theme;
+  if (!style || typeof style !== 'object') {
+    theme.notes.push('style must be an object; using the palette.');
+    return theme;
+  }
+
+  const given = style.colors ?? {};
+  const bad = Object.entries(given).filter(([name, value]) => !styleColors.includes(name) || !hex.test(String(value)));
+  bad.forEach(([name]) => theme.notes.push(`style colour "${name}" ignored: use one of ${styleColors.join(', ')} as RRGGBB.`));
+  const candidate = { ...colors, ...Object.fromEntries(Object.entries(given).filter(([name]) => !bad.some(([b]) => b === name))) };
+  const checks = [
+    ['ink on paper', candidate.ink, candidate.paper, 4.5],
+    ['ink on surface', candidate.ink, candidate.surface, 4.5],
+    ['white on dark', candidate.white, candidate.dark, 4.5],
+    ['muted on paper', candidate.muted, candidate.paper, 3],
+    ['primary on paper', candidate.primary, candidate.paper, 3],
+  ].filter(([, fg, bg, min]) => contrast(fg, bg) < min);
+  if (checks.length) {
+    theme.notes.push(`style colours not used (${checks.map(([what]) => what).join(', ')} too low in contrast); using the palette's.`);
+  } else if (Object.keys(given).length > bad.length) {
+    Object.assign(colors, candidate);
+    theme.custom = true;
+  }
+
+  for (const key of ['titleFont', 'bodyFont']) {
+    if (style[key] === undefined) continue;
+    if (styleFonts.has(style[key])) {
+      theme[key] = style[key];
+      theme.custom = true;
+    } else {
+      theme.notes.push(`style ${key} "${style[key]}" ignored: use one of ${[...styleFonts].join(', ')}.`);
+    }
+  }
+  if (style.cardRadius !== undefined) {
+    if (Number.isFinite(style.cardRadius) && style.cardRadius >= 0 && style.cardRadius <= 0.3) theme.radius = style.cardRadius;
+    else theme.notes.push('style cardRadius ignored: give inches from 0 to 0.3.');
+  }
+  if (theme.custom && style.colors?.border) theme.border = true;
+  if (style.cardBorder !== undefined) theme.border = style.cardBorder === true;
+  return theme;
+}
+
+/** Size, weight, face and language for a run of text, with the Bangla font policy applied. */
+/** FNV-1a over the deck's titles: different decks spread across the catalogue, the same deck keeps its pack. */
+function topicHash(outline) {
+  const text = outline.slides.map((slide) => String(slide.title ?? '')).join('|');
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0;
+  return hash;
+}
+
+/** The palette pack: the one the outline names, else one picked from the deck's titles. */
+function choosePalette(outline) {
+  const names = Object.keys(palettes);
+  if (typeof outline.palette === 'string' && Object.hasOwn(palettes, outline.palette)) {
+    return { name: outline.palette, how: 'chosen', note: null };
+  }
+  const name = names[topicHash(outline) % names.length];
+  const note = outline.palette === undefined ? null : `palette "${outline.palette}" is not in the catalogue; picked "${name}" from the topic.`;
+  return { name, how: 'picked from the topic', note };
+}
+
+function runStyle(base, face, value) {
+  if (!bangla.test(value)) return { ...base, fontFace: face };
+  return { ...base, fontFace: banglaFont, fontSize: Math.round(base.fontSize * banglaScale), lang: 'bn-BD' };
+}
+
+function mix(a, b, t) {
+  const channel = (hex, i) => parseInt(hex.slice(i, i + 2), 16);
+  return [0, 2, 4].map((i) => Math.round(channel(a, i) * (1 - t) + channel(b, i) * t).toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+
+/** A colour deep enough that white text on it reads (3:1, the large-text minimum). */
+function deepen(color, toward) {
+  let result = color;
+  for (let t = 0.1; contrast('FFFFFF', result) < 3 && t <= 1; t += 0.1) result = mix(color, toward, t);
+  return result;
+}
+
+/** Six theme accents drawn from the palette, for infographics that colour each item from accent1–6. */
+function accentRamp(colors) {
+  const { primary, accent, secondary, dark, ink } = colors;
+  return [primary, accent, mix(primary, dark, 0.4), mix(primary, secondary, 0.35), mix(accent, dark, 0.3), mix(secondary, dark, 0.45)]
+    .map((color) => deepen(color, ink));
+}
+
+function renderPage(deck, slide, page, theme, base, frame) {
+  const { colors } = theme;
+  const color = (name) => {
+    if (!Object.hasOwn(colors, name)) throw new Error(`Unknown theme color "${name}".`);
+    return colors[name];
+  };
+  const background = page.background ?? 'paper';
+  const onDark = background === 'dark' || background === 'panel';
+  slide.background = { color: color(background) };
+  const panels = [];
+
+  function readableColor(preferredName, role, box) {
+    const x = box.x + box.w / 2;
+    const y = box.y + box.h / 2;
+    const panel = panels.findLast((fill) => x >= fill.x && x <= fill.x + fill.w &&
+      y >= fill.y && y <= fill.y + fill.h);
+    const baseColor = panel?.color ?? color(background);
+    const minimum = largeRoles.has(role) ? 3 : 4.5;
+    const fallbackName = role === 'hero' ? 'primary' : (contrast(colors.white, baseColor) > contrast(colors.ink, baseColor) ? 'white' : 'ink');
+    const preferred = color(preferredName ?? fallbackName);
+    if (contrast(preferred, baseColor) >= minimum) return preferred;
+    for (const name of role === 'hero' || role === 'metric' || role === 'label' ? ['primary', 'accent'] : []) {
+      if (contrast(colors[name], baseColor) >= minimum) return colors[name];
+    }
+    return contrast(colors.white, baseColor) >= contrast(colors.ink, baseColor) ? colors.white : colors.ink;
+  }
+
+  function text(data) {
+    const role = data.role ?? 'body';
+    if (!Object.hasOwn(roleStyles, role)) throw new Error(`Unknown text role "${role}".`);
+    if (data.align && !['left', 'center', 'right'].includes(data.align)) {
+      throw new Error(`Unknown text alignment "${data.align}".`);
+    }
+    const box = bounds(data.box);
+    const value = textValue(data.text);
+    slide.addText(value, {
+      ...box, ...runStyle(roleStyles[role], titleRoles.has(role) ? theme.titleFont : theme.bodyFont, value),
+      color: readableColor(data.color, role, box),
+      align: data.align ?? 'left', margin: 0, valign: 'mid',
+    });
+  }
+
+  /** A filled card, rounded and outlined per the deck style, with optional label, heading and
+   *  body set inside it as one editable text box. */
+  function infographic(data) {
+    if (onDark) throw new Error('Infographics are drawn for light backgrounds: use "paper" on this page.');
+    const counts = infographicCounts[data.kind];
+    if (!counts) throw new Error(`Unknown infographic kind "${data.kind}"; use one of ${Object.keys(infographicCounts).join(', ')}.`);
+    if (!Array.isArray(data.items) || !counts.has(data.items.length)) {
+      throw new Error(`A ${data.kind} takes ${[...counts].sort((a, b) => a - b).join(', ')} items.`);
+    }
+    const items = data.items.map((item) => {
+      const [head, body] = Array.isArray(item) ? item : [item?.head, item?.body];
+      return body === undefined || body === '' ? [textValue(head)] : [textValue(head), textValue(body)];
+    });
+    const box = bounds(data.box);
+    if (box.w < 8 || box.h < 4) throw new Error('Give an infographic a box of at least 8 x 4 inches.');
+    frame.placements.push({
+      slide: frame.slideIndex, box: [box.x, box.y, box.w, box.h], kind: data.kind, items,
+      ...(data.centre ? { centre: textValue(data.centre) } : {}),
+      seed: `${frame.deckTitle}:${frame.number}`, font: theme.bodyFont,
+      accents: theme.accents, ink: colors.ink, paper: colors.paper,
+    });
+  }
+
+  function table(data) {
+    const box = bounds(data.box);
+    const header = data.header;
+    const rows = data.rows;
+    if (!Array.isArray(header) || !header.length || !Array.isArray(rows) || !rows.length || rows.length > 8 ||
+        rows.some((row) => !Array.isArray(row) || row.length !== header.length)) {
+      throw new Error('A table needs a header and 1–8 rows, each with one cell per header column.');
+    }
+    const cell = (value, head) => {
+      const text = textValue(String(value));
+      const base = head ? { fontSize: 14, bold: true } : { fontSize: 14 };
+      const { fontFace, fontSize, bold, lang } = runStyle(base, theme.bodyFont, text);
+      return {
+        text,
+        options: {
+          fontFace, fontSize, bold, ...(lang ? { lang } : {}),
+          color: head ? colors.white : colors.ink, fill: { color: head ? colors.primary : (colors.paper) },
+          border: [{ type: 'none' }, { type: 'none' }, { type: 'solid', color: colors.rule, pt: 1 }, { type: 'none' }],
+          margin: [4, 8, 4, 8], valign: 'middle',
+        },
+      };
+    };
+    slide.addTable([header.map((value) => cell(value, true)), ...rows.map((row) => row.map((value) => cell(value, false)))], {
+      x: box.x, y: box.y, w: box.w, colW: header.map(() => box.w / header.length), rowH: Math.min(0.5, box.h / (rows.length + 1)),
+    });
+  }
+
+  function line(data) {
+    const box = bounds(data.box);
+    const labels = data.labels;
+    const series = data.series;
+    if (!Array.isArray(labels) || labels.length < 3 || labels.length > 16 || !Array.isArray(series) || !series.length || series.length > 3 ||
+        series.some((one) => !Array.isArray(one.values) || one.values.length !== labels.length || one.values.some((v) => !Number.isFinite(v)))) {
+      throw new Error('A line chart needs 3–16 labels and 1–3 series, each with one number per label.');
+    }
+    const words = `${labels.join(' ')} ${series.map((one) => one.name).join(' ')}`;
+    const fontFace = bangla.test(words) ? banglaFont : theme.bodyFont;
+    slide.addChart(deck.ChartType.line, series.map((one) => ({ name: textValue(one.name), labels: labels.map(String), values: one.values })), {
+      x: box.x, y: box.y, w: box.w, h: box.h, lineSize: 3, lineDataSymbol: 'circle', lineDataSymbolSize: 7,
+      chartColors: [colors.primary, theme.accents[1], colors.muted].slice(0, series.length),
+      catAxisLabelFontFace: fontFace, catAxisLabelFontSize: 13, catAxisLabelColor: colors.ink,
+      valAxisLabelFontFace: fontFace, valAxisLabelFontSize: 12, valAxisLabelColor: colors.muted,
+      valGridLine: { color: colors.rule, size: 0.5 }, catGridLine: { style: 'none' },
+      showLegend: series.length > 1, legendPos: 'b', legendFontFace: fontFace, legendFontSize: 12, showTitle: false,
+    });
+  }
+
+  function card(data) {
+    const box = bounds(data.box);
+    const fill = color(data.color ?? 'surface');
+    panels.push({ ...box, color: fill });
+    slide.addShape(theme.radius > 0 ? deck.ShapeType.roundRect : deck.ShapeType.rect, {
+      ...box, fill: { color: fill },
+      line: theme.border && data.border !== false ? { color: colors.border, width: 1 } : { transparency: 100 },
+      ...(theme.radius > 0 ? { rectRadius: theme.radius } : {}),
+      ...(theme.shadow && data.shadow !== false ? { shadow: { type: 'outer', color: '000000', opacity: 0.14, blur: 8, offset: 2, angle: 90 } } : {}),
+    });
+    const parts = ['label', 'heading', 'body'].filter((part) => data[part] !== undefined);
+    if (!parts.length) return;
+    const pad = Math.min(0.25, box.w / 6, box.h / 6);
+    const inner = { x: box.x + pad, y: box.y + pad, w: box.w - 2 * pad, h: box.h - 2 * pad };
+    const runs = parts.map((part, i) => {
+      const value = textValue(data[part]);
+      const role = part === 'heading' ? 'subhead' : part;
+      return {
+        text: value,
+        options: {
+          ...runStyle(cardRoles[part], part === 'heading' ? theme.titleFont : theme.bodyFont, value),
+          color: readableColor(part === 'label' ? 'primary' : undefined, role, box),
+          breakLine: i < parts.length - 1, paraSpaceAfter: i < parts.length - 1 ? 6 : 0,
+        },
+      };
+    });
+    slide.addText(runs, { ...inner, margin: 0, valign: 'top', align: data.align ?? 'left' });
+  }
+
+  function photo(data) {
+    const box = bounds(data.box);
+    if (!(data.width > 0 && data.height > 0)) throw new Error('Give the photo width and height in pixels.');
+    const file = path.resolve(base, data.path);
+    fs.accessSync(file, fs.constants.R_OK);
+    slide.addImage({
+      path: file, x: box.x, y: box.y, w: box.w, h: box.w * data.height / data.width,
+      sizing: { type: 'cover', w: box.w, h: box.h }, altText: textValue(data.alt),
+    });
+  }
+
+  for (const [i, item] of page.elements.entries()) {
+    try {
+      switch (item.type) {
+        case 'text':
+          text(item);
+          break;
+        case 'rect': {
+          const fill = { ...bounds(item.box), color: color(item.color) };
+          panels.push(fill);
+          slide.addShape(deck.ShapeType.rect, {
+            x: fill.x, y: fill.y, w: fill.w, h: fill.h,
+            fill: { color: fill.color }, line: { transparency: 100 },
+          });
+          break;
+        }
+        case 'card':
+          card(item);
+          break;
+        case 'infographic':
+          infographic(item);
+          break;
+        case 'table':
+          table(item);
+          break;
+        case 'line':
+          line(item);
+          break;
+        case 'rule':
+          slide.addShape(deck.ShapeType.line, {
+            ...bounds(item.box, true), line: { color: color(item.color ?? 'rule'), width: 1 },
+          });
+          break;
+        case 'image':
+          photo(item);
+          break;
+        case 'bars': {
+          bounds(item.box);
+          const series = textValue(item.series);
+          const labels = Array.isArray(item.items) ? item.items.map(({ label }) => String(label)).join(' ') : '';
+          const fontFace = bangla.test(`${series} ${labels}`) ? banglaFont : theme.bodyFont;
+          addBars(deck, slide, { items: item.items, series, box: item.box, theme: colors, fontFace });
+          break;
+        }
+        default:
+          throw new Error(`Unknown element type "${item.type}".`);
+      }
+    } catch (error) {
+      throw new Error(`Element ${i + 1}: ${error.message}`, { cause: error });
+    }
+  }
+
+  // Titles and source lines have one editable implementation across compositions.
+  text({ ...page.heading, text: page.title, role: page.heading.role ?? 'title' });
+  const footerColor = onDark ? 'secondary' : 'muted';
+  if (page.source) {
+    text({ text: page.source, box: [0.65, 7.07, 11.3, 0.27], role: 'caption', color: footerColor });
+  }
+  if (frame.pageNumber) {
+    text({ text: String(frame.pageNumber), box: [12.08, 7.07, 0.6, 0.27], role: 'caption', color: footerColor, align: 'right' });
+  }
+  const urls = [...new Set([...(page.urls ?? []), ...page.elements.filter((e) => e.type === 'image').map((e) => e.url)].filter(Boolean))];
+  const notes = [page.notes, urls.length && `Sources:\n${urls.join('\n')}`].filter(Boolean);
+  slide.addNotes(notes.join('\n\n'));
+}
+
+/**
+ * Writes the deck with the palette as its theme colours, so infographics and anything else that
+ * uses theme colours follow the palette, and a user can restyle the deck in PowerPoint. pptxgenjs
+ * cannot write theme colours, and its theme sends Bangla to Vrinda, a Windows font, wherever a run
+ * names no complex-script face; both are set here.
+ */
+async function writeWithTheme(deck, output, theme) {
+  const { colors, accents } = theme;
+  const slot = (name, color) => `<a:${name}><a:srgbClr val="${color}"/></a:${name}>`;
+  const scheme = '<a:clrScheme name="Synapse">' +
+    slot('dk1', colors.ink) + slot('lt1', colors.paper) + slot('dk2', colors.dark) + slot('lt2', colors.surface) +
+    accents.map((color, i) => slot(`accent${i + 1}`, color)).join('') +
+    slot('hlink', colors.primary) + slot('folHlink', colors.muted) + '</a:clrScheme>';
+  const JSZip = require(require.resolve('jszip', { paths: [path.dirname(require.resolve('pptxgenjs'))] }));
+  const zip = await JSZip.loadAsync(await deck.write({ outputType: 'nodebuffer' }));
+  for (const name of Object.keys(zip.files).filter((file) => /^ppt\/theme\/theme\d+\.xml$/.test(file))) {
+    const xml = await zip.file(name).async('string');
+    zip.file(name, xml
+      .replace(/<a:clrScheme [\s\S]*?<\/a:clrScheme>/, scheme)
+      .replace(/(<a:font script="Beng" typeface=")[^"]*"/g, `$1${banglaFont}"`));
+  }
+  fs.writeFileSync(output, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
+}
+
+/** Hands the pages' infographics to infographic.py; on failure the deck is removed and the reasons thrown. */
+function placeInfographics(output, placements) {
+  if (!placements.length) return;
+  const list = `${output}.infographics.json`;
+  fs.writeFileSync(list, JSON.stringify(placements));
+  const result = spawnSync('python3', [path.join(__dirname, 'infographic.py'), output, list], { encoding: 'utf8' });
+  fs.rmSync(list, { force: true });
+  if (result.status === 0) return;
+  fs.rmSync(output, { force: true });
+  throw new Error((result.stdout + result.stderr).trim() || 'Infographics could not be placed.');
+}
+
+async function main() {
+  const [, , outlinePath, output, pageNumber] = process.argv;
+  if (!outlinePath || !output) throw new Error('Usage: node compose.js outline.json draft.pptx [page-number]');
+  const base = path.dirname(path.resolve(outlinePath));
+  const outline = readJson(outlinePath);
+  if (!Object.hasOwn(families, outline.themeFamily)) throw new Error('Choose a supported themeFamily.');
+  if (!Array.isArray(outline.slides) || !outline.slides.length) throw new Error('Outline needs at least one slide.');
+  const palette = choosePalette(outline);
+  const theme = resolveTheme(families[outline.themeFamily], outline.style, palettes[palette.name]);
+  if (palette.note) theme.notes.unshift(palette.note);
+  theme.accents = accentRamp(theme.colors);
+  const numbered = outline.pageNumbers !== false;
+  const selected = pageNumber === undefined ? null : Number(pageNumber);
+  if (selected !== null && (!Number.isInteger(selected) || selected < 1 || selected > outline.slides.length)) {
+    throw new Error('Use a page number in the outline.');
+  }
+
+  const deck = new PptxGenJS();
+  deck.layout = 'LAYOUT_WIDE';
+  deck.title = textValue(outline.slides[0].title);
+  deck.subject = `Synapse composition: ${outline.themeFamily}, palette ${palette.name}`;
+  deck.author = deck.company = 'Synapse';
+  deck.theme = { headFontFace: theme.titleFont, bodyFontFace: theme.bodyFont };
+  const placements = [];
+  let slideIndex = 0;
+
+  for (const [index, entry] of outline.slides.entries()) {
+    const number = index + 1;
+    if (selected !== null && number !== selected) continue;
+    const file = `pages/${String(number).padStart(2, '0')}.json`;
+    try {
+      textValue(entry.title);
+      textValue(entry.purpose);
+      textValue(entry.focus);
+      const page = readJson(path.join(base, file));
+      if (page.title !== entry.title) throw new Error('Title differs from the outline.');
+      if (!page.heading || !Array.isArray(page.elements) || !page.elements.length) {
+        throw new Error('Give the page a heading box and at least one content element.');
+      }
+      const last = number === outline.slides.length;
+      const pageNumber = numbered && number > 1 && !last ? number : null;
+      slideIndex += 1;
+      renderPage(deck, deck.addSlide(), page, theme, base, {
+        pageNumber, placements, slideIndex, number, deckTitle: outline.slides[0].title,
+      });
+    } catch (error) {
+      throw new Error(`Page ${number} (${file}): ${error.message}`, { cause: error });
+    }
+  }
+  await writeWithTheme(deck, output, theme);
+  placeInfographics(output, placements);
+  const look = `${outline.themeFamily}, palette ${palette.name} (${palette.how})${theme.custom ? ' with the deck\'s own style' : ''}`;
+  console.log(`Composed ${selected === null ? outline.slides.length : 1} slide(s) with ${look}.`);
+  theme.notes.forEach((note) => console.log(`note: ${note}`));
+}
+
+main().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 2;
+});

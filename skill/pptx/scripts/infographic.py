@@ -5,13 +5,21 @@ manifest.json describing each design: kind, item count, slot roles and bounding 
 shapes are named "slot:item<N>.<role>" (head, body, text, number, value, date) or
 "slot:centre". Colours are theme slots, so a design takes the deck's theme.
 
-deck.py calls choose() for the candidates and place() for each until one fits.
+compose.js writes the deck, then runs this file with the infographics its pages asked for:
+
+    python3 infographic.py deck.pptx placements.json
+
+Each placement names the slide, the box in inches, the kind, the items and the fonts. The first
+design of that kind and item count that fits the box and the text is copied in, preferring
+designs this deck has not used yet; when none fits, the deck is left unchanged, one line per
+problem is printed, and the exit code is 2.
 """
 
 import copy
 import hashlib
 import json
 import re
+import sys
 from pathlib import Path
 
 from lxml import etree
@@ -28,6 +36,7 @@ SCALED = {
 LEVELS = {f"lvl{n}pPr" for n in range(1, 10)} | {"pPr"}
 SLOT = re.compile(r"^slot:(?:item(\d+)\.(\w+)|(centre))$")
 MAX_GROWTH = 1.25
+SHAPE_TOLERANCE = 0.5
 FLOOR = 0.55
 """How much wider a slot may grow when one word does not fit, e.g. a long Bangla heading."""
 WIDEN = 1.3
@@ -46,7 +55,7 @@ class Library:
             counts.setdefault(design["kind"], set()).add(design["items"])
         return {kind: sorted(numbers) for kind, numbers in sorted(counts.items())}
 
-    def choose(self, kind, items, centre, area, seed, used, pinned=None):
+    def choose(self, kind, items, centre, area, seed, used, pinned=None, empty_heads=False):
         """Designs that fit the content, best first: right count and fields, then shape, then a seeded order."""
         fields = {field for item in items for field in item if item.get(field)}
         if pinned:
@@ -62,6 +71,8 @@ class Library:
                 continue
             if "value" in roles and "value" not in fields:
                 continue
+            if "head" in roles and "head" not in fields and not empty_heads:
+                continue
             if "date" in roles and "date" not in fields:
                 continue
             if "centre" in roles and not centre:
@@ -69,7 +80,8 @@ class Library:
             x, y, w, h = design["bbox"]
             shape = abs((w / h) - (area.w / area.h))
             order = hashlib.sha256(f"{seed}:{design['id']}".encode()).hexdigest()
-            matches.append((round(shape, 1), order, design))
+            # Shapes within SHAPE_TOLERANCE fit about as well once scaled, so the seed decides among them.
+            matches.append((0 if shape <= SHAPE_TOLERANCE else round(shape, 1), order, design))
         return [design for _, _, design in sorted(matches, key=lambda m: (m[0], m[1]))]
 
     def elements(self, design):
@@ -260,3 +272,144 @@ def remove(elements):
 
 def seed_for(title, number):
     return f"{title}:{number}"
+
+
+BANGLA = re.compile(r"[\u0980-\u09F1\u09F4-\u09FF]")
+BANGLA_FONT = "Nikosh"
+BANGLA_SCALE = 1.1
+MIN_SCALE = 0.8
+
+
+def luminance(color):
+    def channel(value):
+        value /= 255
+        return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+    r, g, b = (int(color[i:i + 2], 16) for i in (0, 2, 4))
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+
+
+def contrast(a, b):
+    low, high = sorted((luminance(a), luminance(b)))
+    return (high + 0.05) / (low + 0.05)
+
+
+class Measure:
+    """Measures text with check_layout's fonts and applies the deck's fonts to filled slots."""
+
+    def __init__(self, latin, accents, ink, paper):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from check_layout import resolve_font, text_width_emu
+
+        self.resolve_font, self.text_width_emu = resolve_font, text_width_emu
+        self.latin, self.accents, self.ink, self.paper = latin, accents, ink, paper
+
+    @staticmethod
+    def scaled(size, text):
+        return size * BANGLA_SCALE if BANGLA.search(text) else size
+
+    def lines(self, text, width, size, bold):
+        count, current = 1, 0
+        for word in text.split():
+            bangla = bool(BANGLA.search(word))
+            font = self.resolve_font(BANGLA_FONT if bangla else self.latin, bold, False)
+            word_width = self.text_width_emu(word + " ", font, size * BANGLA_SCALE if bangla else size)
+            if word_width > width * 1.08:
+                return 10_000
+            if current and current + word_width > width:
+                count, current = count + 1, word_width
+            else:
+                current += word_width
+        return count
+
+    def height(self, paragraphs, width, size, bold):
+        points = sum(self.lines(p, width, size, bold) * self.scaled(size, p) * (1.3 if BANGLA.search(p) else 1.2) for p in paragraphs)
+        return Pt(points + (len(paragraphs) - 1) * size * 0.4)
+
+    def fonts(self, rpr, text):
+        for tag in ("a:latin", "a:ea", "a:cs"):
+            for old in rpr.findall(qn(tag)):
+                rpr.remove(old)
+        bangla = bool(BANGLA.search(text))
+        face = BANGLA_FONT if bangla else self.latin
+        anchor = None
+        for tag in ("a:ln", "a:solidFill", "a:gradFill", "a:noFill", "a:effectLst", "a:highlight", "a:uLnTx", "a:uLn", "a:uFillTx", "a:uFill"):
+            found = rpr.find(qn(tag))
+            if found is not None:
+                anchor = found
+        faces = [etree.Element(qn(tag), typeface=face) for tag in ("a:latin", "a:ea", "a:cs")]
+        for i, element in enumerate(faces):
+            if anchor is None:
+                rpr.insert(i, element)
+            else:
+                anchor.addnext(element)
+                anchor = element
+        if bangla:
+            rpr.set("lang", "bn-BD")
+        self.readable(rpr)
+
+    def readable(self, rpr):
+        """Text set in a pale theme accent is hard to read on the page: use ink instead."""
+        fill = rpr.find(qn("a:solidFill"))
+        slot = fill.find(qn("a:schemeClr")) if fill is not None else None
+        if slot is None or not slot.get("val", "").startswith("accent"):
+            return
+        color = self.accents[int(slot.get("val")[-1]) - 1]
+        if contrast(color, self.paper) < 3:
+            fill.remove(slot)
+            etree.SubElement(fill, qn("a:srgbClr"), val=self.ink)
+
+
+class Area:
+    def __init__(self, box):
+        self.x, self.y, self.w, self.h = (Inches(v) for v in box)
+
+
+def item_fields(item):
+    if isinstance(item, dict):
+        return {key: str(value) for key, value in item.items() if value not in (None, "")}
+    head, *rest = item
+    return {"head": head, **({"body": rest[0]} if rest and rest[0] else {})}
+
+
+def place_all(deck_path, placements):
+    """Place every infographic; returns the problems, empty when all were placed."""
+    deck = Presentation(deck_path)
+    library = Library()
+    used, problems = set(), []
+    for spec in placements:
+        slide = deck.slides[spec["slide"] - 1]
+        items = [item_fields(item) for item in spec["items"]]
+        area = Area(spec["box"])
+        tools = Measure(spec["font"], spec["accents"], spec["ink"], spec["paper"])
+        candidates = library.choose(spec["kind"], items, spec.get("centre"), area, spec["seed"], used)
+        reason = "no design with these fields: give every item a detail, or none"
+        for design in candidates:
+            elements, factor = place(slide, library, design, area)
+            if factor < MIN_SCALE:
+                remove(elements)
+                reason = "the box is too small: give it at least 8 x 4 inches"
+                continue
+            reason = fill_all(elements, design, items, spec.get("centre"), factor, tools)
+            if reason is None:
+                used.add(design["id"])
+                break
+            remove(elements)
+        if reason is not None:
+            problems.append(f"Page {spec['slide']}: no {spec['kind']} design fits ({reason}); shorten the headings and details")
+    if not problems:
+        deck.save(deck_path)
+    return problems
+
+
+def main(argv):
+    if len(argv) != 2:
+        print("usage: python3 infographic.py deck.pptx placements.json")
+        return 1
+    problems = place_all(argv[0], json.loads(Path(argv[1]).read_text(encoding="utf8")))
+    for problem in problems:
+        print(problem)
+    return 2 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

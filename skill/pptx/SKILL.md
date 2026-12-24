@@ -7,12 +7,90 @@ license: Proprietary. LICENSE.txt has complete terms
 
 # PPTX creation, editing, and analysis
 
+**New deck from a topic only, in English or Bangla?** Use the composition workflow immediately below. Write `/mnt/data/qa/outline.json` and `/mnt/data/qa/pages/01.json`, etc., then run **`node /mnt/data/skills/pptx/scripts/compose.js /mnt/data/qa/outline.json /mnt/data/qa/draft.pptx`**. This is the default for an organization or services overview from a short prompt. A supplied template takes precedence.
+
+## Compose and review new overview decks
+
+1. Research the brief. Choose a theme from Research Brief (`research-brief`), Technical Report (`technical-report`), or Public Guide (`public-guide`) for the layouts, and a `palette` for the look. For a short prompt, infer the audience and use roughly 6–9 slides. Give each slide one purpose and a focal element. Example `qa/outline.json`:
+   `{"themeFamily":"public-guide","palette":"<name>","slides":[{"title":"A national campus network","purpose":"Introduce the network","focus":"The institutions it connects"}]}`
+
+   **Pick the palette from the subject's own world**: its industry, materials and what its audience sees every day. With the titles covered, a deck on fisheries and one on cybersecurity should not be mistaken for each other. Each palette is a tested set of colours and fonts; name the one whose mood and subjects fit best: `harbour` (calm, maritime: ports, water, fisheries, logistics, climate); `tea-garden` (lush, grounded: agriculture, tea, rural development, food); `monsoon` (cool, reflective: environment, water management, weather, disaster risk); `jute` (warm, crafted: textiles, crafts, trade, small business, heritage industry); `laboratory` (clinical, precise: health, medicine, life sciences, research labs); `circuit` (technical, sharp: networks, software, engineering, infrastructure); `signal` (alert, decisive: cybersecurity, risk, operations, incident reports); `ledger` (sober, trustworthy: finance, budgets, audit, governance, policy); `campus` (confident, academic: universities, admissions, scholarships, alumni); `classroom` (friendly, clear: teaching, schools, workshops, training, children); `heritage` (dignified, historic: history, museums, archives, culture, commemorations); `festival` (vivid, celebratory: events, arts, music, youth programmes, launches); `solar` (energetic, optimistic: energy, renewables, sustainability, innovation funds); `civic` (public, approachable: government services, citizen guides, public health campaigns); `river` (fluid, connected: transport, supply chains, regional development, connectivity); `slate` (neutral, executive: strategy, board updates, annual reviews, consulting); `orchid` (gentle, caring: wellbeing, counselling, community care, gender programmes); `terrain` (rugged, exploratory: geology, mining, fieldwork, surveying, land use); `aurora` (modern, digital: AI, data science, startups, digital transformation); `brick` (solid, built: construction, architecture, housing, urban planning); `meadow` (fresh, hopeful: biodiversity, conservation, parks, nutrition, child health); `indigo-dye` (deep, artisanal: design, publishing, libraries, literature, language); `copper` (industrial, premium: manufacturing, telecoms hardware, exports, investment); `saffron` (bright, welcoming: tourism, hospitality, food culture, community outreach). If you name none, compose.js picks one from the deck's titles.
+
+   Only when the user gives brand colours or asks for a specific look, add `style` on top of the palette: `colors` takes RRGGBB for any of `dark`, `paper`, `ink`, `muted`, `primary`, `secondary`, `accent`, `rule`, `surface` (card fill), `border` (card outline); `titleFont`/`bodyFont` take Arial, Calibri, Cambria, Georgia, Segoe UI or Times New Roman; `cardRadius` (inches, 0–0.3) and `cardBorder` (true/false) shape the cards. Colours that fail the contrast check are dropped with a `note:` and the palette's are kept.
+
+   Use the palette with restraint: `paper` and `ink` carry most slides, `primary` marks what matters, `accent` appears in one or two places per slide, and the dark surface is for the cover, the close and at most one emphasis slide. Never give each card its own colour. Pick one motif for the deck (a hero number, a row of cards, a full dark slide) and spend the boldness there. Avoid looks that belong to no topic: cream with a serif title and terracotta, near-black with one acid-bright accent, white with corporate blue on rounded grey-shadowed cards.
+2. Write one page spec per outline entry, at `qa/pages/01.json`, `qa/pages/02.json`, and so on. Copy its title exactly and compose the page around its focal element. Choose the positions independently on every page. Alternate information patterns, such as a large metric, editorial columns, a process diagram and a chart with an adjacent takeaway. Use verified photos only when their files are available. Keep factual claims within the requested source scope.
+3. Build, inspect and revise. Run the commands below. Read **every review sheet** with `read_file`, inspect each numbered slide for hierarchy, legibility, contrast, cropping and awkward gaps, then edit the affected page files. Rebuild, rerun QA, and reopen the changed review sheets before delivery. You can build a single page by appending its one-based number to the compose command. Only publish after QA passes and the latest renders have been reviewed.
+
+### Page spec
+
+All boxes are `[x, y, width, height]` in inches, within a 13.33 × 7.5 slide. Put shapes behind text. Leave space for an optional source footer at y 7.07. Every page uses the deck's palette. Color names: `dark`, `paper`, `ink`, `muted`, `primary`, `secondary`, `accent`, `rule`, `surface`, `border`, `white`. `panel` is the dark surface; `wash`, `chart` and `table` are pale surfaces. Use dark text on pale surfaces and white or accent text on dark surfaces.
+
+```json
+{
+  "title": "A national campus network",
+  "background": "paper",
+  "heading": {"box":[0.65,0.55,12,1.15],"role":"title"},
+  "elements": [
+    {"type":"rect","box":[0.65,2.1,6.25,3.3],"color":"dark"},
+    {"type":"text","box":[0.95,2.4,5.5,1],"role":"metric","color":"accent","text":"42 campuses"},
+    {"type":"text","box":[7.3,2.4,5.25,1.6],"role":"body","text":"Connected across the region."}
+  ],
+  "source": "Source: published network report",
+  "urls": ["https://example.org/report"]
+}
+```
+
+Text roles: `hero` (88 pt), `display`, `title`, `subhead`, `body`, `label`, `metric`, `caption`. Optional `align` is left, center or right. Give the deck one memorable element on two or three slides: a `hero` number or word a reader remembers, a full-bleed `dark` slide, or a row of cards. Size type in big jumps (hero or metric over body), not in small steps.
+
+A card is a filled, rounded, outlined panel with its text inside: `{"type":"card","box":[0.65,2.2,3.85,3.6],"label":"01","heading":"Store","body":"Up to 5 TB per project."}`. `label`, `heading` and `body` are each optional; `color` defaults to `surface`. Use cards for 2–4 parallel items, never for a single paragraph. Boxes for card text need room: about 0.35" of height per line of body text plus 0.5" of padding. The palette sets the cards' corners, outline and shadow, so do not try to style them per card.
+
+**Infographics** are professionally drawn diagrams (arrows, chevrons, cycles, pins, funnels, pyramids) from the skill's library, recoloured to the palette and filled with your items: `{"type":"infographic","kind":"process","box":[0.65,1.9,12,4.8],"items":[["Land","Grade the catch at the shed"],["Record","Log weight and price"],["Transport","Iced boxes by truck"],["Sell","Co-op stall in the city"]]}`. Use one wherever the content has a shape, instead of a row of cards:
+
+| Kind | Items | Use for |
+|---|---|---|
+| `process` | 4–6 | steps that lead to a result, first step first |
+| `cycle` | 3–6 | stages that repeat, clockwise |
+| `timeline` | 3–6 | dates or phases, earliest first, date or period as the heading |
+| `funnel` | 4–5 | stages that narrow, widest first |
+| `pyramid` | 4–6 | levels or priorities, top first |
+| `matrix` | 4 | four groups across two dimensions |
+| `swot` | 4 | a SWOT only, in S, W, O, T order |
+| `list` | 3–6 | parallel points that deserve more than cards |
+
+Give each item a 1–3 word heading and a detail under about 12 words, and give every item a detail or none. Infographics go on `paper` pages only, in a box of at least 8 × 4 inches (12 × 4.8 is best); put nothing else in that box. A deck of 6 or more slides usually has one or two. If the build says no design fits, shorten the text; do not change the kind.
+
+A **table** is `{"type":"table","box":[0.65,2,12,3],"header":["Phase","Cost","Months"],"rows":[["Survey","USD 20,000","6"]]}` (up to 8 rows): use it for rows and columns of facts. A **line chart** is `{"type":"line","box":[0.65,2,12,4.6],"labels":["Q1","Q2","Q3","Q4"],"series":[{"name":"Households","values":[120,340,610,1005]}]}` (1–3 series): use it for a trend over time, and `bars` for comparing categories.
+
+Page numbers are added in the footer of every slide but the first and last; set `"pageNumbers": false` in the outline to drop them. Keep the heading box in the same place on every content slide so titles do not jump.
+
+**Bangla decks** use the same workflow: write the text in Bangla and compose.js sets every Bangla run in Nikosh, 10% larger, with the bn-BD language, so do not choose a Bangla font. Bangla sentence titles run long: give the heading box room for two lines (1.6" at 34 pt).
+
+A line is `{"type":"rule","box":[0.65,2,12,0],"color":"rule"}`. A native chart is `{"type":"bars","box":[0.65,2.15,8,4.4],"series":"Traffic (TB)","items":[{"label":"Download","value":13308.57},{"label":"Upload","value":3297.34}]}`. Give each chart a visible statement of its units and period. An image has `type: "image"`, a `box`, local `path`, pixel `width` and `height`, `alt`, and source `url`. Put full source URLs in `urls` and any speaker notes in `notes`. Drop optional claims you cannot verify.
+
+```bash
+node /mnt/data/skills/pptx/scripts/compose.js /mnt/data/qa/outline.json /mnt/data/qa/draft.pptx &&
+python3 /mnt/data/skills/pptx/scripts/check.py /mnt/data/qa/draft.pptx --review
+```
+
+Move the final reviewed draft to `/mnt/data/` under its deliverable filename and refer to the attachment by filename.
+
+## Design new decks outside the composition workflow
+
+1. **Resolve a short brief and start.** Infer audience and purpose, use the request's language, and choose a length the evidence supports. A short organization overview usually needs 6–9 slides. Ask only when a missing fact or decision blocks the work. Research before laying out slides. When official sources are requested, use claims you checked in official publications, service pages or data. Omit claims supported only by third-party coverage. Use the published measure names and verify units, periods and event dates, and keep full source URLs in the relevant speaker notes.
+2. **Plan one job per slide.** Give each slide a takeaway, focal element, composition and source. For a services overview, show what the audience can do, explain a service through a concrete use case, and close with a useful action or contact. Choose layouts by purpose: an edge-to-edge photo split for a strong opening or feature, editorial rows for parallel offerings, a wide chart for a comparison, a simple flow for a process, and one dominant figure for scale. Vary compositions through the deck. Keep cards for items the audience needs to scan in parallel.
+3. **Secure visuals before planning photo slots.** Find relevant published photos on official source pages or use suitable supplied assets. Confirm the image can be opened in the authoring workspace and inspect the crop for the focal subject. Credit the publisher and link the source in notes. If retrieval fails, switch to a meaningful typographic cover, chart or editable diagram. Never ship an empty photo frame or pass off an illustration as a real event.
+4. **Set the visual system and choose the builder.** Set the dark and light surfaces, text, supporting color and one purposeful accent. Reuse the same margins, type hierarchy and spacing. Use an existing theme when its imagery and layouts fit the slide plan. Use custom pptxgenjs layouts when the plan calls for more control of the photo crop, chart or composition. Use strong contrast and reserve the accent for emphasis.
+5. **Make the evidence readable and editable.** Use native bars for comparable categories, a line for a time series, and separate callouts for measures with different units. Keep bar baselines at zero and preserve exact embedded values. Put units and period by the chart. Use color to distinguish series or focus attention, and give the exhibit the space saved by removing repeated takeaways.
+6. **Review the rendered sequence.** Run the required QA and look at the slide grid. Check that the focal element reads at a glance, photo crops support the story, type and evidence labels are legible, and adjacent slides vary without losing alignment. Fix the specific slides that miss the plan.
+
+For an existing `overview.js` plan or a request to use the standard layout presets, read `references/overview-layouts.md`.
+
 A `.pptx` is a ZIP archive of XML files. Choose your approach by task:
 
 | Task | Approach |
 |---|---|
-| **Create** a new deck | **Default: a themed deck.** Write a JSON spec and run `scripts/deck.py` (see "Themed decks" below). It gives designed backgrounds, shapes and layouts that a generated deck cannot match |
-| **Create** a deck no theme fits | Write a `pptxgenjs` script — see gotchas below. Use this when the user gives their own brand colours or look, or needs a slide type the themes lack (a diagram, a dense custom layout). Never write your own `python-pptx` authoring code: the idioms here are pptxgenjs, and transliterating them invents methods that do not exist (python-pptx has no `Slide.add_notes`; notes live at `slide.notes_slide.notes_text_frame.text`). `deck.py` is the one tested python-pptx author; the rest is for reading and checking |
+| **Create** a new deck outside the overview workflow | Follow **Design new decks outside the composition workflow** before building. Write a `pptxgenjs` script — see gotchas below. Never author in `python-pptx`: the idioms here are pptxgenjs, and transliterating them invents methods that do not exist (python-pptx has no `Slide.add_notes`; notes live at `slide.notes_slide.notes_text_frame.text`). python-pptx is for the read and validate scripts |
 | **Edit** an existing deck, or build from a template | unzip → edit `ppt/slides/slideN.xml` → zip |
 | **Change some text** on existing slides | `python3 /mnt/data/skills/pptx/scripts/replace.py in.pptx out.pptx "old" "new"`: one call, formatting kept, validated. Do not unpack for this |
 | **Read** structure | `python3 /mnt/data/skills/pptx/scripts/outline.py deck.pptx` (each slide's shapes, positions, text, notes) |
@@ -65,7 +143,6 @@ costs a round trip per script. Everything else is plain Python, `node`, or shell
 
 | Script | What it does |
 |---|---|
-| `scripts/deck.py spec.json /mnt/data/deck.pptx` | **Builds a themed deck** from a JSON spec and runs `check.py` on it, in one call. `--list` prints every theme and its layouts |
 | `scripts/check.py deck.pptx [--build qa/build.js.txt] [--original src.pptx]` | **The QA step.** Builds, fixes content types, validates, runs the layout gate and placeholder scan, and draws the slide grid, in one call with one short report. |
 | `scripts/thumbnail.py deck.pptx [prefix]` | Labeled contact sheet of every slide — the visual-QA grid, and how you pick template layouts. `.pptx` only. Writes to `/mnt/data/qa/thumbnails.jpg` and prints the path. Pass `prefix` when two decks are in flight at once, or the second overwrites the first's grid |
 | `scripts/add_slide.py unpacked/ slide2.xml [--after slideN.xml]` | Duplicate a slide (or a `slideLayoutN.xml`) with all the package bookkeeping. Also takes a `.pptx` directly with `-o out.pptx` |
@@ -73,116 +150,8 @@ costs a round trip per script. Everything else is plain Python, `node`, or shell
 | `scripts/clean.py unpacked/` | Delete slides, media, and rels no longer referenced. Run **after** `<p:sldIdLst>` is final |
 | `scripts/office/validate.py deck.pptx [--original src.pptx]` | Schema, relationship, content-type, chart and slide checks; each failure names its fix. Pass `--original` for any template-derived deck — it baselines the schema checks against the template, so the template's own XSD errors don't read as yours |
 | `scripts/office/soffice.py --headless --convert-to pdf deck.pptx` | LibreOffice wrapper — bare `soffice` hangs in this sandbox |
+| `scripts/bangla.py deck.pptx [--check]` | Sets Bangla text in a font the sandbox and Office both draw (Nikosh) when it names one they cannot, such as Nirmala UI, Vrinda or Arial. `check.py` runs it on every deck |
 | `scripts/check_layout.py deck.pptx [--original src.pptx] [--slides 2,5] [--json]` | Slide size, overflowing text, text covered by a later shape, shapes off the canvas. Measured with the deck's own fonts; exits 2 on defects |
-
-## Themed decks
-
-Each theme is a designed master: photo or gradient backgrounds, decorative shapes, and named
-layouts. You choose the theme and a layout per slide and write the content. `deck.py` places,
-sizes and colours everything, sets Nikosh for Bangla, and runs the checks.
-
-**1. Pick a theme** by audience and tone:
-
-| Theme | Look | Suits |
-|---|---|---|
-| `Growing_Liberty` | calm blue and green, leaf shapes, photo cover | reports, health, environment, formal talks |
-| `Grey_Elegant` | quiet greys, line illustrations, jigsaw quote | academic, policy, council and board papers |
-| `Freshes` | teal sky photos, diagonal blocks | data reports, project updates, science, IT |
-| `Candy` | bright purple/blue/pink/yellow geometry | teaching, student events, outreach |
-| `Yellow_Idea` | sunny yellow, hand-drawn light bulbs | workshops, training, ideas, innovation |
-
-**2. Pick layouts.** Every theme takes the same seven names, so use these and no others unless
-`--list` shows you a theme's own:
-
-| Layout | For |
-|---|---|
-| `cover` | the first slide |
-| `section` | a divider between parts |
-| `content` | most slides; the only one to use for infographics, charts and tables |
-| `agenda` | the list of what the deck covers |
-| `picture` | text beside an `image` |
-| `quote` | a `quote` |
-| `closing` | the last slide |
-
-`python3 /mnt/data/skills/pptx/scripts/deck.py --list` shows each theme's own extra layouts
-(dark ones, alternative backgrounds) if you want more variety.
-
-**3. Write the spec** to `/mnt/data/qa/spec.json`. Each content slide has a title and **one**
-block:
-
-```json
-{"theme": "Growing_Liberty", "slides": [
-  {"layout": "cover", "title": "Admissions 2026: two new campuses lift intake", "subtitle": "Board briefing, November 2026"},
-  {"layout": "content", "title": "Admissions rose 12%, almost all at the new campuses",
-   "stats": [["4,120", "admitted, up 12% on 2025"], ["86%", "of the growth from Sylhet and Rajshahi"]],
-   "source": "Source: Registrar, October 2026"},
-  {"layout": "content", "title": "Admissions run as a four-stage cycle",
-   "infographic": {"kind": "cycle", "items": [["Plan", "Set intake targets for each campus"], ["Promote", "Visit schools and run the campaign"],
-                                              ["Admit", "Publish the merit list in May"], ["Review", "Compare intake with the targets"]]}},
-  {"layout": "content", "title": "Sylhet is now the second-largest campus",
-   "chart": {"type": "column", "labels": ["Dhaka", "Sylhet", "Rajshahi"], "series": [{"name": "Admitted", "values": [1650, 980, 720]}], "highlight": 1},
-   "takeaway": "Sylhet needs its own registrar office before July"},
-  {"layout": "closing", "title": "Decision needed: approve 18 posts in December"}]}
-```
-
-| Block | Shape | Use for |
-|---|---|---|
-| `bullets` | `["...", ...]` | up to about 6 short points |
-| `text` | `"..."` | one paragraph or a question |
-| `cards` | `[["Heading", "Detail"], ...]` 2-4 | peers side by side |
-| `stats` | `[["৳2.5 cr", "income, up 12%"], ...]` 2-4 | headline figures, each with its comparison |
-| `steps` | `[["Heading", "Detail"], ...]` exactly 3 | three short steps; 4-6 steps must be a `process` infographic (deck.py refuses `steps` with 4 or more) |
-| `chart` | `{"type", "labels", "series": [{"name", "values"}], "highlight"}` | `bar`, `column`, `line`, `pie`, `doughnut`, `stacked`; `highlight` is the index of the one bar that carries the point |
-| `table` | `[["Header", ...], ["cell", ...]]` | exact figures; first row is the header |
-| `quote` | `"..."` plus `"by"` | one sentence from a person |
-| `image` | `"/mnt/data/photo.jpg"` | alone, or beside `bullets` or `text`; fills the layout's picture area |
-| `infographic` | `{"kind": "cycle", "items": [["Heading", "Detail"], ...]}` | a designed diagram; see below |
-
-**Infographics** are professionally drawn diagrams from the skill's library. They're recoloured
-to the theme and filled with your items in order. They are what makes a deck look designed, so
-use them wherever the content has a shape:
-- **Always** draw these as an `infographic`, never as `bullets`, `steps`, `cards` or a `table`:
-  - 4-6 steps in order: `process`
-  - stages that repeat: `cycle`
-  - 3-6 dates or phases: `timeline`
-  - narrowing stages: `funnel`
-  - levels or priorities: `pyramid`
-  - four groups on two dimensions: `matrix`
-  - a SWOT: `swot`
-- Most decks of 6 or more slides have at least two infographics.
-
-| Kind | Items | Use when | Order |
-|---|---|---|---|
-| `process` | 4-6 | steps that lead to a result | first step first |
-| `cycle` | 3-6 | stages that repeat | clockwise; the last leads back to the first |
-| `timeline` | 3-6 | dates, phases, a roadmap | earliest first; put the date or period in the heading |
-| `funnel` | 4-5 | stages that narrow (applicants → admitted) | widest first |
-| `pyramid` | 4-6 | levels from base to top, or a priority order | top level first |
-| `matrix` | 4 | four groups across two dimensions | top-left, top-right, bottom-left, bottom-right |
-| `swot` | 4 | a SWOT analysis only | Strengths, Weaknesses, Opportunities, Threats |
-
-- **Items:** give each item a short heading (1-3 words) and a detail (under about 12 words).
-  Either give every item a detail or none.
-- **Too long:** if the text is too long for every design of that kind and count, the build says
-  so; shorten the text, don't change the kind.
-- **Light layouts only:** infographics are drawn for white backgrounds, so use a light layout,
-  never a dark one.
-- **Item counts:** `deck.py --list` prints the item counts each kind has.
-
-Any content slide may add `"takeaway"` (the conclusion, in a band under the block), `"source"`
-and `"notes"`. `cover`, `section` and `closing` layouts take `title` and `subtitle` only. Write
-Bangla straight into the strings; never invent figures for a chart, table or stat.
-
-**4. Build:**
-
-```bash
-python3 /mnt/data/skills/pptx/scripts/deck.py /mnt/data/qa/spec.json /mnt/data/<deck>.pptx
-```
-
-If any text does not fit or a block does not suit its layout, nothing is written: it prints
-one line per problem (`slide 4: bullets need more room than the body has even at 14pt: cut them
-or split the slide`). Fix the spec and run it again. Otherwise it prints the `check.py` report:
-follow the QA steps below, fixing the **spec**, not the deck.
 
 ## Creating with pptxgenjs — gotchas
 
@@ -203,9 +172,7 @@ follow the QA steps below, fixing the **spec**, not the deck.
 - **Default charts render bare** — no title, no data labels, dated palette. Set `showTitle` + `title`, `showValue: true` + `dataLabelPosition`, `chartColors: [...]` from your palette, and quiet the frame (`catAxisLabelColor`/`valAxisLabelColor`, `valGridLine: { color, size }`, `catGridLine: { style: "none" }`, `showLegend: false` for a single series).
 - **On a stacked bar or column chart, `dataLabelPosition` must be `ctr`, `inEnd`, or `inBase`.** `outEnd` **corrupts the file**.
 - **A combo series using `secondaryValAxis`/`secondaryCatAxis` needs both `valAxes` and `catAxes` on the chart options, two entries each.** Without them pptxgenjs writes axis *ids* it never declares, and PowerPoint **discards that chart** and reports the file as corrupt. Supplying only `valAxes` is not enough.
-- **Never regex-edit chart XML.** Set chart fonts with the pptxgenjs options (`titleFontFace`, `legendFontFace`, `catAxisLabelFontFace`, `valAxisLabelFontFace`, `dataLabelFontFace`) and rebuild. pptxgenjs already writes `<a:cs>` beside some `<a:latin>` tags, so inserting `<a:ea>`/`<a:cs>` after every `<a:latin>` duplicates one, and PowerPoint **repairs the deck and drops that chart**.
-- **"图表标题" on a chart is a chat-preview artifact, not your deck.** The preview labels a chart with no title "图表标题" ("Chart Title") in Chinese; PowerPoint shows no title. Do not edit fonts or language to remove it. If the user wants the label gone, give the chart a real `title`.
-- **After `writeFile()`, run `python scripts/office/validate.py deck.pptx`.** It reports the three chart faults above and the slide-XML defects PowerPoint refuses, and names the fix for each. Fix them in your generator, not by hand-editing the packed XML.
+- **After `writeFile()`, run `python scripts/office/validate.py deck.pptx`.** It reports the two chart faults above and the slide-XML defects PowerPoint refuses, and names the fix for each. Fix them in your generator, not by hand-editing the packed XML.
 - **Never reorder the children of `<p:presentation>`.** pptxgenjs writes `<p:notesMasterIdLst>` right after `<p:sldIdLst>` and points both masters at one theme part. PowerPoint reads that happily — move the element and the same deck becomes unopenable.
 - **Icons:** render `react-icons` to SVG (`ReactDOMServer.renderToStaticMarkup`), rasterize with `sharp` at ≥256px, and insert via `addImage({ data: "image/png;base64," + buf.toString("base64") })` — the `image/png;base64,` prefix is required (`react-icons`, `react`, `react-dom`, and `sharp` are preinstalled — `npm install react-icons react react-dom sharp` only if a require fails).
 
@@ -235,54 +202,7 @@ either side, and is immediately visible as wrong.
 
 When the task starts from a deck or template the user gave you, read `references/editing.md` (`read_file /mnt/data/skills/pptx/references/editing.md`) before changing anything, and pass `--original <their deck>` to `check.py`.
 
-## Design Ideas
-
-These are for pptxgenjs decks. A themed deck takes its palette, fonts and decoration from the theme.
-
-**Don't create boring slides.** Plain bullets on a white background won't impress anyone. Consider ideas from this list for each slide.
-
-### Before Starting
-
-- **Pick a bold, content-informed color palette**: The palette should feel designed for THIS topic. If swapping your colors into a completely different presentation would still "work," you haven't made specific enough choices.
-- **Dominance over equality**: One color should dominate (60-70% visual weight), with 1-2 supporting tones and one sharp accent. Never give all colors equal weight.
-- **Dark/light contrast**: Dark backgrounds for title + conclusion slides, light for content ("sandwich" structure). Or commit to dark throughout for a premium feel.
-- **Commit to a visual motif**: Pick ONE distinctive element and repeat it — rounded image frames, icons in colored circles. Carry it across every slide. **Do not use a color bar or accent stripe as your motif** (see Avoid list).
-
-### Color Palettes
-
-Choose colors that match your topic — don't default to generic blue. Use these palettes as inspiration:
-
-| Theme | Primary | Secondary | Accent |
-|-------|---------|-----------|--------|
-| **Midnight Executive** | `1E2761` (navy) | `CADCFC` (ice blue) | `FFFFFF` (white) |
-| **Forest & Moss** | `2C5F2D` (forest) | `97BC62` (moss) | `F5F5F5` (cream) |
-| **Coral Energy** | `F96167` (coral) | `F9E795` (gold) | `2F3C7E` (navy) |
-| **Warm Terracotta** | `B85042` (terracotta) | `E7E8D1` (sand) | `A7BEAE` (sage) |
-| **Ocean Gradient** | `065A82` (deep blue) | `1C7293` (teal) | `21295C` (midnight) |
-| **Charcoal Minimal** | `36454F` (charcoal) | `F2F2F2` (off-white) | `212121` (black) |
-| **Teal Trust** | `028090` (teal) | `00A896` (seafoam) | `02C39A` (mint) |
-| **Berry & Cream** | `6D2E46` (berry) | `A26769` (dusty rose) | `ECE2D0` (cream) |
-| **Sage Calm** | `84B59F` (sage) | `69A297` (eucalyptus) | `50808E` (slate) |
-| **Cherry Bold** | `990011` (cherry) | `FCF6F5` (off-white) | `2F3C7E` (navy) |
-
-### For Each Slide
-
-**Every slide needs a visual element** — image, chart, icon, or shape. Text-only slides are forgettable.
-
-**Layout options:**
-- Two-column (text left, illustration on right)
-- Icon + text rows (icon in colored circle, bold header, description below)
-- 2x2 or 2x3 grid (image on one side, grid of content blocks on other)
-- Half-bleed image (full left or right side) with content overlay
-
-**Data display:**
-- Large stat callouts (big numbers 60-72pt with small labels below)
-- Comparison columns (before/after, pros/cons, side-by-side options)
-- Timeline or process flow (numbered steps, arrows)
-
-**Visual polish:**
-- Icons in small colored circles next to section headers
-- Italic accent text for key stats or taglines
+## Typography and spacing
 
 ### Typography
 
@@ -315,7 +235,6 @@ Choose colors that match your topic — don't default to generic blue. Use these
 - **Don't default to blue** — pick colors that reflect the specific topic
 - **Don't mix spacing randomly** — choose 0.3" or 0.5" gaps and use consistently
 - **Don't style one slide and leave the rest plain** — commit fully or keep it simple throughout
-- **Don't create text-only slides** — add images, icons, charts, or visual elements; avoid plain title + bullets
 - **Don't forget text box padding** — when aligning lines or shapes with text edges, set `margin: 0` on the text box or offset the shape to account for padding
 - **Don't use low-contrast elements** — icons AND text need strong contrast against the background; avoid light text on light backgrounds or dark text on dark backgrounds
 - **NEVER use accent lines under titles** — these are a hallmark of AI-generated slides; use whitespace or background color instead
@@ -330,14 +249,13 @@ One command builds the deck and runs every check:
 ```bash
 python3 /mnt/data/skills/pptx/scripts/check.py /mnt/data/<deck>.pptx --build /mnt/data/qa/build.js.txt
 # for an edit or a template: add --original /mnt/data/<their deck>.pptx and drop --build
-# for a themed deck: deck.py already ran this; its output is the report
 ```
 
 It runs the generator, `fix_content_types.py`, `validate.py`, the layout gate (`check_layout.py`), a scan for leftover placeholder text, and draws one labelled grid of every slide. The report ends with the grid's path. Exit 0 means every check passed; 2 means something to fix, named by slide and shape.
 
 1. **Read the report, then read the grid image once.** One image shows every slide. Do not render or read slides one by one: several slide images in one turn are dropped before they reach you.
 2. **List every defect before changing anything:** what the report names, plus what the grid shows (text running out of a box or off the slide, overlapping shapes, low contrast, uneven gaps, cramped margins, leftover placeholder text).
-3. **Fix them all in one `edit_file` call** on the generator (or the spec, for a themed deck), then rerun the same `check.py` or `deck.py` line. Never patch the generator with `sed` or a Python replace.
+3. **Fix them all in one `edit_file` call** on the generator, then rerun the same `check.py` line. Never patch the generator with `sed` or a Python replace.
 4. **Two rounds at most.** Every call spends part of a fixed step budget, and a run that reaches it delivers nothing. Layout-gate defects must be fixed; if only minor visual polish remains, deliver and mention it.
 
 Do not deliver while the layout gate reports defects: a defect it reports is real even if the render looks fine, because the renderer may draw a narrower font than PowerPoint. If a check cannot run, say so rather than implying the deck was verified. `references/qa.md` explains each check in detail.
