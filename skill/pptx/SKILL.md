@@ -11,15 +11,14 @@ license: Proprietary. LICENSE.txt has complete terms
 
 ## Compose and review new overview decks
 
-1. Research the brief. Choose a theme from Research Brief (`research-brief`), Technical Report (`technical-report`), or Public Guide (`public-guide`) for the layouts, and a `palette` for the look. For a short prompt, infer the audience and use roughly 6–9 slides. Give each slide one purpose and a focal element. Example `qa/outline.json`:
-   `{"themeFamily":"public-guide","palette":"<name>","slides":[{"title":"A national campus network","purpose":"Introduce the network","focus":"The institutions it connects"}]}`
+1. Research the brief. For a short prompt, infer the audience and use roughly 6–9 slides. Give each slide one purpose and a focal element. Example `qa/outline.json`:
+   `{"slides":[{"title":"A national campus network","purpose":"Introduce the network","focus":"The institutions it connects"}]}`
 
-   **Pick the palette from the subject's own world**: its industry, materials and what its audience sees every day. With the titles covered, a deck on fisheries and one on cybersecurity should not be mistaken for each other. Each palette is a tested set of colours and fonts; name the one whose mood and subjects fit best: `harbour` (calm, maritime: ports, water, fisheries, logistics, climate); `tea-garden` (lush, grounded: agriculture, tea, rural development, food); `monsoon` (cool, reflective: environment, water management, weather, disaster risk); `jute` (warm, crafted: textiles, crafts, trade, small business, heritage industry); `laboratory` (clinical, precise: health, medicine, life sciences, research labs); `circuit` (technical, sharp: networks, software, engineering, infrastructure); `signal` (alert, decisive: cybersecurity, risk, operations, incident reports); `ledger` (sober, trustworthy: finance, budgets, audit, governance, policy); `campus` (confident, academic: universities, admissions, scholarships, alumni); `classroom` (friendly, clear: teaching, schools, workshops, training, children); `heritage` (dignified, historic: history, museums, archives, culture, commemorations); `festival` (vivid, celebratory: events, arts, music, youth programmes, launches); `solar` (energetic, optimistic: energy, renewables, sustainability, innovation funds); `civic` (public, approachable: government services, citizen guides, public health campaigns); `river` (fluid, connected: transport, supply chains, regional development, connectivity); `slate` (neutral, executive: strategy, board updates, annual reviews, consulting); `orchid` (gentle, caring: wellbeing, counselling, community care, gender programmes); `terrain` (rugged, exploratory: geology, mining, fieldwork, surveying, land use); `aurora` (modern, digital: AI, data science, startups, digital transformation); `brick` (solid, built: construction, architecture, housing, urban planning); `meadow` (fresh, hopeful: biodiversity, conservation, parks, nutrition, child health); `indigo-dye` (deep, artisanal: design, publishing, libraries, literature, language); `copper` (industrial, premium: manufacturing, telecoms hardware, exports, investment); `saffron` (bright, welcoming: tourism, hospitality, food culture, community outreach). If you name none, compose.js picks one from the deck's titles.
-
-   Only when the user gives brand colours or asks for a specific look, add `style` on top of the palette: `colors` takes RRGGBB for any of `dark`, `paper`, `ink`, `muted`, `primary`, `secondary`, `accent`, `rule`, `surface` (card fill), `border` (card outline); `titleFont`/`bodyFont` take Arial, Calibri, Cambria, Georgia, Segoe UI or Times New Roman; `cardRadius` (inches, 0–0.3) and `cardBorder` (true/false) shape the cards. Colours that fail the contrast check are dropped with a `note:` and the palette's are kept.
-
-   Use the palette with restraint: `paper` and `ink` carry most slides, `primary` marks what matters, `accent` appears in one or two places per slide, and the dark surface is for the cover, the close and at most one emphasis slide. Never give each card its own colour. Pick one motif for the deck (a hero number, a row of cards, a full dark slide) and spend the boldness there. Avoid looks that belong to no topic: cream with a serif title and terracotta, near-black with one acid-bright accent, white with corporate blue on rounded grey-shadowed cards.
-2. Write one page spec per outline entry, at `qa/pages/01.json`, `qa/pages/02.json`, and so on. Copy its title exactly. Every content slide is a **flow** page: you list the content, and compose.js chooses the arrangement, type size and every box so the slide is full and nothing overflows. Match the component to the content's shape and vary it: neighbouring slides should not use the same one. A page that does not fit becomes two, titled (1/2) and (2/2); when the user asked for an exact number of slides, put `"slideCount": <number>` in the outline and the build tells you what to shorten instead. Keep factual claims within the requested source scope.
+   **Leave the look to compose.js.** Every new deck draws one of 60 tested colour sets, with its fonts, and one of 24 cover designs at random, so decks do not repeat from one user or request to the next. Rebuilding or editing a deck keeps its look. Do not choose colours because of the topic. Only when the user asks, add to the outline:
+   - a colour, such as "make it green": `"palette":"green"`. Takes `blue`, `teal`, `green`, `yellow`, `orange`, `brown`, `red`, `pink`, `purple` or `grey`.
+   - different colours for the same deck: `"palette":"new"`.
+   - brand colours or a specific look: `"style"`, where `colors` takes RRGGBB for any of `dark`, `paper`, `ink`, `muted`, `primary`, `secondary`, `accent`, `rule`, `surface` (card fill), `border` (card outline); `titleFont`/`bodyFont` take Arial, Calibri, Cambria, Georgia, Segoe UI or Times New Roman; `cardRadius` (inches, 0–0.3) and `cardBorder` (true/false) shape the cards. Colours that fail the contrast check are dropped with a `note:` and the drawn ones are kept.
+2. Write one page spec per outline entry, at `qa/pages/01.json`, `qa/pages/02.json`, and so on. Copy its title exactly. The first slide is a **cover** page and every content slide is a **flow** page: you list the content, and compose.js chooses the arrangement, type size and every box so the slide is full and nothing overflows. Match the component to the content's shape and vary it: neighbouring slides should not use the same one. A page that does not fit becomes two, titled (1/2) and (2/2); when the user asked for an exact number of slides, put `"slideCount": <number>` in the outline and the build tells you what to shorten instead. Keep factual claims within the requested source scope.
 3. Build, inspect and revise. Run the commands below. Read **every review sheet** with `read_file`, inspect each numbered slide for hierarchy, legibility, contrast and cropping, then edit the affected page files. Rebuild, rerun QA, and reopen the changed review sheets before delivery. You can build a single page by appending its one-based number to the compose command. Only publish after QA passes and the latest renders have been reviewed.
 
 ### Content slides: flow pages
@@ -57,26 +56,36 @@ Give no positions, sizes or colours. A page of only `text` and `note` looks empt
 
 An item is `["Heading", "Detail"]`, a plain sentence, or `{"label", "head", "detail"}`. Headings take 1–4 words and details up to about 25; write the detail the audience needs, not a fragment. `"highlight": 2` on `cards` or `metrics`, or `"left"`/`"right"` on `compare`, puts one item on the dark surface. If the build says the content does not fit, shorten it or move part of it to another slide.
 
-**Infographics** are drawn diagrams from the skill's library, recoloured to the palette: `{"type":"infographic","kind":"cycle","items":[["Plan","Agree the questions"],["Collect","Record at the shed"],["Review","Check with the co-op"]]}`. Kinds: `process` (4–6 steps), `cycle` (3–6 stages that repeat), `timeline` (3–6 dates), `funnel` (4–5, widest first), `pyramid` (4–6, top first), `matrix` (4), `swot` (4, in S, W, O, T order), `list` (3–6). Details stay under about 12 words, and every item has one or none does. Use one where the content has that shape, on a `paper` page without columns. The first `steps` page and the first `timeline` page with no other block become a `process` or `timeline` design by themselves when one fits; when none does, they are drawn plainly.
+**Infographics** are drawn diagrams from the skill's library, recoloured to the palette: `{"type":"infographic","kind":"cycle","items":[["Plan","Agree the questions"],["Collect","Record at the shed"],["Review","Check with the co-op"]]}`. Kinds: `process` (4–6 steps), `cycle` (3–6 stages that repeat), `timeline` (3–6 dates), `funnel` (4–5, widest first), `pyramid` (4–6, top first), `matrix` (4), `swot` (4, in S, W, O, T order), `list` (3–6). Details stay under about 12 words, and every item has one or none does. Use one where the content has that shape, on a `paper` page without columns. The first `steps` page and the first `timeline` page with nothing else but a `note` become a `process` or `timeline` design by themselves when one fits; when none does, they are drawn plainly.
 
 `series` is shown above a chart, so put what it measures, the units and the period there ("Mean time to restore, hours, 2026"). Speaker notes go in `notes`, full source URLs in `urls`. Drop optional claims you cannot verify. Page numbers are added to every slide but the first and last; `"pageNumbers": false` in the outline drops them.
 
 **Bangla decks** work the same way: write the text in Bangla and compose.js sets it in Nikosh, 10% larger. Do not choose a Bangla font.
 
-### Cover, close and single-idea slides: placed elements
+### Covers
 
-Only these use `elements` with a box for each, `[x, y, width, height]` in inches on the 13.33 × 7.5 slide:
+```json
+{"title": "A national campus network", "cover": {"subtitle": "What it connects, and what comes next", "detail": "IT Services, December 2026"}}
+```
+
+`subtitle` and `detail` are optional. compose.js sizes and places the text and draws the artwork beside it. Use it for the first slide, and for a closing slide that only says thank you or gives one contact line.
+
+### Single-idea slides: placed elements
+
+Only a slide built around one statement or photo uses `elements`, with a box for each, `[x, y, width, height]` in inches on the 13.33 × 7.5 slide:
 
 ```json
 {
-  "title": "A national campus network",
+  "title": "Nobody should wait a week for storage",
   "background": "dark",
   "heading": {"box": [0.8, 2.2, 11.5, 1.9], "role": "display"},
   "elements": [
-    {"type": "text", "box": [0.8, 4.3, 10, 0.8], "role": "subhead", "color": "secondary", "text": "What it connects, and what comes next"}
+    {"type": "text", "box": [0.8, 4.3, 10, 0.8], "role": "subhead", "color": "secondary", "text": "Requests are answered in two working days"}
   ]
 }
 ```
+
+Text is set smaller when its box is a little too small. The build stops and names the element when text would have to be tiny, or hangs over the edge of a shape.
 
 A closing slide with more than one point, such as next steps or decisions, is a flow page with `"background": "dark"`, not hand-placed text.
 
@@ -246,7 +255,7 @@ When the task starts from a deck or template the user gave you, read `references
 - **Don't repeat the same layout** — vary columns, cards, and callouts across slides
 - **Don't center body text** — left-align paragraphs and lists; center only titles
 - **Don't skimp on size contrast** — titles need 36pt+ to stand out from 14-16pt body
-- **Don't default to blue** — pick colors that reflect the specific topic
+- **Don't default to blue** when you build outside the composition workflow; vary the colours from deck to deck
 - **Don't mix spacing randomly** — choose 0.3" or 0.5" gaps and use consistently
 - **Don't style one slide and leave the rest plain** — commit fully or keep it simple throughout
 - **Don't forget text box padding** — when aligning lines or shapes with text edges, set `margin: 0` on the text box or offset the shape to account for padding

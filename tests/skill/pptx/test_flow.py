@@ -273,15 +273,23 @@ def test_an_outline_entry_needs_only_a_title(tmp_path):
     assert subprocess.run(command, capture_output=True, text=True).returncode == 0
 
 
-def test_different_decks_get_different_step_designs(tmp_path):
-    shapes = set()
-    for i, title in enumerate(['Survey plan', 'Phishing drill', 'Archive work', 'Solar grid', 'Fish market', 'Data service']):
-        folder = tmp_path / str(i)
+def test_the_same_steps_get_a_different_design_from_deck_to_deck(tmp_path):
+    shapes = []
+    for palette in ('harbour', 'campus', 'signal', 'solar', 'copper', 'slate', 'orchid', 'cobalt'):
+        folder = tmp_path / palette
         folder.mkdir()
-        result, deck = build(folder, [{'title': title, 'flow': [{'type': 'steps', 'items': items(4)}]}])
+        result, deck = build(folder, [{'title': 'How it works', 'flow': [{'type': 'steps', 'items': items(4)}, {'type': 'note', 'text': 'Reviewed yearly.'}]}], palette)
         assert result.returncode == 0, result.stderr
-        shapes.add(len(Presentation(deck).slides[0].shapes))
-    assert len(shapes) > 1
+        shapes.append(len(Presentation(deck).slides[0].shapes))
+    assert len(set(shapes)) >= 4, shapes
+
+
+def test_a_closing_cover_with_content_keeps_the_content(tmp_path):
+    result, deck = build(tmp_path, [{'title': 'Next steps', 'cover': {'subtitle': 'Thank you'}, 'flow': [{'type': 'steps', 'items': items(3)}]}])
+    assert result.returncode == 0, result.stderr
+    slide = Presentation(deck).slides[0]
+    assert 'Collect' in all_text(slide) or HEADS['en'][0] in all_text(slide)
+    assert not [s for s in slide.shapes if s.name == 'Artwork']
 
 
 def test_an_unknown_theme_family_is_replaced_and_reported(tmp_path):
@@ -291,3 +299,13 @@ def test_an_unknown_theme_family_is_replaced_and_reported(tmp_path):
     result = subprocess.run(['node', str(SCRIPTS / 'compose.js'), str(tmp_path / 'outline.json'), str(tmp_path / 'x.pptx')], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert 'themeFamily "heritage" is not one of' in result.stdout
+
+
+def test_a_steps_page_with_a_note_keeps_the_note_under_the_design(tmp_path):
+    result, path = build(tmp_path, [{'flow': [{'type': 'steps', 'items': items(4)}, {'type': 'note', 'text': 'Each stage ends with a review.'}]}])
+    assert result.returncode == 0, result.stderr
+    slide = Presentation(path).slides[0]
+    slots = [s for s in slide.shapes if s.name.startswith('slot:')]
+    note = shape_with(slide, 'Each stage ends')
+    assert slots and all(s.top + s.height <= note.top for s in slots)
+    assert layout_report(path).startswith('clean')

@@ -124,3 +124,19 @@ uv run --no-project --python 3.12 --with python-pptx --with lxml python -I curat
 This rewrites `picks-v1.json`, the theme JSON files and `../pptx-themes/config.json`, and rebuilds
 `skill/pptx/infographics` and the theme masters. It also prints the changes and any gaps: a kind
 and item count with fewer than 2 designs, or a theme with no cover or content layout.
+
+## 5. Fit and audit (two minutes)
+
+The packs' own text boxes are looser than the shapes behind them, so after any change to the
+library, work out where text may go, then check it as rendered. Both need LibreOffice and poppler,
+so run them in the sandbox or test image:
+
+```bash
+python3 fit.py                          # writes safe boxes, backgrounds and item order into manifest.json
+python3 audit.py --library              # fills every design and looks under each word; also --bangla, --min-size 9
+python3 audit.py deck.pptx              # the same check for any deck
+```
+
+`fit.py` marks a design `unsafe` when its text would be too cramped, its lettering is incomplete or
+its items do not read in order. The composer skips those. `REVIEWED` in `fit.py` lists the ones
+dropped by eye.

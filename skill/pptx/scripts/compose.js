@@ -8,14 +8,20 @@ const { spawnSync } = require('node:child_process');
 const PptxGenJS = require('pptxgenjs');
 const families = require('./overview-themes.json');
 const palettes = require('./palettes.json');
-const infographics = require('../infographics/manifest.json');
+const infographics = require('../infographics/manifest.json').filter((design) => !design.unsafe);
 
 /** Item counts each infographic kind has designs for. */
 const infographicCounts = infographics.reduce((counts, design) => {
   (counts[design.kind] ??= new Set()).add(design.items);
   return counts;
 }, {});
+/** Steps and dates both read left to right, so when the composer picks the design they share them. */
+const siblings = { process: ['timeline'], timeline: ['process'] };
+const countsFor = (block) => new Set([block.kind, ...(block.minSize ? siblings[block.kind] ?? [] : [])].flatMap((kind) => [...(infographicCounts[kind] ?? [])]));
 const { addBars } = require('./overview-chart');
+const { accentRamp, blends, contrast, mix } = require('./colors');
+const { layoutCover } = require('./cover');
+const { chooseLook } = require('./look');
 const { ARROW_POINT, Ruler, dressPages, layoutPages, splitTitles, textsOf, withoutDesigns } = require('./flow');
 
 const WIDTH = 40 / 3;
@@ -69,17 +75,6 @@ function bounds(value, flat = false) {
     throw new Error(`Box [${value}] goes outside the 13.33 × 7.5 slide or has no size.`);
   }
   return { x, y, w, h };
-}
-
-function luminance(rgb) {
-  const channels = rgb.match(/../g).map((hex) => parseInt(hex, 16) / 255);
-  const [r, g, b] = channels.map((c) => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-function contrast(a, b) {
-  const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
-  return (high + 0.05) / (low + 0.05);
 }
 
 const hex = /^[0-9A-Fa-f]{6}$/;
@@ -144,48 +139,25 @@ function resolveTheme(family, style, pack) {
   return theme;
 }
 
+/** How far a dark background may shade towards the primary colour with its text still easy to read. */
+function shadeOf({ dark, primary, secondary, accent, white }) {
+  const reads = (color) => contrast(white, color) >= 7 && contrast(secondary, color) >= 4.5 && contrast(accent, color) >= 3;
+  const steps = blends(dark, primary) ? [0.5, 0.4, 0.3, 0.2, 0.1].map((t) => mix(dark, primary, t)) : [0.16, 0.12, 0.08].map((t) => mix(dark, white, t));
+  return steps.find(reads) ?? dark;
+}
+
+/** Colours for cover artwork: two quiet tones near the background, then the palette's own. */
+function artTones(colors, onDark) {
+  const { dark, paper, primary, secondary, accent } = colors;
+  if (!onDark) return { faint: mix(paper, primary, 0.1), soft: mix(paper, primary, 0.26), primary, secondary: mix(primary, secondary, 0.55), accent };
+  if (contrast(primary, dark) < 1.5) return { faint: mix(dark, 'FFFFFF', 0.1), soft: mix(dark, 'FFFFFF', 0.22), primary: mix(dark, 'FFFFFF', 0.42), secondary, accent };
+  return { faint: mix(dark, primary, 0.3), soft: mix(dark, primary, 0.6), primary, secondary, accent };
+}
+
 /** Size, weight, face and language for a run of text, with the Bangla font policy applied. */
-/** FNV-1a over the deck's titles: different decks spread across the catalogue, the same deck keeps its pack. */
-function topicHash(outline) {
-  const text = outline.slides.map((slide) => String(slide.title ?? '')).join('|');
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0;
-  return hash;
-}
-
-/** The palette pack: the one the outline names, else one picked from the deck's titles. */
-function choosePalette(outline) {
-  const names = Object.keys(palettes);
-  if (typeof outline.palette === 'string' && Object.hasOwn(palettes, outline.palette)) {
-    return { name: outline.palette, how: 'chosen', note: null };
-  }
-  const name = names[topicHash(outline) % names.length];
-  const note = outline.palette === undefined ? null : `palette "${outline.palette}" is not in the catalogue; picked "${name}" from the topic.`;
-  return { name, how: 'picked from the topic', note };
-}
-
 function runStyle(base, face, value) {
   if (!bangla.test(value)) return { ...base, fontFace: face };
   return { ...base, fontFace: banglaFont, fontSize: Math.round(base.fontSize * banglaScale), lang: 'bn-BD' };
-}
-
-function mix(a, b, t) {
-  const channel = (hex, i) => parseInt(hex.slice(i, i + 2), 16);
-  return [0, 2, 4].map((i) => Math.round(channel(a, i) * (1 - t) + channel(b, i) * t).toString(16).padStart(2, '0')).join('').toUpperCase();
-}
-
-/** A colour deep enough that white text on it reads (3:1, the large-text minimum). */
-function deepen(color, toward) {
-  let result = color;
-  for (let t = 0.1; contrast('FFFFFF', result) < 3 && t <= 1; t += 0.1) result = mix(color, toward, t);
-  return result;
-}
-
-/** Six theme accents drawn from the palette, for infographics that colour each item from accent1–6. */
-function accentRamp(colors) {
-  const { primary, accent, secondary, dark, ink } = colors;
-  return [primary, accent, mix(primary, dark, 0.4), mix(primary, secondary, 0.35), mix(accent, dark, 0.3), mix(secondary, dark, 0.45)]
-    .map((color) => deepen(color, ink));
 }
 
 function renderPage(deck, slide, page, theme, base, frame) {
@@ -198,6 +170,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
   const onDark = background === 'dark' || background === 'panel';
   slide.background = { color: color(background) };
   const chart = onDark ? { ...colors, ink: colors.white, muted: colors.secondary, rule: colors.muted, primary: colors.accent } : colors;
+  const tones = artTones(colors, onDark);
   const panels = [];
 
   function readableColor(preferredName, role, box) {
@@ -237,8 +210,8 @@ function renderPage(deck, slide, page, theme, base, frame) {
    *  body set inside it as one editable text box. */
   function infographic(data) {
     if (onDark) throw new Error('Infographics are drawn for light backgrounds: use "paper" on this page.');
-    const counts = infographicCounts[data.kind];
-    if (!counts) throw new Error(`Unknown infographic kind "${data.kind}"; use one of ${Object.keys(infographicCounts).join(', ')}.`);
+    const counts = countsFor(data);
+    if (!infographicCounts[data.kind]) throw new Error(`Unknown infographic kind "${data.kind}"; use one of ${Object.keys(infographicCounts).join(', ')}.`);
     if (!Array.isArray(data.items) || !counts.has(data.items.length)) {
       throw new Error(`A ${data.kind} takes ${[...counts].sort((a, b) => a - b).join(', ')} items.`);
     }
@@ -250,11 +223,22 @@ function renderPage(deck, slide, page, theme, base, frame) {
     if (box.w < 8 || box.h < 4) throw new Error('Give an infographic a box of at least 8 x 4 inches.');
     frame.placements.push({
       slide: frame.slideIndex, page: frame.number, box: [box.x, box.y, box.w, box.h], kind: data.kind, items,
-      ...(data.minSize ? { minSize: data.minSize, tolerance: data.tolerance } : {}),
+      ...(data.minSize ? { minSize: data.minSize, tolerance: data.tolerance, also: siblings[data.kind] ?? [] } : {}),
       ...(data.centre ? { centre: textValue(data.centre) } : {}),
-      seed: `${frame.deckTitle}:${frame.number}`, font: theme.bodyFont,
+      seed: `${frame.seed}:${frame.number}`, font: theme.bodyFont,
       accents: theme.accents, ink: colors.ink, paper: colors.paper,
+      colors: { ink: colors.ink, paper: colors.paper, dark: colors.dark, surface: colors.surface },
     });
+  }
+
+  /** One polygon of a cover's artwork, already clipped to its area. */
+  function art(data) {
+    const [xs, ys] = [0, 1].map((axis) => data.points.map((point) => point[axis]));
+    const [x, y] = [Math.max(0, Math.min(...xs)), Math.max(0, Math.min(...ys))];
+    const [w, h] = [Math.min(WIDTH, Math.max(...xs)) - x, Math.min(HEIGHT, Math.max(...ys)) - y];
+    if (w < 0.01 || h < 0.01) return;
+    const points = data.points.map(([px, py], i) => ({ x: Math.min(w, Math.max(0, px - x)), y: Math.min(h, Math.max(0, py - y)), ...(i ? {} : { moveTo: true }) }));
+    slide.addShape(deck.ShapeType.custGeom, { x, y, w, h, points: [...points, { close: true }], fill: { color: tones[data.tone] }, line: { transparency: 100 }, objectName: 'Artwork' });
   }
 
   function table(data) {
@@ -377,6 +361,9 @@ function renderPage(deck, slide, page, theme, base, frame) {
           });
           break;
         }
+        case 'art':
+          art(item);
+          break;
         case 'card':
           card(item);
           break;
@@ -423,9 +410,9 @@ function renderPage(deck, slide, page, theme, base, frame) {
   text({ ...page.heading, text: page.title, role: page.heading.role ?? 'title' });
   const footerColor = onDark ? 'secondary' : 'muted';
   if (page.source) {
-    text({ text: page.source, box: [0.65, 7.07, 11.3, 0.27], role: 'caption', color: footerColor });
+    text({ text: page.source, box: [0.65, 7.07, page.cover ? 7.6 : 11.3, 0.27], role: 'caption', color: footerColor });
   }
-  if (frame.pageNumber) {
+  if (frame.pageNumber && !page.cover) {
     text({ text: String(frame.pageNumber), box: [12.08, 7.07, 0.6, 0.27], role: 'caption', color: footerColor, align: 'right' });
   }
   const urls = [...new Set([...(page.urls ?? []), ...page.elements.filter((e) => e.type === 'image').map((e) => e.url)].filter(Boolean))];
@@ -454,9 +441,10 @@ async function writeWithTheme(deck, output, theme) {
       .replace(/<a:clrScheme [\s\S]*?<\/a:clrScheme>/, scheme)
       .replace(/(<a:font script="Beng" typeface=")[^"]*"/g, `$1${banglaFont}"`));
   }
+  const shade = `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:srgbClr val="${colors.dark}"/></a:gs><a:gs pos="100000"><a:srgbClr val="${shadeOf(colors)}"/></a:gs></a:gsLst><a:lin ang="2700000" scaled="0"/></a:gradFill>`;
   for (const name of Object.keys(zip.files).filter((file) => /^ppt\/slides\/slide\d+\.xml$/.test(file))) {
     const xml = await zip.file(name).async('string');
-    zip.file(name, xml.replace(/(<a:ext cx="\d+" cy="(\d+)"\/><\/a:xfrm><a:prstGeom prst="(?:homePlate|chevron)">)<a:avLst\/?>(?:<\/a:avLst>)?/g,
+    zip.file(name, xml.replace(new RegExp(`(<p:bg><p:bgPr>)<a:solidFill><a:srgbClr val="${colors.dark}"/></a:solidFill>`), `$1${shade}`).replace(/(<a:ext cx="\d+" cy="(\d+)"\/><\/a:xfrm><a:prstGeom prst="(?:homePlate|chevron)">)<a:avLst\/?>(?:<\/a:avLst>)?/g,
       (_, head, height) => `${head}<a:avLst><a:gd name="adj" fmla="val ${Math.round((ARROW_POINT * 914400 * 100000) / Number(height))}"/></a:avLst>`));
   }
   fs.writeFileSync(output, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
@@ -475,9 +463,62 @@ function placeInfographics(output, placements) {
 }
 
 /** Whether the library has a design for this many items, on this page's background. */
-const hasDesign = (block, page) => (page.background ?? 'paper') === 'paper' && infographicCounts[block.kind]?.has(block.items?.length);
+const hasDesign = (block, page) => (page.background ?? 'paper') === 'paper' && countsFor({ ...block, minSize: 1 }).has(block.items?.length);
 
 const isFlow = (page) => page.flow !== undefined || page.columns !== undefined;
+
+/** Text styles as the ruler knows them, for a role on a hand-placed page. */
+const rulerStyle = (role) => (titleRoles.has(role) ? 'title' : roleStyles[role]?.bold ? 'strong' : 'body');
+const SMALLEST = { caption: 9, label: 11 };
+
+/**
+ * Hand-placed text, set at the largest size up to its role's that fits its box, so a box drawn a
+ * little too small never spills. Text that would need to be tiny, or that hangs over the edge of
+ * the panel under it, is an error that names it.
+ */
+function fitPlaced(page, ruler) {
+  const panels = [];
+  const fitText = (item, value, name) => {
+    const role = item.role ?? 'body';
+    if (!Object.hasOwn(roleStyles, role) || typeof value !== 'string' || !value.trim()) return item;
+    const { x, y, w, h } = bounds(item.box);
+    const wanted = item.size ?? roleStyles[role].fontSize;
+    const least = Math.max(SMALLEST[role] ?? 12, wanted * 0.6);
+    const quoted = JSON.stringify(value.length > 40 ? `${value.slice(0, 40)}…` : value);
+    let size = wanted;
+    while (size > least && ruler.height(value, w, size, rulerStyle(role)) > h) size -= 1;
+    const need = ruler.height(value, w, size, rulerStyle(role));
+    if (need > h) throw new Error(`${name} ${quoted} does not fit its ${w} × ${h} in box: enlarge the box or shorten the text.`);
+    const top = { top: y, bottom: y + h - need }[item.valign] ?? y + (h - need) / 2;
+    const over = panels.find((panel) => {
+      const across = Math.min(x + w, panel.x + panel.w) - Math.max(x, panel.x);
+      const down = Math.min(top + need, panel.y + panel.h) - Math.max(top, panel.y);
+      return across > 0.05 && down > 0.05 && (across < w - 0.05 || down < need - 0.05);
+    });
+    if (over) throw new Error(`${name} ${quoted} hangs over the edge of the shape at [${over.x}, ${over.y}, ${over.w}, ${over.h}]: keep its box inside the shape, or clear of it.`);
+    return size === wanted ? item : { ...item, size };
+  };
+  const elements = page.elements.map((item, i) => {
+    if (item.type === 'text') return fitText(item, item.text, `Element ${i + 1}`);
+    if (['rect', 'card', 'image', 'dot', 'arrow'].includes(item.type) && Array.isArray(item.box)) panels.push(bounds(item.box));
+    return item.type === 'card' ? fitCard(item, ruler, `Element ${i + 1}`) : item;
+  });
+  return { ...page, elements, heading: fitText(page.heading.role ? page.heading : { ...page.heading, role: 'title' }, page.title, 'The title') };
+}
+
+/** A hand-placed card with its text scaled down together until it fits inside. */
+function fitCard(item, ruler, name) {
+  const parts = Object.keys(cardRoles).filter((part) => typeof item[part] === 'string' && item[part].trim());
+  if (!parts.length) return item;
+  const box = bounds(item.box);
+  const pad = item.pad ?? Math.min(0.25, box.w / 6, box.h / 6);
+  for (const scale of [1, 0.93, 0.86, 0.8]) {
+    const sizes = Object.fromEntries(parts.map((part) => [part, Math.max(11, Math.round((item.sizes?.[part] ?? cardRoles[part].fontSize) * scale))]));
+    const need = parts.reduce((sum, part) => sum + ruler.height(item[part], box.w - 2 * pad, sizes[part], { label: 'strong', heading: 'title', body: 'body' }[part]), 0) + (parts.length - 1) * (6 / 72);
+    if (need <= box.h - 2 * pad) return { ...item, sizes: { ...item.sizes, ...sizes } };
+  }
+  throw new Error(`${name}: the card's text does not fit its ${box.w} × ${box.h} in box: enlarge it or shorten the text.`);
+}
 
 /** The page specs to build, each checked against its outline entry. */
 function readPages(outline, base, selected) {
@@ -491,8 +532,13 @@ function readPages(outline, base, selected) {
       const page = readJson(path.join(base, file));
       if (page.title !== entry.title) throw new Error('Title differs from the outline.');
       if (isFlow(page) && page.elements) throw new Error('Give the page either flow or elements, not both.');
-      if (!isFlow(page) && (!page.heading || !Array.isArray(page.elements) || !page.elements.length)) {
-        throw new Error('Give the page a flow, or a heading box and at least one content element.');
+      // A closing page given both: its content matters more than the artwork.
+      if (page.cover && (isFlow(page) || page.elements)) {
+        delete page.cover;
+        page.background ??= 'dark';
+      }
+      if (!isFlow(page) && !page.cover && (!page.heading || !Array.isArray(page.elements) || !page.elements.length)) {
+        throw new Error('Give the page a flow, a cover, or a heading box and at least one content element.');
       }
       return [{ number, file, page }];
     } catch (error) {
@@ -509,9 +555,9 @@ async function main() {
   const asked = outline.themeFamily;
   outline.themeFamily = Object.hasOwn(families, asked ?? '') ? asked : 'research-brief';
   if (!Array.isArray(outline.slides) || !outline.slides.length) throw new Error('Outline needs at least one slide.');
-  const palette = choosePalette(outline);
-  const theme = resolveTheme(families[outline.themeFamily], outline.style, palettes[palette.name]);
-  if (palette.note) theme.notes.unshift(palette.note);
+  const look = chooseLook(outline, base);
+  const theme = resolveTheme(families[outline.themeFamily], outline.style, palettes[look.palette]);
+  if (look.note) theme.notes.unshift(look.note);
   if (asked !== undefined && asked !== outline.themeFamily) theme.notes.unshift(`themeFamily "${asked}" is not one of ${Object.keys(families).join(', ')}; used research-brief. The palette sets the look.`);
   theme.accents = accentRamp(theme.colors);
   const numbered = outline.pageNumbers !== false;
@@ -523,7 +569,7 @@ async function main() {
   const pages = readPages(outline, base, selected);
   if (outline.designs !== false) dressPages(pages.map(({ page }) => page), hasDesign).forEach((page, i) => { pages[i].page = page; });
   const ruler = new Ruler(theme);
-  if (pages.some(({ page }) => isFlow(page))) ruler.load(pages.flatMap(({ page }) => [...textsOf(page), ...splitTitles(page.title)]));
+  ruler.load(pages.flatMap(({ page }) => [...textsOf(page), ...splitTitles(page.title), 'X']));
 
   // A design that turns out not to fit its text is drawn natively on a second pass.
   const native = new Set();
@@ -540,7 +586,7 @@ async function main() {
     const deck = new PptxGenJS();
     deck.layout = 'LAYOUT_WIDE';
     deck.title = textValue(outline.slides[0].title);
-    deck.subject = `Synapse composition: ${outline.themeFamily}, palette ${palette.name}`;
+    deck.subject = `Synapse composition: ${outline.themeFamily}, palette ${look.palette}`;
     deck.author = deck.company = 'Synapse';
     deck.theme = { headFontFace: theme.titleFont, bodyFontFace: theme.bodyFont };
     const placements = [];
@@ -551,16 +597,16 @@ async function main() {
       try {
         const slides = isFlow(page)
           ? layoutPages(withoutDesigns(page, (block) => native.has(number) || !hasDesign(block, page)), ruler, previous, outline.slideCount === undefined)
-          : [{ page }];
+          : [page.cover ? { page, layout: layoutCover(page, ruler, look.cover) } : { page: fitPlaced(page, ruler) }];
         if (slides.length > 1) splits.push(`page ${number} did not fit one slide and became slides ${slideIndex + 1} and ${slideIndex + 2}.`);
         for (const { page: part, layout } of slides) {
           slideIndex += 1;
           previous = layout?.names ?? [];
           const last = number === outline.slides.length && part === slides.at(-1).page;
           const shown = selected === null ? slideIndex : number;
-          renderPage(deck, deck.addSlide(), layout ? { ...part, heading: layout.heading, elements: layout.elements } : part, theme, base, {
+          renderPage(deck, deck.addSlide(), layout ? { ...part, background: layout.background ?? part.background, heading: layout.heading, elements: layout.elements } : part, theme, base, {
             pageNumber: numbered && shown > 1 && !last ? shown : null,
-            placements, slideIndex, number, flow: Boolean(layout), deckTitle: outline.slides[0].title,
+            placements, slideIndex, number, flow: Boolean(layout), seed: `${outline.slides[0].title}:${look.palette}:${look.cover}`,
           });
         }
       } catch (error) {
@@ -571,8 +617,8 @@ async function main() {
     return placeInfographics(output, placements);
   }
 
-  const look = `${outline.themeFamily}, palette ${palette.name} (${palette.how})${theme.custom ? ' with the deck\'s own style' : ''}`;
-  console.log(`Composed ${pages.length + splits.length} slide(s) with ${look}.`);
+  const summary = `${outline.themeFamily}, palette ${look.palette} (${look.how})${theme.custom ? ' with the deck\'s own style' : ''}`;
+  console.log(`Composed ${pages.length + splits.length} slide(s) with ${summary}.`);
   [...theme.notes, ...splits].forEach((note) => console.log(`note: ${note}`));
 }
 

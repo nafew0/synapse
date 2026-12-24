@@ -704,6 +704,9 @@ class Measure:
         add_bangla_font(rpr, self.style.bangla, has_bangla(text))
         self.readable(rpr)
 
+    def on_background(self, rpr, back, size, bold):
+        """deck.py's themes choose text colours themselves."""
+
     def readable(self, rpr):
         """Text coloured with a pale theme accent (yellow, light grey) is hard to read on white: use ink."""
         fill = rpr.find(qn("a:solidFill"))
