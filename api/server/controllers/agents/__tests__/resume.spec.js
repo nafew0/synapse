@@ -988,6 +988,22 @@ describe('ResumeAgentController (POST /agents/chat/resume)', () => {
       );
     });
 
+    it("hands the paused run's sandbox file refs to the resumed run", async () => {
+      const codeSessions = [{ key: 'execute_code', session_id: 'exec-1', files: [] }];
+      const job = makeToolApprovalJob();
+      job.metadata.codeSessions = codeSessions;
+      mockGenerationJobManager.getJob.mockResolvedValue(job);
+
+      await post(approveBody());
+      await settled;
+      await flush();
+
+      const client = await mockInitializeClient.mock.results[0].value.then((r) => r.client);
+      expect(client.resumeCompletion).toHaveBeenCalledWith(
+        expect.objectContaining({ codeSessions }),
+      );
+    });
+
     it('restores the paused user message files before reconstruction (execute-code files)', async () => {
       mockGenerationJobManager.getJob.mockResolvedValue(makeToolApprovalJob());
       // The resume body carries no files; the controller must source them from the

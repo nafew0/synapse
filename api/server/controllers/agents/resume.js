@@ -966,6 +966,7 @@ const ResumeAgentController = async (req, res, next, initializeClient, addTitle)
       // graph passes `messages: []`, so without these the model would lose their schemas.
       discoveredToolNames: job.metadata?.discoveredTools,
       activityPhaseSnapshot: job.metadata?.activityPhaseSnapshot,
+      codeSessions: job.metadata?.codeSessions,
     });
 
     // The model may pause AGAIN (another tool, or a follow-up question). The pending
