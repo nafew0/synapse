@@ -16,6 +16,7 @@ const infographicCounts = infographics.reduce((counts, design) => {
   return counts;
 }, {});
 const { addBars } = require('./overview-chart');
+const { ARROW_POINT, Ruler, dressPages, layoutPages, splitTitles, textsOf, withoutDesigns } = require('./flow');
 
 const WIDTH = 40 / 3;
 const HEIGHT = 7.5;
@@ -196,6 +197,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
   const background = page.background ?? 'paper';
   const onDark = background === 'dark' || background === 'panel';
   slide.background = { color: color(background) };
+  const chart = onDark ? { ...colors, ink: colors.white, muted: colors.secondary, rule: colors.muted, primary: colors.accent } : colors;
   const panels = [];
 
   function readableColor(preferredName, role, box) {
@@ -222,10 +224,12 @@ function renderPage(deck, slide, page, theme, base, frame) {
     }
     const box = bounds(data.box);
     const value = textValue(data.text);
+    const style = data.size ? { ...roleStyles[role], fontSize: data.size } : roleStyles[role];
+    const face = titleRoles.has(role) || data.face === 'title' ? theme.titleFont : theme.bodyFont;
     slide.addText(value, {
-      ...box, ...runStyle(roleStyles[role], titleRoles.has(role) ? theme.titleFont : theme.bodyFont, value),
+      ...box, ...runStyle(style, face, value),
       color: readableColor(data.color, role, box),
-      align: data.align ?? 'left', margin: 0, valign: 'mid',
+      align: data.align ?? 'left', margin: 0, valign: data.valign ?? 'mid',
     });
   }
 
@@ -245,7 +249,8 @@ function renderPage(deck, slide, page, theme, base, frame) {
     const box = bounds(data.box);
     if (box.w < 8 || box.h < 4) throw new Error('Give an infographic a box of at least 8 x 4 inches.');
     frame.placements.push({
-      slide: frame.slideIndex, box: [box.x, box.y, box.w, box.h], kind: data.kind, items,
+      slide: frame.slideIndex, page: frame.number, box: [box.x, box.y, box.w, box.h], kind: data.kind, items,
+      ...(data.minSize ? { minSize: data.minSize } : {}),
       ...(data.centre ? { centre: textValue(data.centre) } : {}),
       seed: `${frame.deckTitle}:${frame.number}`, font: theme.bodyFont,
       accents: theme.accents, ink: colors.ink, paper: colors.paper,
@@ -256,13 +261,14 @@ function renderPage(deck, slide, page, theme, base, frame) {
     const box = bounds(data.box);
     const header = data.header;
     const rows = data.rows;
-    if (!Array.isArray(header) || !header.length || !Array.isArray(rows) || !rows.length || rows.length > 8 ||
+    if (!Array.isArray(header) || !header.length || !Array.isArray(rows) || !rows.length || rows.length > 12 ||
         rows.some((row) => !Array.isArray(row) || row.length !== header.length)) {
-      throw new Error('A table needs a header and 1–8 rows, each with one cell per header column.');
+      throw new Error('A table needs a header and 1–12 rows, each with one cell per header column.');
     }
-    const cell = (value, head) => {
+    const size = data.size ?? 14;
+    const cell = (value, head, column) => {
       const text = textValue(String(value));
-      const base = head ? { fontSize: 14, bold: true } : { fontSize: 14 };
+      const base = head ? { fontSize: size, bold: true } : { fontSize: size };
       const { fontFace, fontSize, bold, lang } = runStyle(base, theme.bodyFont, text);
       return {
         text,
@@ -270,12 +276,13 @@ function renderPage(deck, slide, page, theme, base, frame) {
           fontFace, fontSize, bold, ...(lang ? { lang } : {}),
           color: head ? colors.white : colors.ink, fill: { color: head ? colors.primary : (colors.paper) },
           border: [{ type: 'none' }, { type: 'none' }, { type: 'solid', color: colors.rule, pt: 1 }, { type: 'none' }],
-          margin: [4, 8, 4, 8], valign: 'middle',
+          margin: [4, 8, 4, 8], valign: 'middle', align: data.align?.[column] ?? 'left',
         },
       };
     };
-    slide.addTable([header.map((value) => cell(value, true)), ...rows.map((row) => row.map((value) => cell(value, false)))], {
-      x: box.x, y: box.y, w: box.w, colW: header.map(() => box.w / header.length), rowH: Math.min(0.5, box.h / (rows.length + 1)),
+    slide.addTable([header.map((value, c) => cell(value, true, c)), ...rows.map((row) => row.map((value, c) => cell(value, false, c)))], {
+      x: box.x, y: box.y, w: box.w, colW: data.colW ?? header.map(() => box.w / header.length),
+      rowH: data.rowH ?? Math.min(0.5, box.h / (rows.length + 1)),
     });
   }
 
@@ -291,17 +298,17 @@ function renderPage(deck, slide, page, theme, base, frame) {
     const fontFace = bangla.test(words) ? banglaFont : theme.bodyFont;
     slide.addChart(deck.ChartType.line, series.map((one) => ({ name: textValue(one.name), labels: labels.map(String), values: one.values })), {
       x: box.x, y: box.y, w: box.w, h: box.h, lineSize: 3, lineDataSymbol: 'circle', lineDataSymbolSize: 7,
-      chartColors: [colors.primary, theme.accents[1], colors.muted].slice(0, series.length),
-      catAxisLabelFontFace: fontFace, catAxisLabelFontSize: 13, catAxisLabelColor: colors.ink,
-      valAxisLabelFontFace: fontFace, valAxisLabelFontSize: 12, valAxisLabelColor: colors.muted,
-      valGridLine: { color: colors.rule, size: 0.5 }, catGridLine: { style: 'none' },
-      showLegend: series.length > 1, legendPos: 'b', legendFontFace: fontFace, legendFontSize: 12, showTitle: false,
+      chartColors: (onDark ? [colors.accent, colors.secondary, colors.white] : [colors.primary, theme.accents[1], colors.muted]).slice(0, series.length),
+      catAxisLabelFontFace: fontFace, catAxisLabelFontSize: 13, catAxisLabelColor: chart.ink,
+      valAxisLabelFontFace: fontFace, valAxisLabelFontSize: 12, valAxisLabelColor: chart.muted,
+      valGridLine: { color: chart.rule, size: 0.5 }, catGridLine: { style: 'none' },
+      showLegend: series.length > 1, legendPos: 'b', legendFontFace: fontFace, legendFontSize: 12, legendColor: chart.ink, showTitle: false,
     });
   }
 
   function card(data) {
     const box = bounds(data.box);
-    const fill = color(data.color ?? 'surface');
+    const fill = color(frame.flow && onDark && data.color === 'dark' ? 'primary' : data.color ?? 'surface');
     panels.push({ ...box, color: fill });
     slide.addShape(theme.radius > 0 ? deck.ShapeType.roundRect : deck.ShapeType.rect, {
       ...box, fill: { color: fill },
@@ -311,7 +318,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
     });
     const parts = ['label', 'heading', 'body'].filter((part) => data[part] !== undefined);
     if (!parts.length) return;
-    const pad = Math.min(0.25, box.w / 6, box.h / 6);
+    const pad = data.pad ?? Math.min(0.25, box.w / 6, box.h / 6);
     const inner = { x: box.x + pad, y: box.y + pad, w: box.w - 2 * pad, h: box.h - 2 * pad };
     const runs = parts.map((part, i) => {
       const value = textValue(data[part]);
@@ -319,13 +326,29 @@ function renderPage(deck, slide, page, theme, base, frame) {
       return {
         text: value,
         options: {
-          ...runStyle(cardRoles[part], part === 'heading' ? theme.titleFont : theme.bodyFont, value),
+          ...runStyle({ ...cardRoles[part], ...(data.sizes?.[part] ? { fontSize: data.sizes[part] } : {}) }, part === 'heading' ? theme.titleFont : theme.bodyFont, value),
           color: readableColor(part === 'label' ? 'primary' : undefined, role, box),
           breakLine: i < parts.length - 1, paraSpaceAfter: i < parts.length - 1 ? 6 : 0,
         },
       };
     });
     slide.addText(runs, { ...inner, margin: 0, valign: 'top', align: data.align ?? 'left' });
+  }
+
+  /** Text centred on a filled shape: numbered dots and step arrows. */
+  function marker(data, shape, options = {}) {
+    const box = bounds(data.box);
+    const wanted = color(data.color ?? 'primary');
+    const fill = contrast(wanted, color(background)) < 2 ? colors.secondary : wanted;
+    const common = { ...box, shape, fill: { color: fill }, line: { transparency: 100 } };
+    if (!data.text) {
+      slide.addShape(shape, common);
+      return;
+    }
+    slide.addText(textValue(data.text), {
+      ...common, ...runStyle({ fontSize: data.size, bold: true }, theme.bodyFont, data.text),
+      color: contrast(colors.white, fill) >= 3 ? colors.white : colors.ink, align: 'center', valign: 'mid', margin: 0, ...options,
+    });
   }
 
   function photo(data) {
@@ -368,8 +391,14 @@ function renderPage(deck, slide, page, theme, base, frame) {
           break;
         case 'rule':
           slide.addShape(deck.ShapeType.line, {
-            ...bounds(item.box, true), line: { color: color(item.color ?? 'rule'), width: 1 },
+            ...bounds(item.box, true), line: { color: color(item.color ?? 'rule'), width: item.width ?? 1 },
           });
+          break;
+        case 'dot':
+          marker(item, deck.ShapeType.ellipse);
+          break;
+        case 'arrow':
+          marker(item, item.first ? deck.ShapeType.homePlate : deck.ShapeType.chevron, { margin: item.margin });
           break;
         case 'image':
           photo(item);
@@ -379,7 +408,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
           const series = textValue(item.series);
           const labels = Array.isArray(item.items) ? item.items.map(({ label }) => String(label)).join(' ') : '';
           const fontFace = bangla.test(`${series} ${labels}`) ? banglaFont : theme.bodyFont;
-          addBars(deck, slide, { items: item.items, series, box: item.box, theme: colors, fontFace });
+          addBars(deck, slide, { items: item.items, series, box: item.box, theme: chart, fontFace });
           break;
         }
         default:
@@ -425,19 +454,52 @@ async function writeWithTheme(deck, output, theme) {
       .replace(/<a:clrScheme [\s\S]*?<\/a:clrScheme>/, scheme)
       .replace(/(<a:font script="Beng" typeface=")[^"]*"/g, `$1${banglaFont}"`));
   }
+  for (const name of Object.keys(zip.files).filter((file) => /^ppt\/slides\/slide\d+\.xml$/.test(file))) {
+    const xml = await zip.file(name).async('string');
+    zip.file(name, xml.replace(/(<a:ext cx="\d+" cy="(\d+)"\/><\/a:xfrm><a:prstGeom prst="(?:homePlate|chevron)">)<a:avLst\/?>(?:<\/a:avLst>)?/g,
+      (_, head, height) => `${head}<a:avLst><a:gd name="adj" fmla="val ${Math.round((ARROW_POINT * 914400 * 100000) / Number(height))}"/></a:avLst>`));
+  }
   fs.writeFileSync(output, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
 }
 
-/** Hands the pages' infographics to infographic.py; on failure the deck is removed and the reasons thrown. */
+/** Hands the pages' infographics to infographic.py; returns why any could not be placed, else null. */
 function placeInfographics(output, placements) {
-  if (!placements.length) return;
+  if (!placements.length) return null;
   const list = `${output}.infographics.json`;
   fs.writeFileSync(list, JSON.stringify(placements));
   const result = spawnSync('python3', [path.join(__dirname, 'infographic.py'), output, list], { encoding: 'utf8' });
   fs.rmSync(list, { force: true });
-  if (result.status === 0) return;
+  if (result.status === 0) return null;
   fs.rmSync(output, { force: true });
-  throw new Error((result.stdout + result.stderr).trim() || 'Infographics could not be placed.');
+  return (result.stdout + result.stderr).trim() || 'Infographics could not be placed.';
+}
+
+/** Whether the library has a design for this many items, on this page's background. */
+const hasDesign = (block, page) => (page.background ?? 'paper') === 'paper' && infographicCounts[block.kind]?.has(block.items?.length);
+
+const isFlow = (page) => page.flow !== undefined || page.columns !== undefined;
+
+/** The page specs to build, each checked against its outline entry. */
+function readPages(outline, base, selected) {
+  return outline.slides.flatMap((entry, index) => {
+    const number = index + 1;
+    if (selected !== null && number !== selected) return [];
+    const file = `pages/${String(number).padStart(2, '0')}.json`;
+    try {
+      textValue(entry.title);
+      textValue(entry.purpose);
+      textValue(entry.focus);
+      const page = readJson(path.join(base, file));
+      if (page.title !== entry.title) throw new Error('Title differs from the outline.');
+      if (isFlow(page) && page.elements) throw new Error('Give the page either flow or elements, not both.');
+      if (!isFlow(page) && (!page.heading || !Array.isArray(page.elements) || !page.elements.length)) {
+        throw new Error('Give the page a flow, or a heading box and at least one content element.');
+      }
+      return [{ number, file, page }];
+    } catch (error) {
+      throw new Error(`Page ${number} (${file}): ${error.message}`, { cause: error });
+    }
+  });
 }
 
 async function main() {
@@ -457,43 +519,60 @@ async function main() {
     throw new Error('Use a page number in the outline.');
   }
 
-  const deck = new PptxGenJS();
-  deck.layout = 'LAYOUT_WIDE';
-  deck.title = textValue(outline.slides[0].title);
-  deck.subject = `Synapse composition: ${outline.themeFamily}, palette ${palette.name}`;
-  deck.author = deck.company = 'Synapse';
-  deck.theme = { headFontFace: theme.titleFont, bodyFontFace: theme.bodyFont };
-  const placements = [];
-  let slideIndex = 0;
+  const pages = readPages(outline, base, selected);
+  if (outline.designs !== false) dressPages(pages.map(({ page }) => page), hasDesign).forEach((page, i) => { pages[i].page = page; });
+  const ruler = new Ruler(theme);
+  if (pages.some(({ page }) => isFlow(page))) ruler.load(pages.flatMap(({ page }) => [...textsOf(page), ...splitTitles(page.title)]));
 
-  for (const [index, entry] of outline.slides.entries()) {
-    const number = index + 1;
-    if (selected !== null && number !== selected) continue;
-    const file = `pages/${String(number).padStart(2, '0')}.json`;
-    try {
-      textValue(entry.title);
-      textValue(entry.purpose);
-      textValue(entry.focus);
-      const page = readJson(path.join(base, file));
-      if (page.title !== entry.title) throw new Error('Title differs from the outline.');
-      if (!page.heading || !Array.isArray(page.elements) || !page.elements.length) {
-        throw new Error('Give the page a heading box and at least one content element.');
-      }
-      const last = number === outline.slides.length;
-      const pageNumber = numbered && number > 1 && !last ? number : null;
-      slideIndex += 1;
-      renderPage(deck, deck.addSlide(), page, theme, base, {
-        pageNumber, placements, slideIndex, number, deckTitle: outline.slides[0].title,
-      });
-    } catch (error) {
-      throw new Error(`Page ${number} (${file}): ${error.message}`, { cause: error });
-    }
+  // A design that turns out not to fit its text is drawn natively on a second pass.
+  const native = new Set();
+  let splits = [];
+  let problems = await buildDeck();
+  if (problems) {
+    const failed = [...problems.matchAll(/^Page (\d+):/gm)].map((match) => pages.find(({ number }) => number === Number(match[1])));
+    failed.filter(({ page }) => isFlow(page)).forEach(({ number }) => native.add(number));
+    if (native.size) problems = await buildDeck();
   }
-  await writeWithTheme(deck, output, theme);
-  placeInfographics(output, placements);
+  if (problems) throw new Error(problems);
+
+  async function buildDeck() {
+    const deck = new PptxGenJS();
+    deck.layout = 'LAYOUT_WIDE';
+    deck.title = textValue(outline.slides[0].title);
+    deck.subject = `Synapse composition: ${outline.themeFamily}, palette ${palette.name}`;
+    deck.author = deck.company = 'Synapse';
+    deck.theme = { headFontFace: theme.titleFont, bodyFontFace: theme.bodyFont };
+    const placements = [];
+    let previous = [];
+    let slideIndex = 0;
+    splits = [];
+    for (const { number, file, page } of pages) {
+      try {
+        const slides = isFlow(page)
+          ? layoutPages(withoutDesigns(page, (block) => native.has(number) || !hasDesign(block, page)), ruler, previous, outline.slideCount === undefined)
+          : [{ page }];
+        if (slides.length > 1) splits.push(`page ${number} did not fit one slide and became slides ${slideIndex + 1} and ${slideIndex + 2}.`);
+        for (const { page: part, layout } of slides) {
+          slideIndex += 1;
+          previous = layout?.names ?? [];
+          const last = number === outline.slides.length && part === slides.at(-1).page;
+          const shown = selected === null ? slideIndex : number;
+          renderPage(deck, deck.addSlide(), layout ? { ...part, heading: layout.heading, elements: layout.elements } : part, theme, base, {
+            pageNumber: numbered && shown > 1 && !last ? shown : null,
+            placements, slideIndex, number, flow: Boolean(layout), deckTitle: outline.slides[0].title,
+          });
+        }
+      } catch (error) {
+        throw new Error(`Page ${number} (${file}): ${error.message}`, { cause: error });
+      }
+    }
+    await writeWithTheme(deck, output, theme);
+    return placeInfographics(output, placements);
+  }
+
   const look = `${outline.themeFamily}, palette ${palette.name} (${palette.how})${theme.custom ? ' with the deck\'s own style' : ''}`;
-  console.log(`Composed ${selected === null ? outline.slides.length : 1} slide(s) with ${look}.`);
-  theme.notes.forEach((note) => console.log(`note: ${note}`));
+  console.log(`Composed ${pages.length + splits.length} slide(s) with ${look}.`);
+  [...theme.notes, ...splits].forEach((note) => console.log(`note: ${note}`));
 }
 
 main().catch((error) => {

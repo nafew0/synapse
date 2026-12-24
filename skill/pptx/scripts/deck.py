@@ -49,7 +49,7 @@ from pptx.util import Inches, Pt
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 from check_layout import resolve_font, text_width_emu  # noqa: E402
-from infographic import Library, fill_all, place, remove as remove_elements  # noqa: E402
+from infographic import DEFAULT_MIN_SIZE, Library, fill_all, place, remove as remove_elements  # noqa: E402
 
 THEMES = SCRIPTS.parent / "themes"
 BANGLA = re.compile(r"[\u0980-\u09F1\u09F4-\u09FF]")
@@ -684,6 +684,8 @@ def contrast_on_white(hex_color):
 
 class Measure:
     """deck.py's measuring and font rules, handed to infographic.py."""
+
+    min_size = DEFAULT_MIN_SIZE
 
     def __init__(self, style):
         self.style = style
