@@ -42,7 +42,7 @@ const styleColors = ['dark', 'paper', 'ink', 'muted', 'primary', 'secondary', 'a
 
 /** Bangla policy (kb/decisions/bangla-nikosh-font-policy.md): new Bangla text is set in Nikosh.
  *  Nikosh draws smaller than Latin faces at the same size, so Bangla runs are set 10% larger. */
-const bangla = /[ঀ-৿]/;
+const bangla = /[\u0980-\u09FF]/;
 const banglaFont = 'Nikosh';
 const banglaScale = 1.1;
 
@@ -54,7 +54,7 @@ function readJson(file) {
 
 function textValue(value) {
   if (typeof value !== 'string' || !value.trim() || unresolvedCopy.test(value)) {
-    throw new Error('Use non-empty, resolved text.');
+    throw new Error(`Use non-empty, resolved text${value ? `, not ${JSON.stringify(value).slice(0, 60)}` : ''}.`);
   }
   return value;
 }
@@ -250,7 +250,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
     if (box.w < 8 || box.h < 4) throw new Error('Give an infographic a box of at least 8 x 4 inches.');
     frame.placements.push({
       slide: frame.slideIndex, page: frame.number, box: [box.x, box.y, box.w, box.h], kind: data.kind, items,
-      ...(data.minSize ? { minSize: data.minSize } : {}),
+      ...(data.minSize ? { minSize: data.minSize, tolerance: data.tolerance } : {}),
       ...(data.centre ? { centre: textValue(data.centre) } : {}),
       seed: `${frame.deckTitle}:${frame.number}`, font: theme.bodyFont,
       accents: theme.accents, ink: colors.ink, paper: colors.paper,
@@ -486,9 +486,8 @@ function readPages(outline, base, selected) {
     if (selected !== null && number !== selected) return [];
     const file = `pages/${String(number).padStart(2, '0')}.json`;
     try {
+      if (typeof entry.title !== 'string' || !entry.title.trim()) throw new Error('The outline entry needs a "title".');
       textValue(entry.title);
-      textValue(entry.purpose);
-      textValue(entry.focus);
       const page = readJson(path.join(base, file));
       if (page.title !== entry.title) throw new Error('Title differs from the outline.');
       if (isFlow(page) && page.elements) throw new Error('Give the page either flow or elements, not both.');
@@ -507,11 +506,13 @@ async function main() {
   if (!outlinePath || !output) throw new Error('Usage: node compose.js outline.json draft.pptx [page-number]');
   const base = path.dirname(path.resolve(outlinePath));
   const outline = readJson(outlinePath);
-  if (!Object.hasOwn(families, outline.themeFamily)) throw new Error('Choose a supported themeFamily.');
+  const asked = outline.themeFamily;
+  outline.themeFamily = Object.hasOwn(families, asked ?? '') ? asked : 'research-brief';
   if (!Array.isArray(outline.slides) || !outline.slides.length) throw new Error('Outline needs at least one slide.');
   const palette = choosePalette(outline);
   const theme = resolveTheme(families[outline.themeFamily], outline.style, palettes[palette.name]);
   if (palette.note) theme.notes.unshift(palette.note);
+  if (asked !== undefined && asked !== outline.themeFamily) theme.notes.unshift(`themeFamily "${asked}" is not one of ${Object.keys(families).join(', ')}; used research-brief. The palette sets the look.`);
   theme.accents = accentRamp(theme.colors);
   const numbered = outline.pageNumbers !== false;
   const selected = pageNumber === undefined ? null : Number(pageNumber);

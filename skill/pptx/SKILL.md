@@ -36,7 +36,7 @@ license: Proprietary. LICENSE.txt has complete terms
 }
 ```
 
-Give no positions, sizes or colours. `flow` takes 1–4 blocks, top to bottom; one or two is usual. For two columns use `"columns": [{"width": 5, "flow": [...]}, {"width": 7, "flow": [...]}]` in place of `flow`, for example a figure and its explanation beside a chart.
+Give no positions, sizes or colours. A page of only `text` and `note` looks empty: fold it into a neighbouring slide. `flow` takes 1–4 blocks, top to bottom; one or two is usual. For two columns use `"columns": [{"width": 5, "flow": [...]}, {"width": 7, "flow": [...]}]` in place of `flow`, for example a figure and its explanation beside a chart.
 
 | Block | Content | Use for |
 |---|---|---|
@@ -262,6 +262,7 @@ One command builds the deck and runs every check:
 
 ```bash
 python3 /mnt/data/skills/pptx/scripts/check.py /mnt/data/<deck>.pptx --build /mnt/data/qa/build.js.txt
+# a composed deck: run compose.js first and drop --build
 # for an edit or a template: add --original /mnt/data/<their deck>.pptx and drop --build
 ```
 

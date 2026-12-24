@@ -58,7 +58,7 @@ class Library:
             counts.setdefault(design["kind"], set()).add(design["items"])
         return {kind: sorted(numbers) for kind, numbers in sorted(counts.items())}
 
-    def choose(self, kind, items, centre, area, seed, used, pinned=None, empty_heads=False):
+    def choose(self, kind, items, centre, area, seed, used, pinned=None, empty_heads=False, tolerance=SHAPE_TOLERANCE):
         """Designs that fit the content, best first: right count and fields, then shape, then a seeded order."""
         fields = {field for item in items for field in item if item.get(field)}
         if pinned:
@@ -83,8 +83,8 @@ class Library:
             x, y, w, h = design["bbox"]
             shape = abs((w / h) - (area.w / area.h))
             order = hashlib.sha256(f"{seed}:{design['id']}".encode()).hexdigest()
-            # Shapes within SHAPE_TOLERANCE fit about as well once scaled, so the seed decides among them.
-            matches.append((0 if shape <= SHAPE_TOLERANCE else round(shape, 1), order, design))
+            # Shapes within the tolerance fit about as well once scaled, so the seed decides among them.
+            matches.append((0 if shape <= tolerance else round(shape, 1), order, design))
         return [design for _, _, design in sorted(matches, key=lambda m: (m[0], m[1]))]
 
     def elements(self, design):
@@ -385,7 +385,7 @@ def place_all(deck_path, placements):
         items = [item_fields(item) for item in spec["items"]]
         area = Area(spec["box"])
         tools = Measure(spec["font"], spec["accents"], spec["ink"], spec["paper"], spec.get("minSize", DEFAULT_MIN_SIZE))
-        candidates = library.choose(spec["kind"], items, spec.get("centre"), area, spec["seed"], used)
+        candidates = library.choose(spec["kind"], items, spec.get("centre"), area, spec["seed"], used, tolerance=spec.get("tolerance", SHAPE_TOLERANCE))
         reason = "no design with these fields: give every item a detail, or none"
         for design in candidates:
             elements, factor = place(slide, library, design, area)
