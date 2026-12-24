@@ -69,22 +69,31 @@ export function createExtensionHandlers(deps: {
   const parseBuiltIn = deps.parseDocument ?? parseDocument;
 
   /**
-   * The RAG service's text extraction first, then Synapse's built-in document parser, as uploads do. Never raw text:
-   * read that way, a PDF or Word file is unreadable bytes.
+   * The RAG service's text extraction first, then Synapse's built-in document parser when it fails or finds no text.
+   * Never raw text: read that way, a PDF or Word file is unreadable bytes.
    */
   const readDocument = async (
     req: ExtensionRequest,
     file: Express.Multer.File,
   ): Promise<string> => {
     try {
-      return (await parse({ req, file, file_id: randomUUID(), allowNativeFallback: false })).text;
+      const { text } = await parse({
+        req,
+        file,
+        file_id: randomUUID(),
+        allowNativeFallback: false,
+      });
+      if (text.trim()) {
+        return text;
+      }
+      logger.warn('[browserExtension] RAG extraction found no text, using the built-in parser');
     } catch (error) {
       logger.warn(
         '[browserExtension] RAG extraction unavailable, using the built-in parser',
         error instanceof Error ? error.message : '',
       );
-      return (await parseBuiltIn({ file })).text;
     }
+    return (await parseBuiltIn({ file })).text;
   };
 
   /** The connect page asks for a code to show; the user types it into the extension. */

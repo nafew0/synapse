@@ -476,6 +476,25 @@ describe('document reading', () => {
     const [[{ file }]] = builtIn.mock.calls as unknown as Array<[{ file: Express.Multer.File }]>;
     expect(file.mimetype).toContain('wordprocessingml');
   });
+
+  it('uses the built-in parser when the RAG service finds no text in a document', async () => {
+    const path = join(tmpdir(), `extract-${Date.now()}-empty.docx`);
+    await writeFile(path, 'x');
+    const parse = jest.fn(async () => ({ text: '  \n', bytes: 0, source: 'text', images: [] }));
+    const builtIn = jest.fn(async () => ({ text: 'Tanvir Ahmed, Riverside Institute', pages: 1 }));
+    const server = app(
+      noFetch,
+      parse as unknown as HandlerDeps['parse'],
+      builtIn as unknown as HandlerDeps['parseDocument'],
+    );
+    const token = await signIn(server);
+    const res = await request(server)
+      .post('/extract')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ file: { originalname: 'note.docx', path, mimetype: 'application/octet-stream' } });
+    expect(res.body.text).toBe('Tanvir Ahmed, Riverside Institute');
+    expect(builtIn).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('a file already uploaded in Synapse', () => {
