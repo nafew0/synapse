@@ -50,6 +50,8 @@ V1 = {
     "matrix": ["SWOT", "Matrix Diagram"],
     "comparison": ["Comparison"],
     "kpi": ["Data Analysis", "KPI Dashboard"],
+    "list": ["Framework", "Agenda", "Pillar", "Goals", "Tables of Content", "Summary", "Introduction", "Objective", "Mission", "Vision"],
+    "stats": ["Numbers", "Big Data", "Annual Report", "Demographic", "Growth"],
 }
 NUMBERED = re.compile(r"^(?:title|milestone|step|phase|stage|option|level)\s*0?(\d{1,2})$", re.I)
 NUMBER = re.compile(r"^0?(\d{1,2})$")
@@ -176,6 +178,8 @@ def analyse(slide_xml, width, height, kind):
         raise Reject(f"{len(heads)} item headings")
     if any(abs(s - 1) > 0.02 for t in heads + bodies for s in t["scale"]):
         raise Reject("text inside a resized group")
+    if kind == "stats" and numbers and not values:
+        values, numbers = numbers, []
     order_items(heads, kind)
     items = [{"text" if merged else "head": h} for h in heads]
     for role, slots in (("body", bodies), ("number", numbers), ("value", values), ("date", dates)):

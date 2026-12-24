@@ -471,6 +471,460 @@
   "slide": 9
  },
  {
+  "id": "a-summary-summary-slides-020",
+  "kind": "list",
+  "items": 3,
+  "roles": [
+   "text"
+  ],
+  "bbox": [
+   0.823,
+   2.102,
+   11.684,
+   4.804
+  ],
+  "source": "Summary Slides.pptx#20",
+  "file": "list.pptx",
+  "slide": 1
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-011",
+  "kind": "list",
+  "items": 3,
+  "roles": [
+   "body",
+   "head"
+  ],
+  "bbox": [
+   1.193,
+   3.002,
+   10.945,
+   3.287
+  ],
+  "source": "Tables of Content.pptx#11",
+  "file": "list.pptx",
+  "slide": 2
+ },
+ {
+  "id": "a-agenda-agenda-slides-017",
+  "kind": "list",
+  "items": 4,
+  "roles": [
+   "body",
+   "head",
+   "number"
+  ],
+  "bbox": [
+   0.985,
+   2.312,
+   11.362,
+   4.329
+  ],
+  "source": "Agenda Slides.pptx#17",
+  "file": "list.pptx",
+  "slide": 3
+ },
+ {
+  "id": "a-framework-framework-infographics-006",
+  "kind": "list",
+  "items": 4,
+  "roles": [
+   "body",
+   "head"
+  ],
+  "bbox": [
+   0.952,
+   2.252,
+   11.426,
+   4.392
+  ],
+  "source": "Framework Infographics.pptx#6",
+  "file": "list.pptx",
+  "slide": 4
+ },
+ {
+  "id": "a-framework-framework-infographics-008",
+  "kind": "list",
+  "items": 4,
+  "roles": [
+   "body",
+   "head"
+  ],
+  "bbox": [
+   0.868,
+   2.291,
+   11.597,
+   4.155
+  ],
+  "source": "Framework Infographics.pptx#8",
+  "file": "list.pptx",
+  "slide": 5
+ },
+ {
+  "id": "a-framework-framework-infographics-010",
+  "kind": "list",
+  "items": 4,
+  "roles": [
+   "body",
+   "head",
+   "number"
+  ],
+  "bbox": [
+   0.898,
+   2.045,
+   11.539,
+   4.428
+  ],
+  "source": "Framework Infographics.pptx#10",
+  "file": "list.pptx",
+  "slide": 6
+ },
+ {
+  "id": "a-summary-summary-slides-003",
+  "kind": "list",
+  "items": 4,
+  "roles": [
+   "body",
+   "head"
+  ],
+  "bbox": [
+   1.051,
+   2.105,
+   11.227,
+   4.66
+  ],
+  "source": "Summary Slides.pptx#3",
+  "file": "list.pptx",
+  "slide": 7
+ },
+ {
+  "id": "a-summary-summary-slides-005",
+  "kind": "list",
+  "items": 4,
+  "roles": [
+   "body",
+   "head"
+  ],
+  "bbox": [
+   0.823,
+   1.798,
+   11.684,
+   5.291
+  ],
+  "source": "Summary Slides.pptx#5",
+  "file": "list.pptx",
+  "slide": 8
+ },
+ {
+  "id": "a-summary-summary-slides-008",
+  "kind": "list",
+  "items": 4,
+  "roles": [
+   "body",
+   "head"
+  ],
+  "bbox": [
+   1.152,
+   3.535,
+   11.029,
+   3.114
+  ],
+  "source": "Summary Slides.pptx#8",
+  "file": "list.pptx",
+  "slide": 9
+ },
+ {
+  "id": "a-summary-summary-slides-009",
+  "kind": "list",
+  "items": 4,
+  "roles": [
+   "body",
+   "head"
+  ],
+  "bbox": [
+   0.823,
+   2.053,
+   11.684,
+   4.78
+  ],
+  "source": "Summary Slides.pptx#9",
+  "file": "list.pptx",
+  "slide": 10
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-004",
+  "kind": "list",
+  "items": 4,
+  "roles": [
+   "body",
+   "head"
+  ],
+  "bbox": [
+   1.242,
+   2.307,
+   10.962,
+   4.272
+  ],
+  "source": "Tables of Content.pptx#4",
+  "file": "list.pptx",
+  "slide": 11
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-014",
+  "kind": "list",
+  "items": 4,
+  "roles": [
+   "body",
+   "head",
+   "number"
+  ],
+  "bbox": [
+   0.989,
+   2.402,
+   11.354,
+   4.083
+  ],
+  "source": "Tables of Content.pptx#14",
+  "file": "list.pptx",
+  "slide": 12
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-016",
+  "kind": "list",
+  "items": 4,
+  "roles": [
+   "body",
+   "head"
+  ],
+  "bbox": [
+   0.944,
+   2.479,
+   11.452,
+   3.865
+  ],
+  "source": "Tables of Content.pptx#16",
+  "file": "list.pptx",
+  "slide": 13
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-019",
+  "kind": "list",
+  "items": 4,
+  "roles": [
+   "body",
+   "head"
+  ],
+  "bbox": [
+   0.863,
+   2.588,
+   11.593,
+   3.675
+  ],
+  "source": "Tables of Content.pptx#19",
+  "file": "list.pptx",
+  "slide": 14
+ },
+ {
+  "id": "a-pillar-pillar-infographics-005",
+  "kind": "list",
+  "items": 4,
+  "roles": [
+   "body",
+   "head"
+  ],
+  "bbox": [
+   0.834,
+   1.801,
+   11.663,
+   5.291
+  ],
+  "source": "Pillar Infographics.pptx#5",
+  "file": "list.pptx",
+  "slide": 15
+ },
+ {
+  "id": "a-agenda-agenda-slides-003",
+  "kind": "list",
+  "items": 5,
+  "roles": [
+   "body",
+   "head"
+  ],
+  "bbox": [
+   0.973,
+   2.705,
+   11.386,
+   3.512
+  ],
+  "source": "Agenda Slides.pptx#3",
+  "file": "list.pptx",
+  "slide": 16
+ },
+ {
+  "id": "a-objective-objective-slides-003",
+  "kind": "list",
+  "items": 5,
+  "roles": [
+   "body",
+   "head",
+   "number"
+  ],
+  "bbox": [
+   0.372,
+   2.482,
+   12.588,
+   3.636
+  ],
+  "source": "Objective Slides.pptx#3",
+  "file": "list.pptx",
+  "slide": 17
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-006",
+  "kind": "list",
+  "items": 5,
+  "roles": [
+   "body",
+   "head"
+  ],
+  "bbox": [
+   0.918,
+   2.212,
+   11.494,
+   4.462
+  ],
+  "source": "Tables of Content.pptx#6",
+  "file": "list.pptx",
+  "slide": 18
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-007",
+  "kind": "list",
+  "items": 5,
+  "roles": [
+   "body",
+   "head"
+  ],
+  "bbox": [
+   1.727,
+   2.022,
+   9.879,
+   4.843
+  ],
+  "source": "Tables of Content.pptx#7",
+  "file": "list.pptx",
+  "slide": 19
+ },
+ {
+  "id": "a-pillar-pillar-infographics-001",
+  "kind": "list",
+  "items": 5,
+  "roles": [
+   "body",
+   "head"
+  ],
+  "bbox": [
+   0.813,
+   1.954,
+   11.713,
+   4.964
+  ],
+  "source": "Pillar Infographics.pptx#1",
+  "file": "list.pptx",
+  "slide": 20
+ },
+ {
+  "id": "a-objective-objective-slides-015",
+  "kind": "list",
+  "items": 5,
+  "roles": [
+   "body",
+   "head"
+  ],
+  "bbox": [
+   0.823,
+   1.882,
+   11.684,
+   5.05
+  ],
+  "source": "Objective Slides.pptx#15",
+  "file": "list.pptx",
+  "slide": 21
+ },
+ {
+  "id": "a-agenda-agenda-slides-020",
+  "kind": "list",
+  "items": 6,
+  "roles": [
+   "number",
+   "text"
+  ],
+  "bbox": [
+   1.06,
+   1.239,
+   11.212,
+   5.026
+  ],
+  "source": "Agenda Slides.pptx#20",
+  "file": "list.pptx",
+  "slide": 22
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-001",
+  "kind": "list",
+  "items": 6,
+  "roles": [
+   "body",
+   "head",
+   "number"
+  ],
+  "bbox": [
+   0.822,
+   1.866,
+   11.686,
+   5.133
+  ],
+  "source": "Tables of Content.pptx#1",
+  "file": "list.pptx",
+  "slide": 23
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-005",
+  "kind": "list",
+  "items": 6,
+  "roles": [
+   "body",
+   "head"
+  ],
+  "bbox": [
+   1.168,
+   2.294,
+   11.116,
+   4.537
+  ],
+  "source": "Tables of Content.pptx#5",
+  "file": "list.pptx",
+  "slide": 24
+ },
+ {
+  "id": "a-objective-objective-slides-007",
+  "kind": "list",
+  "items": 6,
+  "roles": [
+   "body",
+   "head"
+  ],
+  "bbox": [
+   1.887,
+   1.798,
+   9.56,
+   5.294
+  ],
+  "source": "Objective Slides.pptx#7",
+  "file": "list.pptx",
+  "slide": 25
+ },
+ {
   "id": "a-matrix-diagram-matrix-diagram-templates-003",
   "kind": "matrix",
   "items": 4,
@@ -952,6 +1406,196 @@
   ],
   "source": "Pyramid Infographics.pptx#7",
   "file": "pyramid.pptx",
+  "slide": 10
+ },
+ {
+  "id": "a-numbers-numbers-infographics-010",
+  "kind": "stats",
+  "items": 3,
+  "roles": [
+   "body",
+   "head",
+   "value"
+  ],
+  "bbox": [
+   1.003,
+   2.744,
+   11.326,
+   3.505
+  ],
+  "source": "Numbers Infographics.pptx#10",
+  "file": "stats.pptx",
+  "slide": 1
+ },
+ {
+  "id": "a-numbers-numbers-infographics-005",
+  "kind": "stats",
+  "items": 4,
+  "roles": [
+   "body",
+   "head",
+   "value"
+  ],
+  "bbox": [
+   1.176,
+   2.462,
+   11.0,
+   3.964
+  ],
+  "source": "Numbers Infographics.pptx#5",
+  "file": "stats.pptx",
+  "slide": 2
+ },
+ {
+  "id": "a-numbers-numbers-infographics-006",
+  "kind": "stats",
+  "items": 4,
+  "roles": [
+   "body",
+   "head",
+   "value"
+  ],
+  "bbox": [
+   1.09,
+   2.447,
+   11.154,
+   4.057
+  ],
+  "source": "Numbers Infographics.pptx#6",
+  "file": "stats.pptx",
+  "slide": 3
+ },
+ {
+  "id": "a-numbers-numbers-infographics-007",
+  "kind": "stats",
+  "items": 4,
+  "roles": [
+   "body",
+   "head",
+   "value"
+  ],
+  "bbox": [
+   0.921,
+   2.28,
+   11.264,
+   4.107
+  ],
+  "source": "Numbers Infographics.pptx#7",
+  "file": "stats.pptx",
+  "slide": 4
+ },
+ {
+  "id": "a-numbers-numbers-infographics-012",
+  "kind": "stats",
+  "items": 4,
+  "roles": [
+   "body",
+   "head",
+   "value"
+  ],
+  "bbox": [
+   0.866,
+   2.371,
+   11.592,
+   4.139
+  ],
+  "source": "Numbers Infographics.pptx#12",
+  "file": "stats.pptx",
+  "slide": 5
+ },
+ {
+  "id": "a-numbers-numbers-infographics-018",
+  "kind": "stats",
+  "items": 4,
+  "roles": [
+   "body",
+   "head",
+   "value"
+  ],
+  "bbox": [
+   1.068,
+   2.552,
+   11.204,
+   3.789
+  ],
+  "source": "Numbers Infographics.pptx#18",
+  "file": "stats.pptx",
+  "slide": 6
+ },
+ {
+  "id": "a-numbers-numbers-infographics-020",
+  "kind": "stats",
+  "items": 4,
+  "roles": [
+   "body",
+   "head",
+   "value"
+  ],
+  "bbox": [
+   1.166,
+   2.344,
+   11.011,
+   4.157
+  ],
+  "source": "Numbers Infographics.pptx#20",
+  "file": "stats.pptx",
+  "slide": 7
+ },
+ {
+  "id": "a-numbers-numbers-infographics-004",
+  "kind": "stats",
+  "items": 5,
+  "roles": [
+   "body",
+   "head",
+   "value"
+  ],
+  "bbox": [
+   0.786,
+   1.99,
+   11.756,
+   4.918
+  ],
+  "source": "Numbers Infographics.pptx#4",
+  "file": "stats.pptx",
+  "slide": 8
+ },
+ {
+  "id": "a-numbers-numbers-infographics-016",
+  "kind": "stats",
+  "items": 5,
+  "roles": [
+   "body",
+   "head",
+   "value"
+  ],
+  "bbox": [
+   1.171,
+   2.449,
+   11.333,
+   4.042
+  ],
+  "source": "Numbers Infographics.pptx#16",
+  "file": "stats.pptx",
+  "slide": 9
+ },
+ {
+  "id": "a-numbers-numbers-infographics-002",
+  "kind": "stats",
+  "items": 6,
+  "roles": [
+   "body",
+   "head",
+   "value"
+  ],
+  "bbox": [
+   1.014,
+   1.748,
+   11.305,
+   5.307
+  ],
+  "source": "Numbers Infographics.pptx#2",
+  "file": "stats.pptx",
   "slide": 10
  },
  {
