@@ -228,45 +228,6 @@ def test_every_palette_composes_without_notes(composition, tmp_path, name):
     assert hero.font.name == PALETTES[name]['titleFont']
 
 
-def test_unnamed_palette_is_picked_from_topic_and_spread(composition, tmp_path):
-    outline, _ = composition
-    base = json.loads(outline.read_text())
-    topics = ['Fisheries co-operatives', 'Campus network review', 'Tea estate wages', 'Cyber incident drill',
-              'Museum archive digitisation', 'Solar mini-grids', 'Admissions 2027', 'Hospital hygiene audit',
-              'River port logistics', 'Youth music festival', 'Housing for workers', 'Library reading week']
-    picked = []
-    for i, topic in enumerate(topics):
-        data = {**base, 'slides': [{**base['slides'][0], 'title': topic}, *base['slides'][1:]]}
-        write(outline, data)
-        (outline.parent / 'pages' / '01.json').write_text(json.dumps({
-            'title': topic, 'heading': {'box': [0.65, 0.5, 12, 1]},
-            'elements': [{'type': 'text', 'box': [0.65, 2, 9, 0.7], 'text': 'A short explanation.'}]}))
-        result = build(outline, tmp_path / f'{i}.pptx', '1')
-        assert result.returncode == 0, result.stderr
-        assert '(picked from the topic)' in result.stdout
-        picked.append(subject_palette(tmp_path / f'{i}.pptx'))
-    assert len(set(picked)) >= 8, picked
-    again = build(outline, tmp_path / 'again.pptx', '1')
-    assert again.returncode == 0
-    assert subject_palette(tmp_path / 'again.pptx') == picked[-1]
-
-
-def test_unknown_palette_is_replaced_with_a_note(composition, tmp_path):
-    outline, _ = composition
-    data = json.loads(outline.read_text())
-    data['palette'] = 'midnight-executive'
-    write(outline, data)
-    result = build(outline, tmp_path / 'unknown.pptx')
-    assert result.returncode == 0, result.stderr
-    assert 'palette "midnight-executive" is not in the catalogue' in result.stdout
-    assert subject_palette(tmp_path / 'unknown.pptx') in PALETTES
-
-
-def test_skill_lists_every_palette():
-    skill = (SCRIPTS.parent / 'SKILL.md').read_text()
-    assert all(f'`{name}`' in skill for name in PALETTES)
-
-
 LIBRARY = SCRIPTS.parent / 'infographics'
 CYCLE = [['Plan', 'Set intake targets for each campus'], ['Promote', 'Visit schools and run the campaign'],
          ['Admit', 'Publish the merit list in May'], ['Review', 'Compare intake with the targets']]

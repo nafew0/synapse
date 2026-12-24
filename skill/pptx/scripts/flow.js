@@ -509,7 +509,7 @@ function dataTable(ruler, header, rows, width, t) {
 }
 
 /**
- * Pages whose only block is a set of steps or dates, asked to use a library design instead. The
+ * Pages that hold only a set of steps or dates, with or without a note under it, asked to use a library design instead. The
  * first of each kind in a deck gets one; `designs: false` in the outline keeps them all plain.
  */
 function dressPages(pages, hasDesign) {
@@ -518,11 +518,12 @@ function dressPages(pages, hasDesign) {
   return pages.map((page) => {
     const [block, ...others] = page.flow ?? [];
     const kind = kinds[block?.type];
-    if (!kind || others.length || used.has(kind) || !block.items?.every((item) => Array.isArray(item) && item.length === 2)) return page;
+    const noted = others.length === 1 && others[0].type === 'note';
+    if (!kind || (others.length && !noted) || used.has(kind) || !block.items?.every((item) => Array.isArray(item) && item.length === 2)) return page;
     const design = { type: 'infographic', kind, items: block.items };
     if (!hasDesign(design, page)) return page;
     used.add(kind);
-    return { ...page, flow: [design] };
+    return { ...page, flow: [design, ...others] };
   });
 }
 
