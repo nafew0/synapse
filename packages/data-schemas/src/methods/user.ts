@@ -111,6 +111,7 @@ export function createUserMethods(
   ) => Promise<IUser | null>;
   awaitAuthUserDocEviction: (userId: string) => Promise<void>;
   consumeBackupCode: (userId: string, codeHash: string) => Promise<boolean>;
+  consumeTOTPStep: (userId: string, totpSecret: string, step: number) => Promise<boolean>;
   claimSamlIdentity: (
     userId: string,
     samlId: string,
@@ -156,6 +157,7 @@ export function createUserMethods(
       openidIssuer?: string;
       twoFactorEnabled?: boolean;
       totpSecret?: string;
+      totpLastStep?: number;
       backupCodes?: Array<{
         codeHash: string;
         used: boolean;
@@ -182,7 +184,7 @@ export function createUserMethods(
       skillStates?: Record<string, boolean>;
       createdAt?: Date;
       updatedAt?: Date;
-      idOnTheSource?: string;
+      idOnTheSource?: string | null;
       tenantId?: string;
       federatedTokens?: import('~/types').OIDCTokens;
       openidTokens?: import('~/types').OIDCTokens;
@@ -376,7 +378,7 @@ export function createUserMethods(
     await Balance.findOneAndUpdate(
       { _id: userId },
       { $setOnInsert: { ...initial, user: userId } },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     ).lean();
   }
 
@@ -508,7 +510,7 @@ export function createUserMethods(
       { ...expectedState, _id: userId },
       updateOperation,
       {
-        new: true,
+        returnDocument: 'after',
         runValidators: true,
       },
     ).lean<IUser>();
@@ -531,7 +533,7 @@ export function createUserMethods(
     const User = mongoose.models.User as mongoose.Model<IUser>;
     const after = favoritedAgentIds(User.castObject({ favorites }).favorites);
     const before = await User.findOneAndUpdate({ ...expectedState, _id: userId }, updateOperation, {
-      new: false,
+      returnDocument: 'before',
       runValidators: true,
       projection: { favorites: 1, tenantId: 1 },
     }).lean<Pick<IUser, 'favorites' | 'tenantId'>>();
@@ -571,6 +573,30 @@ export function createUserMethods(
     const result = await mongoose.models.User.updateOne(
       { _id: userId, backupCodes: { $elemMatch: { codeHash, used: false } } },
       { $set: { 'backupCodes.$.used': true, 'backupCodes.$.usedAt': new Date() } },
+    );
+    if (result.modifiedCount !== 1) {
+      return false;
+    }
+    await invalidateAuthUserDocCache(userId);
+    return true;
+  }
+
+  /**
+   * Accepts an authenticator code's time step only when it is later than the last accepted one, so
+   * each code counts once. The stored secret is matched too: a step belongs to its own secret.
+   */
+  async function consumeTOTPStep(
+    userId: string,
+    totpSecret: string,
+    step: number,
+  ): Promise<boolean> {
+    const result = await mongoose.models.User.updateOne(
+      {
+        _id: userId,
+        totpSecret,
+        $or: [{ totpLastStep: null }, { totpLastStep: { $lt: step } }],
+      },
+      { $set: { totpLastStep: step } },
     );
     if (result.modifiedCount !== 1) {
       return false;
@@ -634,7 +660,7 @@ export function createUserMethods(
         ...guard,
       },
       { $set: updateData, $unset: { expiresAt: '' } },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     )
       .select(TWO_FACTOR_ENROLLMENT_PROJECTION)
       .lean<IUser>();
@@ -707,7 +733,7 @@ export function createUserMethods(
           $set: { termsAccepted: true, termsAcceptedAt: new Date() },
           $unset: { termsAcceptedSource: 1 },
         },
-        { new: true, runValidators: true },
+        { returnDocument: 'after', runValidators: true },
       ).lean<IUser>();
       if (firstAcceptance) {
         await invalidateAuthUserDocCache(userId);
@@ -716,7 +742,7 @@ export function createUserMethods(
       const reacceptance = await User.findOneAndUpdate(
         { _id: userId, termsAcceptedAt: { $ne: null } },
         { $set: { termsAccepted: true } },
-        { new: true, runValidators: true },
+        { returnDocument: 'after', runValidators: true },
       ).lean<IUser>();
       if (reacceptance) {
         await invalidateAuthUserDocCache(userId);
@@ -774,6 +800,10 @@ export function createUserMethods(
           { userId, tenantId: owner.tenantId },
           channelConfig,
         );
+        await mongoose.models.IntegrationAccount?.deleteMany({
+          user: userId,
+          tenantId: owner.tenantId || { $in: [null, ''] },
+        });
       }
       await mongoose.models.ToolApprovalGrant?.deleteMany({ user: userId });
       /** The deleted document says which favourites each agent loses, however they changed during cleanup. */
@@ -1087,7 +1117,7 @@ export function createUserMethods(
     };
 
     const updated = await User.findByIdAndUpdate(userId, updateOperation, {
-      new: true,
+      returnDocument: 'after',
       runValidators: true,
     }).lean<IUser>();
     if (updated) {
@@ -1104,7 +1134,7 @@ export function createUserMethods(
     const updated = await User.findByIdAndUpdate(
       userId,
       { $set: { 'personalization.statefulCodeEnvironment': environment } },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     ).lean<IUser>();
     if (updated) {
       await invalidateAuthUserDocCache(userId);
@@ -1151,6 +1181,7 @@ export function createUserMethods(
       openidIssuer?: string;
       twoFactorEnabled?: boolean;
       totpSecret?: string;
+      totpLastStep?: number;
       backupCodes?: Array<{
         codeHash: string;
         used: boolean;
@@ -1177,7 +1208,7 @@ export function createUserMethods(
       skillStates?: Record<string, boolean>;
       createdAt?: Date;
       updatedAt?: Date;
-      idOnTheSource?: string;
+      idOnTheSource?: string | null;
       tenantId?: string;
       federatedTokens?: import('~/types').OIDCTokens;
       openidTokens?: import('~/types').OIDCTokens;
@@ -1260,7 +1291,7 @@ export function createUserMethods(
     const updated = await User.findByIdAndUpdate(
       userId,
       { ...arrayOperation, $unset: { expiresAt: '' } },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     ).lean<IUser>();
     await invalidateAuthUserDocCache(userId);
     return updated;
@@ -1310,6 +1341,7 @@ export function createUserMethods(
     updateUser,
     awaitAuthUserDocEviction,
     consumeBackupCode,
+    consumeTOTPStep,
     updateProviderUser,
     claimSamlIdentity,
     updateTwoFactorEnrollment,

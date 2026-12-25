@@ -321,7 +321,7 @@ async function ensureUsageAccount(tenantId) {
     models.UsageAccount.findOneAndUpdate(
       { tenantId },
       { $setOnInsert: { name: defaults.name, timezone: defaults.timezone } },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
     )
       .lean()
       .exec(),
@@ -593,7 +593,7 @@ async function reserveBucket({ tenantId, range, scope, policyVersion, tokens, se
       $inc: { reservedTokens: tokens },
       $set: { policyVersion, periodEnd: range.end },
     },
-    { new: true, session },
+    { returnDocument: 'after', session },
   )
     .lean()
     .exec();
@@ -1232,7 +1232,7 @@ async function transitionReservation({ tenantId, reservationKey, actualTokens, s
             : { releasedAt: new Date() }),
         },
       },
-      { new: false, session },
+      { returnDocument: 'before', session },
     )
       .lean()
       .exec();
@@ -1318,7 +1318,7 @@ async function consumeSettledImages({ tenantId, reservation, images, session }) 
   const claimed = await models.UsageReservation.findOneAndUpdate(
     { tenantId, reservationKey: reservation.reservationKey, imagesSettled: { $in: [null, 0] } },
     { $set: { imagesSettled: count } },
-    { new: false, session },
+    { returnDocument: 'before', session },
   )
     .lean()
     .exec();

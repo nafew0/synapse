@@ -30,6 +30,15 @@ const mcpServerSchema: Schema<MCPServerDocument> = new Schema<MCPServerDocument>
       ref: 'User',
       default: undefined,
     },
+    /**
+     * Set on a server the marketplace materialized from an approved listing. Nobody owns such a
+     * server: `author` names the publishing user for display only, so account erasure keeps it
+     * and only a new approved version or a takedown changes it.
+     */
+    listingId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Listing',
+    },
     tenantId: {
       type: String,
       index: true,
@@ -51,6 +60,11 @@ mcpServerSchema.index(
     unique: true,
     partialFilterExpression: { normalizedServerName: { $exists: true } },
   },
+);
+/** One server per listing, and the index `findMCPServerByListingId` reads through. */
+mcpServerSchema.index(
+  { listingId: 1, tenantId: 1 },
+  { unique: true, partialFilterExpression: { listingId: { $exists: true } } },
 );
 mcpServerSchema.index({ updatedAt: -1, _id: 1 });
 

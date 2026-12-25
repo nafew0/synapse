@@ -30,6 +30,7 @@ import {
 } from '~/agents/toggles';
 import { requiresEphemeralUserConnection, validateMCPServerConfig } from '~/mcp/utils';
 import { applyModelSpecPreset, resolveModelSpecForEndpoint } from '~/modelSpecs';
+import { resolveEphemeralInstructions, withoutDisabledCopy } from './load';
 import { fileAuthoringToolNames } from '~/files/authoring/definitions';
 import { resolveMCPClientCapabilityProfile } from '~/mcp/capabilities';
 import { getLookupConcurrency } from '~/utils/concurrency';
@@ -37,6 +38,7 @@ import { getAgentInferencePolicy } from '~/agents/input';
 import { getCustomEndpointConfig } from '~/app/config';
 import { getSafeErrorMetadata } from '~/utils/errors';
 import { mapWithConcurrency } from '~/utils/promise';
+import { orderNames } from '~/agents/promptCache';
 
 const { mcp_all, mcp_delimiter } = Constants;
 
@@ -255,6 +257,7 @@ export async function loadAddedAgent(
     if (!agent) {
       agent = await deps.getAgent({ id: conversation.agent_id });
     }
+    agent = withoutDisabledCopy(agent);
     if (!agent) {
       logger.warn(`[loadAddedAgent] Agent ${conversation.agent_id} not found`);
       return null;
@@ -286,6 +289,8 @@ export async function loadAddedAgent(
   if (!parsedBody) {
     return null;
   }
+  const defaultParamsEndpoint = getAgentInferencePolicy(endpoint, appConfig).customParams
+    ?.defaultParamsEndpoint;
   /** Kept out of the parameters as `buildOptions` and `loadEphemeralAgent` keep
    *  them out of the primary's: request fields, the model and the prompt. */
   const {
@@ -295,10 +300,19 @@ export async function loadAddedAgent(
     chatProjectId: _chatProjectId,
     model: _model,
     promptPrefix,
+    system,
     ...model_parameters
   } = parsedBody;
   const agentModel = getAddedModel(model, specResult);
-  const instructions = typeof promptPrefix === 'string' ? promptPrefix : '';
+  const instructions =
+    resolveEphemeralInstructions({
+      endpoint,
+      defaultParamsEndpoint,
+      model: agentModel,
+      promptPrefix,
+      system,
+      fallback: '',
+    }) ?? '';
 
   const capabilityProfile = resolveMCPClientCapabilityProfile(
     resolveMCPAppsPolicy(appConfig?.mcpSettings?.apps),
@@ -390,7 +404,7 @@ export async function loadAddedAgent(
   }
 
   const serverToolKeys = await mapWithConcurrency(
-    [...mcpServers],
+    orderNames(appConfig, mcpServers),
     getLookupConcurrency(appConfig, 'mcpCatalogLookups'),
     async (mcpServer): Promise<string[]> => {
       /** Address durable catalogs by the effective request overlay; request-scoped
@@ -403,7 +417,9 @@ export async function loadAddedAgent(
         overlayConfig && requiresEphemeralUserConnection(overlayConfig)
           ? null
           : await deps.getMCPServerTools(userId, mcpServer, overlayConfig, capabilityProfile);
-      return serverTools ? Object.keys(serverTools) : [`${mcp_all}${mcp_delimiter}${mcpServer}`];
+      return serverTools
+        ? orderNames(appConfig, Object.keys(serverTools))
+        : [`${mcp_all}${mcp_delimiter}${mcpServer}`];
     },
   );
   for (const keys of serverToolKeys) {

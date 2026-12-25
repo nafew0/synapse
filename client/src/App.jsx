@@ -4,17 +4,10 @@ import { DndProvider } from 'react-dnd';
 import { RouterProvider } from 'react-router-dom';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import { LazyImportProvider } from '@librechat/chat/react';
+import { IconMotion, ToastProvider, useInputModality } from '@librechat/client';
 import { QueryClient, QueryClientProvider, QueryCache, MutationCache } from '@tanstack/react-query';
-import {
-  IconMotion,
-  Toast,
-  ToastViewport,
-  ToastProvider,
-  useInputModality,
-} from '@librechat/client';
 import { FilesHostProvider, appFilesHost } from '~/Providers/FilesHostContext';
 import AccountMovingNotice from '~/components/System/AccountMovingNotice';
-import Direction, { ToastSwipeProvider } from '~/Providers/Direction';
 import { ReportHost, ReportToastProvider } from './components/Report';
 import { ScreenshotProvider, useApiErrorBoundary } from './hooks';
 import WakeLockManager from '~/components/System/WakeLockManager';
@@ -22,9 +15,11 @@ import QueryDevtoolsGate from '~/components/QueryDevtoolsGate';
 import LanguageSync from '~/components/System/LanguageSync';
 import DeploymentTheme from '~/Providers/DeploymentTheme';
 import UiScaleSync from '~/components/System/UiScaleSync';
+import Notifications from './components/Notifications';
 import { importWithRecovery } from '~/lib/assets/lazy';
 import { initializeFontSize } from '~/store/fontSize';
 import { reopenTermsOnRefusal } from '~/utils/terms';
+import Direction from '~/Providers/Direction';
 import { LiveAnnouncer } from '~/a11y';
 import { router } from './routes';
 import '~/Providers/MessagePartsHostContext';
@@ -72,11 +67,10 @@ const App = () => {
           <Direction>
             <LiveAnnouncer>
               <DeploymentTheme>
-                <ToastSwipeProvider>
-                  <ToastProvider>
-                    <ReportToastProvider>
-                      <DndProvider backend={HTML5Backend}>
-                        {/* Location updates commit in the caller's own task instead
+                <ToastProvider>
+                  <ReportToastProvider>
+                    <DndProvider backend={HTML5Backend}>
+                      {/* Location updates commit in the caller's own task instead
                       of React's transition lane. A transition keeps the
                       OUTGOING route painted until the incoming one finishes
                       rendering, so switching conversations left the previous
@@ -90,26 +84,25 @@ const App = () => {
                       that silently rots as call sites are added. Nothing in the
                       app reads route data through router loaders or renders
                       pending UI from `useNavigation`, so the transition buys no
-                      interstitial on any route — it only defers the commit. And
+                      interstitial on any route; it only defers the commit. And
                       conversation state still lives in Recoil, whose
                       transition-safe reads are gated behind
                       `_TRANSITION_SUPPORT_UNSTABLE` hooks this app does not use.
                       Worth revisiting once that state has moved to Jotai. */}
-                        <LazyImportProvider value={importWithRecovery}>
-                          <FilesHostProvider host={appFilesHost}>
-                            <RouterProvider router={router} useTransitions={false} />
-                          </FilesHostProvider>
-                        </LazyImportProvider>
-                        <WakeLockManager />
-                        <QueryDevtoolsGate />
-                        <ReportHost />
-                        <Toast />
-                        <AccountMovingNotice />
-                        <ToastViewport className="right-[var(--toast-area-right,0px)] left-[var(--toast-area-left,0px)]" />
-                      </DndProvider>
-                    </ReportToastProvider>
-                  </ToastProvider>
-                </ToastSwipeProvider>
+                      <LazyImportProvider value={importWithRecovery}>
+                        <FilesHostProvider host={appFilesHost}>
+                          <RouterProvider router={router} useTransitions={false} />
+                        </FilesHostProvider>
+                      </LazyImportProvider>
+                      <WakeLockManager />
+                      <QueryDevtoolsGate />
+                      <ReportHost />
+                      <AccountMovingNotice />
+                      {/* Settings makes the app's root inert, so toasts live beside it. */}
+                      <Notifications container={document.body} />
+                    </DndProvider>
+                  </ReportToastProvider>
+                </ToastProvider>
               </DeploymentTheme>
             </LiveAnnouncer>
           </Direction>

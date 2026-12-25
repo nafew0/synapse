@@ -1,29 +1,33 @@
 import jwt from 'jsonwebtoken';
 import { createHmac } from 'node:crypto';
+import { isTriggered, readTurnKind } from '../agents/chat/origin';
 
 export const AGENT_TRIGGER_SCOPE = 'agent_trigger';
 
 type AgentTriggerRequest = {
   headers?: Record<string, string | string[] | undefined>;
-  _isAgentTrigger?: boolean;
 };
 
 /**
  * Secret for tokens sent to the RAG API. A dedicated `RAG_JWT_SECRET` keeps them apart from
  * login sessions, which are signed with `JWT_SECRET`: the RAG API then rejects session tokens,
  * and its secret can be shared with other environments without exposing session signing.
- * Falls back to `JWT_SECRET` when unset or empty.
+ * Falls back to `JWT_SECRET` when unset or blank.
  */
-const getRagJwtSecret = (): string => process.env.RAG_JWT_SECRET || process.env.JWT_SECRET!;
+const getRagJwtSecret = (): string => {
+  const secret = process.env.RAG_JWT_SECRET;
+  return secret?.trim() ? secret : process.env.JWT_SECRET!;
+};
 
 /**
- * Generate a short-lived JWT for calls to the RAG API, signed with {@link getRagJwtSecret}.
+ * Generate a short-lived JWT signed with the session secret. Calls to the RAG API use
+ * {@link generateRagToken} or {@link generateKbToken} instead.
  * @param {String} userId - The ID of the user.
  * @param {String} [expireIn='5m'] - The expiration time for the token.
  * @returns {String} - The generated JWT token.
  */
 export const generateShortLivedToken = (userId: string, expireIn: string = '5m'): string => {
-  return jwt.sign({ id: userId }, getRagJwtSecret(), {
+  return jwt.sign({ id: userId }, process.env.JWT_SECRET!, {
     expiresIn: expireIn,
     algorithm: 'HS256',
   });
@@ -38,6 +42,17 @@ export const KB_SCOPE = 'kb';
 export const generateKbToken = (tenantId: string, expireIn: string = '5m'): string => {
   return jwt.sign({ id: `kb:${tenantId}`, scope: KB_SCOPE, tenant: tenantId }, getRagJwtSecret(), {
     expiresIn: expireIn,
+    algorithm: 'HS256',
+  });
+};
+
+/**
+ * Signs one request to the RAG API. `entities` names the `entity_id` that request sends, so the
+ * RAG API can refuse any other; it is empty when the request stays in the user's own scope.
+ */
+export const generateRagToken = (userId: string, entityId?: string): string => {
+  return jwt.sign({ id: userId, entities: entityId ? [entityId] : [] }, getRagJwtSecret(), {
+    expiresIn: '5m',
     algorithm: 'HS256',
   });
 };
@@ -70,7 +85,7 @@ export const isAgentTriggerRequest = (req?: AgentTriggerRequest): boolean => {
 
 /** Skip the shared loopback IP bucket while retaining per-user and concurrency limits. */
 export const exemptAgentTriggerFromIpLimiter = (req?: AgentTriggerRequest): boolean =>
-  typeof req?._isAgentTrigger === 'boolean' ? req._isAgentTrigger : isAgentTriggerRequest(req);
+  readTurnKind(req) === undefined ? isAgentTriggerRequest(req) : isTriggered(req);
 
 export const FIXED_SCHEDULE_SCOPE = 'fixed_schedule_v1';
 export const FIXED_SCHEDULE_DISPATCH_PATH = '/api/agents/chat/fixed/dispatch';

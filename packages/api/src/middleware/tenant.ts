@@ -1,3 +1,4 @@
+import path from 'path';
 import { randomUUID } from 'crypto';
 import { unlink } from 'fs/promises';
 import { isMainThread } from 'worker_threads';
@@ -15,6 +16,7 @@ import type { ServerRequest } from '~/types/http';
 import { recordCrossTenantRejection, recordTenantContextFailure } from '~/app/metrics';
 import { validateActiveInstitution } from './institution';
 import { buildSafeRequestLogContext } from './auth';
+import { removeStagingDir } from '~/files/staging';
 
 type ContextUser = {
   tenantId?: string;
@@ -276,7 +278,11 @@ export async function cleanupUploadedFiles(req: UploadRequest): Promise<void> {
   if (paths.length === 0) {
     return;
   }
-  const results = await Promise.allSettled(paths.map((filepath) => unlink(filepath)));
+  const results = await Promise.allSettled(
+    paths.map((filepath) =>
+      unlink(filepath).finally(() => removeStagingDir(path.dirname(filepath))),
+    ),
+  );
   results.forEach((result, index) => {
     if (result.status === 'rejected') {
       logger.error('[restoreTenantContextFromReq] Failed to delete rejected upload:', {

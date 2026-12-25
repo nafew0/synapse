@@ -469,7 +469,11 @@ export function createRoleMethods(
         filter.rename = null;
         values = { ...updates, names: [reservationKey(updates.name)] };
       }
-      const role = await Role.findOneAndUpdate(filter, { $set: values }, { new: true })
+      const role = await Role.findOneAndUpdate(
+        filter,
+        { $set: values },
+        { returnDocument: 'after' },
+      )
         .select('-__v')
         .lean()
         .exec();
@@ -559,7 +563,7 @@ export function createRoleMethods(
       );
     }
     const query = Object.keys(set).length
-      ? Role.findOneAndUpdate(filter, { $set: set }, { new: true })
+      ? Role.findOneAndUpdate(filter, { $set: set }, { returnDocument: 'after' })
       : Role.findOne(filter);
     const role = await query.select('-__v').lean<IRole>().exec();
     const cache = deps.getCache?.(CacheKeys.ROLES);
@@ -1419,7 +1423,7 @@ export function createRoleMethods(
           'rename.owner': owner,
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     )
       .select('+rename')
       .lean();

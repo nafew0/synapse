@@ -7,12 +7,14 @@ import {
   defaultAutoPreparation,
 } from 'librechat-data-provider';
 import type { FilePageScan, SpreadsheetParsing } from 'librechat-data-provider';
-import type { MistralOCRUploadResult, ServerRequest } from '~/types';
+import type { MistralOCRUploadResult } from '~/types';
+import type { TurnCaller } from '~/agents/scope';
 import { spreadsheetToText } from './spreadsheet';
 import { summarizeScan } from '../scan/classify';
 import { assertSafeZipSize } from './zipSafety';
 import { readPdfPages } from '../scan/read';
 import { contentToText } from './odt';
+import { pptxToText } from './pptx';
 import { docxToText } from './docx';
 
 type ParsedDocument = {
@@ -57,7 +59,7 @@ export async function parseDocument({
   ocrMinCharsPerPage = defaultAutoPreparation.ocrMinCharsPerPage,
 }: {
   file: Express.Multer.File;
-  req?: Pick<ServerRequest, 'config'>;
+  req?: Pick<TurnCaller, 'config'>;
   ocrMinCharsPerPage?: number;
 }): Promise<DocumentParseResult> {
   const parseFn = getParserForMimeType(file.mimetype, req?.config?.spreadsheetParsing);
@@ -111,6 +113,9 @@ function getParserForMimeType(
   if (mimetype === 'application/vnd.oasis.opendocument.text') {
     return odtToText;
   }
+  if (mimetype === 'application/vnd.openxmlformats-officedocument.presentationml.presentation') {
+    return slidesToText;
+  }
   return undefined;
 }
 
@@ -142,6 +147,13 @@ async function wordDocToText(file: Express.Multer.File): Promise<ParsedDocument>
 /** Parses OpenDocument Text (.odt), returns text inside, with each table as CSV rows. */
 async function odtToText(file: Express.Multer.File): Promise<ParsedDocument> {
   return { text: contentToText(await extractOdtContentXml(file.path)) };
+}
+
+/** Parses PowerPoint presentation, returns the text on each slide. */
+async function slidesToText(file: Express.Multer.File): Promise<ParsedDocument> {
+  const buffer = await fs.promises.readFile(file.path);
+  await assertSafeZipSize(buffer, { name: file.originalname ?? 'pptx' });
+  return { text: await pptxToText(buffer) };
 }
 
 /**

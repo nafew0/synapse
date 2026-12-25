@@ -1,5 +1,21 @@
 # Upgrading LibreChat
 
+## Amazon DocumentDB and secondary reads
+
+As of v0.8.9, conversation saves can use transactions on DocumentDB. A missing
+collection can abort the entire save with error 303, even for an update that
+matches no documents. With `readPreference=secondaryPreferred`, Mongoose skips
+automatic collection and index creation. LibreChat now creates registered
+collections before startup completes unless you set `MONGO_AUTO_CREATE=false`.
+
+Before upgrading, verify the schema indexes on the primary, especially unique
+indexes. If you manage collections yourself, create missing collections before
+starting the API. To use Mongoose's automatic setup, remove the secondary read
+preference and leave `MONGO_AUTO_CREATE` and `MONGO_AUTO_INDEX` unset. Check
+the startup logs for failed index builds and resolve duplicate data before
+retrying unique indexes. Setting either option to `true` with
+`secondaryPreferred` prevents Mongoose from connecting.
+
 ## Native-only web search after v0.8.8-rc2
 
 Since v0.8.8-rc3 (#15875), `WEB_SEARCH.USE` authorizes both LibreChat's
@@ -65,6 +81,33 @@ promise compatibility across unrelated generation-protocol changes. If an
 existing producer already emits `chunk_batch` frames through explicit opt-in,
 keep those producers away from subscribers that predate batch-frame support,
 or disable coalescing on those producers before introducing older subscribers.
+
+## Several Slack workspaces on one Slack app (databases from v0.8.9)
+
+Skip this unless Slack was used on v0.8.9 **and** you want to connect a second
+workspace to the same Slack app. Everything else, including the workspace you
+already have, works without it.
+
+v0.8.9 allowed one active workspace per Slack app and enforced it with a unique
+index, `slack_active_app`. Newer versions allow several within one tenant, but an
+upgraded database keeps the index. Until it is removed, connecting a second
+workspace is refused as already in use.
+
+Upgrade every server first and make sure none still runs v0.8.9 or older: those
+rely on the index. The upgraded servers can keep running. Back up the database,
+then run from the project root (`/app` in the Docker image), with the deployment's
+`MONGO_URI`:
+
+```sh
+npm run migrate:slack-workspaces:dry-run
+npm run migrate:slack-workspaces -- --writers-upgraded
+```
+
+The dry run changes nothing and shows `legacyIndex: true` if the index is still
+there. The second command refuses to run without `--writers-upgraded`, which
+confirms that no older server is left; it cannot check that itself. It records
+which tenant owns each Slack app, then removes only `slack_active_app`. Running it
+again is harmless. Do not start an older server on this database afterwards.
 
 ## Tenant index migration (v0.8.7 and earlier databases)
 

@@ -1,9 +1,13 @@
 import { logger } from '@librechat/data-schemas';
-import { FileSources, mergeFileConfig } from 'librechat-data-provider';
+import { FileSources, mergeFileConfig, hasModelReadableText } from 'librechat-data-provider';
 import type { TFile } from 'librechat-data-provider';
 import type { TokenCountFn } from '~/utils/text';
-import type { ServerRequest } from '~/types';
+import type { TurnCaller } from '~/agents/scope';
+import type { RequestBody } from '~/types';
 import { processTextWithTokenLimit } from '~/utils/text';
+
+/** The body may lower the configured limit on file text tokens, never raise it. */
+export type TextCaller = TurnCaller & { body?: Pick<RequestBody, 'fileTokenLimit'> };
 
 /**
  * Stand-in text for a user turn that carries attachments but no typed message.
@@ -29,7 +33,7 @@ export function getAttachmentTitleText(files?: TFile[] | null): string {
   return filenames.length > 0 ? `Attached file(s): ${filenames.join(', ')}` : '';
 }
 
-type ContextAttachment = Pick<TFile, 'text' | 'filename' | 'metadata'> & {
+type ContextAttachment = Pick<TFile, 'text' | 'textFormat' | 'filename' | 'metadata'> & {
   source?: string;
   llmDeliveryPath?: string;
 };
@@ -40,7 +44,7 @@ type ContextAttachment = Pick<TFile, 'text' | 'filename' | 'metadata'> & {
  * code sandbox that still carries a short preview — so the model sees what it is working with.
  */
 function getContextText(file: ContextAttachment): string | undefined {
-  if (!file.text || file.llmDeliveryPath === 'none') {
+  if (!hasModelReadableText(file) || file.llmDeliveryPath === 'none') {
     return undefined;
   }
   const source = file.source ?? FileSources.local;
@@ -49,6 +53,22 @@ function getContextText(file: ContextAttachment): string | undefined {
     source === FileSources.text ||
     file.metadata?.preparation?.contextText === true;
   return belongsInContext ? file.text : undefined;
+}
+
+/**
+ * The file token limit for one request. A conversation may ask for less than the configured
+ * limit, never more: the configured limit is the upper bound. Without a usable value from the
+ * request, the configured limit applies.
+ */
+export function resolveFileTokenLimit(
+  requested: number | string | undefined,
+  configured: number | undefined,
+): number | undefined {
+  const value = typeof requested === 'string' && requested.trim() ? Number(requested) : requested;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return configured;
+  }
+  return configured == null ? value : Math.min(value, configured);
 }
 
 /**
@@ -66,7 +86,7 @@ export async function extractFileContext({
   tokenCountFn,
 }: {
   attachments: readonly ContextAttachment[];
-  req?: ServerRequest;
+  req?: TextCaller;
   tokenCountFn: TokenCountFn;
 }): Promise<string | undefined> {
   if (!attachments || attachments.length === 0) {
@@ -74,7 +94,10 @@ export async function extractFileContext({
   }
 
   const fileConfig = mergeFileConfig(req?.config?.fileConfig);
-  const fileTokenLimit = req?.body?.fileTokenLimit ?? fileConfig.fileTokenLimit;
+  const fileTokenLimit = resolveFileTokenLimit(
+    req?.body?.fileTokenLimit,
+    fileConfig.fileTokenLimit,
+  );
 
   if (!fileTokenLimit) {
     // If no token limit, return undefined (no processing)

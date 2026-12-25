@@ -23,7 +23,7 @@ let mockEventSetup: { data?: EventSetupAccess; isError?: boolean } = {};
 let mockAgentsConfig:
   | { capabilities: string[]; channels?: { enabled?: boolean; discord?: { enabled?: boolean } } }
   | undefined;
-let mockDiscordApps = { available: false, hasApplications: false };
+let mockDiscordApps = { available: false, mayHaveApplications: false };
 
 jest.mock('~/components/Channels/discord/queries', () => ({
   useDiscordApplications: () => mockDiscordApps,
@@ -232,7 +232,7 @@ it('offers Provider API keys when only the archive credential slot is configured
 describe('useSettingsContext discord management', () => {
   afterEach(() => {
     mockAgentsConfig = undefined;
-    mockDiscordApps = { available: false, hasApplications: false };
+    mockDiscordApps = { available: false, mayHaveApplications: false };
   });
 
   const canManage = (): boolean =>
@@ -243,7 +243,7 @@ describe('useSettingsContext discord management', () => {
       capabilities: [],
       channels: { enabled: true, discord: { enabled: true } },
     };
-    mockDiscordApps = { available: true, hasApplications: false };
+    mockDiscordApps = { available: true, mayHaveApplications: false };
     expect(canManage()).toBe(true);
   });
 
@@ -252,7 +252,7 @@ describe('useSettingsContext discord management', () => {
       capabilities: [],
       channels: { enabled: false, discord: { enabled: false } },
     };
-    mockDiscordApps = { available: true, hasApplications: true };
+    mockDiscordApps = { available: true, mayHaveApplications: true };
     expect(canManage()).toBe(true);
   });
 
@@ -261,7 +261,7 @@ describe('useSettingsContext discord management', () => {
       capabilities: [],
       channels: { enabled: false, discord: { enabled: false } },
     };
-    mockDiscordApps = { available: true, hasApplications: false };
+    mockDiscordApps = { available: true, mayHaveApplications: false };
     expect(canManage()).toBe(false);
   });
 
@@ -270,7 +270,7 @@ describe('useSettingsContext discord management', () => {
       capabilities: [],
       channels: { enabled: true, discord: { enabled: true } },
     };
-    mockDiscordApps = { available: false, hasApplications: true };
+    mockDiscordApps = { available: false, mayHaveApplications: true };
     expect(canManage()).toBe(false);
   });
 });

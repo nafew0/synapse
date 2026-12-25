@@ -4,6 +4,7 @@ export * from './react/stream';
 export * from './react/subagents';
 export * from './react/usage';
 export * from './react/thread';
+export * from './react/recall';
 export * from './react/latest';
 export { useShared } from './react/shared';
 export * from './react/approval';
@@ -20,12 +21,21 @@ export {
   MessagePartsHostProvider,
   setDefaultMessagePartsHost,
 } from './react/host';
+export { parseDraft } from './core/parts/exhibit';
+export type {
+  ArtifactDraft,
+  SavedArtifacts,
+  ArtifactWriting,
+  LibraryArtifact,
+} from './core/parts/exhibit';
 export type {
   MessagePartsHost,
   MessagePartsUser,
   MessagePartsToast,
   MessagePartsShare,
   LoadedSkill,
+  SkillUndo,
+  SkillUndoResult,
   ContentPartsSlotProps,
   MessagePartMessage,
   MessagePartsMarkdownProps,
@@ -36,6 +46,7 @@ export type {
   MarkdownMermaidProps,
   MarkdownExtensions,
   MessagePartsUserTextPreferences,
+  ExhibitPanel,
   ToolCallChrome,
   ToolCallLocalize,
   SetKeyDialogProps,

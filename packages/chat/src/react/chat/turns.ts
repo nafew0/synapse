@@ -9,6 +9,7 @@ import {
   resolveSender,
   resolveTurnCode,
   createRegenerate,
+  shownTurnMessages,
   isSubmittableMessage,
   isInlineablePastedText,
   markComposerFilesTaken,
@@ -24,6 +25,7 @@ import {
   submissionStartFamily,
   showStopButtonByIndex,
   launchedConversationFamily,
+  sentMessageFamily,
 } from '../generation';
 import { exceedsInlinePasteLimit } from '../../core/turns/size';
 import { revealedQueuedTurnFamily } from '../steer/atoms';
@@ -269,7 +271,7 @@ export function useTurns(
       reasoningOverride,
       code: codeDecision.code,
     });
-    const { submission, currentMsg, initialResponse, submissionMessages, fileEffects } = turn;
+    const { submission, currentMsg, initialResponse, fileEffects } = turn;
     if (fileEffects?.canceledUploadIds?.length && exceedsInlinePasteLimit(submission)) {
       services.notifyPasteTooLarge?.();
       return false;
@@ -320,13 +322,12 @@ export function useTurns(
       initialResponse.messageId,
     );
 
-    if (turn.regenerateShaped) {
-      setMessages([...submissionMessages, initialResponse]);
-      if (initialResponse.parentMessageId != null) {
-        store.set(siblingIdxFamily(siblingKey(initialResponse.parentMessageId)), 0);
-      }
-    } else {
-      setMessages([...submissionMessages, currentMsg, initialResponse]);
+    setMessages(shownTurnMessages(turn));
+    if (!turn.regenerateShaped && !isContinued) {
+      store.set(sentMessageFamily(index), currentMsg.messageId);
+    }
+    if (turn.regenerateShaped && initialResponse.parentMessageId != null) {
+      store.set(siblingIdxFamily(siblingKey(initialResponse.parentMessageId)), 0);
     }
 
     /** Carries the submitted choice through the first saved-chat event instead of re-deriving

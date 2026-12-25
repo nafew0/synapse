@@ -258,7 +258,10 @@ describe('hiding librechat.yaml custom endpoints by key', () => {
         {
           op: 'upsertEntry',
           fieldPath: 'endpoints.custom',
-          entry: endpoint('My Endpoint', { apiKey: '${MY_ENDPOINT_KEY}' }),
+          entry: endpoint('My Endpoint', {
+            apiKey: '${MY_ENDPOINT_KEY}',
+            baseURL: 'https://my.example.com/v1',
+          }),
         },
       ],
     });
@@ -276,17 +279,12 @@ describe('hiding librechat.yaml custom endpoints by key', () => {
       label: name,
       preset: { endpoint: endpointName, model: 'm' },
     });
-    const written = await changes(base, {
-      ops: [
-        { op: 'upsertEntry', fieldPath: 'endpoints.custom', entry: endpoint('Team') },
-        {
-          op: 'set',
-          fieldPath: 'modelSpecs.list',
-          value: [spec('team', 'Team'), spec('mine', 'My Endpoint'), spec('literal', 'Literal')],
-        },
-      ],
+    await seed(base, {
+      endpoints: { custom: [endpoint('Team')] },
+      modelSpecs: {
+        list: [spec('team', 'Team'), spec('mine', 'My Endpoint'), spec('literal', 'Literal')],
+      },
     });
-    expect(written.statusCode).toBe(200);
     try {
       for (const path of ['endpoints.custom["Team"]', 'endpoints.custom["My Endpoint"]']) {
         expect((await tombstone(role, path)).statusCode).toBe(200);

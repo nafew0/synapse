@@ -413,7 +413,7 @@ describe('institutionMembers standalone MongoDB activation', () => {
     expect(mockModels.Institution.findOneAndUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: 'tenant-a' }),
       { $inc: { 'stats.activeMembers': 1 } },
-      { new: true },
+      { returnDocument: 'after' },
     );
     expect(mockModels.User.findOneAndUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -424,7 +424,7 @@ describe('institutionMembers standalone MongoDB activation', () => {
       expect.objectContaining({
         $set: expect.objectContaining({ membershipStatus: 'active' }),
       }),
-      { new: true },
+      { returnDocument: 'after' },
     );
     expect(syncTenantMemberSafely).toHaveBeenCalledWith({ tenantId: 'tenant-a', userId: 'user-a' });
   });

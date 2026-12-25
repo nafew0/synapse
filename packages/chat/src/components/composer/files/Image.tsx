@@ -12,6 +12,7 @@ const Image = ({
   removeLabel,
   removeDisabled,
   progressOverlay,
+  alt,
 }: {
   imageBase64?: string;
   url?: string;
@@ -22,6 +23,8 @@ const Image = ({
   removeDisabled?: boolean;
   /** Host-drawn upload progress in place of the progress ring; see `ImagePreview`. */
   progressOverlay?: ReactNode;
+  /** The file's name, so one thumbnail can be told from the next. */
+  alt?: string;
 }): React.JSX.Element => {
   return (
     <div className="group text-text-secondary relative inline-block text-sm">
@@ -30,6 +33,7 @@ const Image = ({
           them sitting higher than the file cards beside them. */}
       <div className="border-border-medium relative flex overflow-hidden rounded-2xl border">
         <ImagePreview
+          alt={alt}
           source={source}
           imageBase64={imageBase64}
           url={url}

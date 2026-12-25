@@ -1,4 +1,4 @@
-import { Constants, ContentTypes, Tools } from 'librechat-data-provider';
+import { Constants, ContentTypes, Tools, resolveDisplayToolCall } from 'librechat-data-provider';
 import type { StoredContentPart, Agents, PartMetadata } from 'librechat-data-provider';
 import type { PartWithIndex } from '../content';
 import { WEB_READ_TOOL_NAMES, WEB_SEARCH_TOOL_NAMES } from './toolLabels';
@@ -108,12 +108,14 @@ function toCall(part: StoredContentPart, idx: number): StepCall | null {
   if (!toolCall) {
     return null;
   }
+  /** A dispatcher call reads as the tool it ran. */
+  const shown = resolveDisplayToolCall(toolCall);
   const output = typeof toolCall.output === 'string' ? toolCall.output : '';
   const finished = output.length > 0 || toolCall.progress === 1 || toolCall.runStepStatus != null;
   return {
     key: toolCall.id ?? `call-${idx}`,
-    name: toolCall.name ?? '',
-    args: toolCall.args,
+    name: shown.name ?? '',
+    args: shown.args,
     output,
     durationMs: toolCall.runStepDurationMs,
     finished,

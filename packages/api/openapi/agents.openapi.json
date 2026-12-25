@@ -2933,11 +2933,37 @@
           "text_only": {
             "type": "boolean"
           },
+          "allow_parameter_overrides": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "allow_caller_instructions": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "memory_scope": {
             "type": "string",
             "enum": [
               "user",
               "agent"
+            ]
+          },
+          "memory_access": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "none"
+                ]
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "agent_ids": {
@@ -3436,11 +3462,37 @@
           "text_only": {
             "type": "boolean"
           },
+          "allow_parameter_overrides": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "allow_caller_instructions": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "memory_scope": {
             "type": "string",
             "enum": [
               "user",
               "agent"
+            ]
+          },
+          "memory_access": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "none"
+                ]
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "agent_ids": {
@@ -3977,11 +4029,37 @@
           "text_only": {
             "type": "boolean"
           },
+          "allow_parameter_overrides": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "allow_caller_instructions": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "memory_scope": {
             "type": "string",
             "enum": [
               "user",
               "agent"
+            ]
+          },
+          "memory_access": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "none"
+                ]
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "agent_ids": {

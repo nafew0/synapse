@@ -131,12 +131,26 @@ describe('validateFiles', () => {
     },
   );
 
+  it.each([
+    ['GeneralProfile_boot_modified.wprp', ''],
+    ['GeneralProfile_boot_modified.wprp', 'application/octet-stream'],
+  ])(
+    'accepts %s with browser MIME type "%s" and normalizes it to application/xml',
+    (name, browserType) => {
+      const fileList = [makeFile(name, browserType, 128)];
+      const result = validateFiles({ files, fileList, setError, endpointFileConfig, fileConfig });
+      expect(result).toBe(true);
+      expect(fileList[0].type).toBe('application/xml');
+      expect(setError).not.toHaveBeenCalled();
+    },
+  );
+
   it('rejects unknown extensions that report application/octet-stream', () => {
     const fileList = [makeFile('unknown.xyz', 'application/octet-stream', 128)];
     const result = validateFiles({ files, fileList, setError, endpointFileConfig, fileConfig });
     expect(result).toBe(false);
     expect(fileList[0].type).toBe('application/octet-stream');
-    expect(setError).toHaveBeenCalledWith('com_error_files_unsupported');
+    expect(setError).toHaveBeenCalledWith('com_error_files_unsupported_type', { 0: 'unknown.xyz' });
   });
 
   it.each([
@@ -151,7 +165,7 @@ describe('validateFiles', () => {
       const result = validateFiles({ files, fileList, setError, endpointFileConfig, fileConfig });
       expect(result).toBe(false);
       expect(fileList[0].type).toBe('application/vnd.ms-outlook');
-      expect(setError).toHaveBeenCalledWith('com_error_files_unsupported');
+      expect(setError).toHaveBeenCalledWith('com_error_files_unsupported_type', { 0: name });
     },
   );
 
@@ -187,7 +201,7 @@ describe('validateFiles', () => {
       fileConfig: defaultFileConfig,
     });
     expect(result).toBe(false);
-    expect(setError).toHaveBeenCalledWith('com_error_files_unsupported');
+    expect(setError).toHaveBeenCalledWith('com_error_files_unsupported_type', { 0: 'script.ahk' });
   });
 
   it('rejects JSON Lines uploads when a restricted endpoint allowlist excludes text/plain', () => {
@@ -203,7 +217,9 @@ describe('validateFiles', () => {
       fileConfig: defaultFileConfig,
     });
     expect(result).toBe(false);
-    expect(setError).toHaveBeenCalledWith('com_error_files_unsupported');
+    expect(setError).toHaveBeenCalledWith('com_error_files_unsupported_type', {
+      0: 'records.jsonl',
+    });
   });
 
   it('rejects a type outside a restricted endpoint allowlist in unified mode', () => {
@@ -221,7 +237,7 @@ describe('validateFiles', () => {
     });
 
     expect(result).toBe(false);
-    expect(setError).toHaveBeenCalledWith('com_error_files_unsupported');
+    expect(setError).toHaveBeenCalledWith('com_error_files_unsupported_type', { 0: 'notes.txt' });
   });
 
   it('accepts a type the restricted endpoint allowlist permits in unified mode', () => {
@@ -269,7 +285,7 @@ describe('validateFiles', () => {
     ];
     const result = validateFiles({ files, fileList, setError, endpointFileConfig, fileConfig });
     expect(result).toBe(false);
-    expect(setError).toHaveBeenCalledWith('com_error_files_limit', { 0: '3' });
+    expect(setError).toHaveBeenCalledWith('com_error_files_limit', { count: 3 });
   });
 
   it('allows upload when exactly at fileLimit boundary', () => {
@@ -287,7 +303,7 @@ describe('validateFiles', () => {
     const fileList = [makeFile('data.xyz', 'application/x-unknown', 1024)];
     const result = validateFiles({ files, fileList, setError, endpointFileConfig, fileConfig });
     expect(result).toBe(false);
-    expect(setError).toHaveBeenCalledWith('com_error_files_unsupported');
+    expect(setError).toHaveBeenCalledWith('com_error_files_unsupported_type', { 0: 'data.xyz' });
   });
 
   it('normalizes Windows ZIP MIME type before validation', () => {
@@ -312,8 +328,9 @@ describe('validateFiles', () => {
     const fileList = [makeFile('exact.pdf', 'application/pdf', limit)];
     const result = validateFiles({ files, fileList, setError, endpointFileConfig, fileConfig });
     expect(result).toBe(false);
-    expect(setError).toHaveBeenCalledWith('com_error_files_upload_too_large', {
-      0: String(limit / megabyte),
+    expect(setError).toHaveBeenCalledWith('com_error_files_size_limit', {
+      0: `${limit / megabyte}`,
+      1: 'exact.pdf',
     });
   });
 
@@ -362,8 +379,32 @@ describe('validateFiles', () => {
     });
 
     expect(result).toBe(false);
-    expect(setError).toHaveBeenCalledWith('com_error_files_upload_too_large', {
-      0: String(limit / megabyte),
+    expect(setError).toHaveBeenCalledWith('com_error_files_size_limit', {
+      0: `${limit / megabyte}`,
+      1: 'photo.jpg',
+    });
+  });
+
+  it('names every file over the per-file size limit', () => {
+    const limit = 5 * megabyte;
+    endpointFileConfig = makeEndpointConfig({ fileSizeLimit: limit });
+
+    const result = validateFileSizes({
+      files,
+      fileList: [
+        makeFile('big.jpg', 'image/jpeg', limit),
+        makeFile('small.jpg', 'image/jpeg', limit - 1),
+        makeFile('huge.pdf', 'application/pdf', limit + 1),
+      ],
+      setError,
+      endpointFileConfig,
+    });
+
+    expect(result).toBe(false);
+    expect(setError).toHaveBeenCalledTimes(1);
+    expect(setError).toHaveBeenCalledWith('com_error_files_size_limit', {
+      0: `${limit / megabyte}`,
+      1: 'big.jpg, huge.pdf',
     });
   });
 
@@ -374,8 +415,8 @@ describe('validateFiles', () => {
     const fileList = [makeFile('big.pdf', 'application/pdf', 5 * megabyte)];
     const result = validateFiles({ files, fileList, setError, endpointFileConfig, fileConfig });
     expect(result).toBe(false);
-    expect(setError).toHaveBeenCalledWith('com_error_files_total_too_large', {
-      0: String(limit / megabyte),
+    expect(setError).toHaveBeenCalledWith('com_error_files_total_size_limit', {
+      0: `${limit / megabyte}`,
     });
   });
 
@@ -403,8 +444,8 @@ describe('validateFiles', () => {
     });
 
     expect(result).toBe(false);
-    expect(setError).toHaveBeenCalledWith('com_error_files_total_too_large', {
-      0: String(limit / megabyte),
+    expect(setError).toHaveBeenCalledWith('com_error_files_total_size_limit', {
+      0: `${limit / megabyte}`,
     });
   });
 
@@ -441,7 +482,7 @@ describe('validateFiles', () => {
     files = new Map([['f1', makeExtendedFile({ file_id: 'f1', filename: 'existing.pdf' })]]);
     const fileList = [makeFile('huge.pdf', 'application/pdf', limit)];
     validateFiles({ files, fileList, setError, endpointFileConfig, fileConfig });
-    expect(setError).toHaveBeenCalledWith('com_error_files_limit', { 0: '1' });
+    expect(setError).toHaveBeenCalledWith('com_error_files_limit', { count: 1 });
   });
 });
 

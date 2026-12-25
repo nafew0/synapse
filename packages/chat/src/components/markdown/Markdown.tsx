@@ -1,11 +1,15 @@
-import React, { memo, useMemo, useRef, useEffect } from 'react';
+import React, { memo, useMemo, useRef, useEffect, useContext } from 'react';
 import type { NamedExoticComponent } from 'react';
+import { remarkWithoutCitations, withoutUnfinishedCitation } from '../../core/markdown/citations';
+import { remarkResources, withoutUnfinishedMarker } from '../../core/markdown/resources';
+import { ResourceContext } from '../../react/parts/resources';
 import { useRehypeModules } from '../../react/parts/rehype';
 import { useMessagePartsHost } from '../../react/host';
 import { rehypeList, replyRemark } from './plugins';
 import { FADE_HYDRATION_THRESHOLD } from '../fade';
 import MarkdownErrorBoundary from './Boundary';
 import { markdownElements } from './elements';
+import { resourceElements } from './Resource';
 import { hideSandboxPaths } from './sandbox';
 import MarkdownBlocks from './Blocks';
 
@@ -24,26 +28,41 @@ const Markdown: NamedExoticComponent<MarkdownProps> = memo(function Markdown({
   content: rawContent = '',
   isLatestMessage,
 }: MarkdownProps) {
-  const content = useMemo(() => hideSandboxPaths(rawContent), [rawContent]);
+  const written = useMemo(() => hideSandboxPaths(rawContent), [rawContent]);
   const { useMessage, useLaTeXParsing, useSmoothStreaming, markdownExtensions } =
     useMessagePartsHost();
   const { isSubmitting = false } = useMessage();
   const smoothStreaming = useSmoothStreaming();
   const LaTeXParsing = useLaTeXParsing();
+  const streaming = isLatestMessage && isSubmitting;
+  /** Markers are read only where something draws them; elsewhere they stay text. */
+  const resources = useContext(ResourceContext) != null;
+  const extensions = markdownExtensions?.();
+  const citations = extensions?.elements?.citation != null;
+  let content = written;
+  if (streaming) {
+    content = citations ? content : withoutUnfinishedCitation(content);
+    content = resources ? withoutUnfinishedMarker(content) : content;
+  }
   const rehypeModules = useRehypeModules(content);
   const isInitializing = content === '';
-  const extensions = markdownExtensions?.();
   const remarkPlugins = useMemo(
-    () => replyRemark(LaTeXParsing, extensions?.remarkPlugins),
-    [LaTeXParsing, extensions],
+    () =>
+      replyRemark(LaTeXParsing, [
+        ...(extensions?.remarkPlugins ?? []),
+        ...(resources ? [remarkResources] : []),
+        ...(citations ? [] : [remarkWithoutCitations]),
+      ]),
+    [LaTeXParsing, extensions, resources, citations],
   );
   const components = useMemo(
     () =>
-      extensions?.elements ? { ...markdownElements, ...extensions.elements } : markdownElements,
-    [extensions],
+      extensions?.elements || resources
+        ? { ...markdownElements, ...(resources && resourceElements), ...extensions?.elements }
+        : markdownElements,
+    [extensions, resources],
   );
 
-  const streaming = isLatestMessage && isSubmitting;
   const animate = smoothStreaming && streaming;
 
   // Hydration signal for the fade: substantial content already present at the

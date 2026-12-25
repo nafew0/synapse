@@ -4,6 +4,7 @@ import type { TCustomConfig } from 'librechat-data-provider';
 import type {
   BalanceReservationRequest,
   BalanceReservationRenewal,
+  BalanceReservationTransfer,
   BalanceReservationRelease,
   BalanceReservationResult,
   IBalancePendingRefill,
@@ -122,7 +123,8 @@ export interface TxData {
    */
   tenantId?: string;
   requireTenant?: boolean;
-  balance?: Partial<TCustomConfig['balance']>;
+  /** `null` when the caller resolved no balance config: the same as none. */
+  balance?: Partial<TCustomConfig['balance']> | null;
   transactions?: { enabled?: boolean };
 }
 
@@ -167,6 +169,28 @@ function initialDebitBalance(balance: TxData['balance']): IBalanceUpdate | undef
   };
 }
 
+/** The guard on `tokenCredits` and the matching update that apply `delta` without going below zero */
+function balanceWrite(
+  credits: number | null | undefined,
+  delta: number,
+  setValues: Omit<IBalanceUpdate, 'tokenCredits'> = {},
+) {
+  if (credits == null) {
+    return { guard: null, update: { $set: { ...setValues, tokenCredits: Math.max(0, delta) } } };
+  }
+  if (credits >= -delta) {
+    return {
+      guard: { $gte: -delta },
+      update: {
+        $inc: { tokenCredits: delta },
+        /** Some engines reject an empty `$set` */
+        ...(Object.keys(setValues).length > 0 && { $set: setValues }),
+      },
+    };
+  }
+  return { guard: { $lt: -delta }, update: { $set: { ...setValues, tokenCredits: 0 } } };
+}
+
 export function createTransactionMethods(
   mongoose: typeof import('mongoose'),
   txMethods: {
@@ -183,7 +207,7 @@ export function createTransactionMethods(
   }: {
     user: string;
     incrementValue: number;
-    setValues?: IBalanceUpdate;
+    setValues?: Omit<IBalanceUpdate, 'tokenCredits'>;
     balanceConfig?: TxData['balance'];
   }) => Promise<IBalance>;
   bulkInsertTransactions: (docs: TransactionData[]) => Promise<{ insertedIndexes: number[] }>;
@@ -210,6 +234,7 @@ export function createTransactionMethods(
   createTransaction: (_txData: TxData) => Promise<TransactionResult | undefined>;
   reserveBalance: (request: BalanceReservationRequest) => Promise<BalanceReservationResult | null>;
   renewBalanceReservation: (params: BalanceReservationRenewal) => Promise<void>;
+  takeBalanceReservation: (params: BalanceReservationTransfer) => Promise<boolean>;
   releaseBalanceReservation: (params: BalanceReservationRelease) => Promise<void>;
   createStructuredTransaction: (_txData: TxData) => Promise<TransactionResult | undefined>;
   reportDuplicateRequestKeys: (
@@ -403,8 +428,13 @@ export function createTransactionMethods(
   }
 
   /**
-   * Updates a user's token balance using optimistic concurrency control.
-   * Always returns an IBalance or throws after exhausting retries.
+   * Applies `incrementValue` to a user's balance, which never goes below zero.
+   *
+   * The write is guarded on whether the balance covers the cost, not on the exact value read: it
+   * increments while the balance covers it and sets zero while it does not. Concurrent updates
+   * therefore all commit, and only one that moves the balance across the cost between the read and
+   * the write makes the attempt repeat. Plain operators keep it portable to engines without
+   * pipeline updates. Always returns an IBalance or throws after exhausting retries.
    */
   async function updateBalance({
     user,
@@ -414,7 +444,7 @@ export function createTransactionMethods(
   }: {
     user: string;
     incrementValue: number;
-    setValues?: IBalanceUpdate;
+    setValues?: Omit<IBalanceUpdate, 'tokenCredits'>;
     balanceConfig?: TxData['balance'];
   }): Promise<IBalance> {
     const Balance = mongoose.models.Balance as Model<IBalance>;
@@ -423,35 +453,11 @@ export function createTransactionMethods(
     let lastError: Error | null = null;
 
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      let currentBalanceDoc: IBalance | null;
       try {
-        currentBalanceDoc = await Balance.findOne({ user })
+        const record = await Balance.findOne({ user })
           .sort(oldestFirst)
           .lean<IBalance & { _id: Types.ObjectId }>();
-        const currentCredits = currentBalanceDoc ? currentBalanceDoc.tokenCredits : 0;
-        const potentialNewCredits = currentCredits + incrementValue;
-        const newCredits = Math.max(0, potentialNewCredits);
-
-        const updatePayload = {
-          $set: {
-            tokenCredits: newCredits,
-            ...(setValues ?? {}),
-          },
-        };
-
-        let updatedBalance: IBalance | null = null;
-        if (currentBalanceDoc) {
-          updatedBalance = await Balance.findOneAndUpdate(
-            { _id: currentBalanceDoc._id, tokenCredits: currentCredits },
-            updatePayload,
-            { new: true },
-          ).lean<IBalance & { _id: Types.ObjectId }>();
-
-          if (updatedBalance) {
-            return updatedBalance;
-          }
-          lastError = new Error(`Concurrency conflict for user ${user} on attempt ${attempt}.`);
-        } else {
+        if (!record) {
           await upsertBalanceRecord(
             user,
             {},
@@ -459,6 +465,17 @@ export function createTransactionMethods(
           );
           continue;
         }
+
+        const { guard, update } = balanceWrite(record.tokenCredits, incrementValue, setValues);
+        const updated = await Balance.findOneAndUpdate(
+          { _id: record._id, tokenCredits: guard },
+          update,
+          { returnDocument: 'after' },
+        ).lean<IBalance & { _id: Types.ObjectId }>();
+        if (updated) {
+          return updated;
+        }
+        lastError = new Error(`Concurrency conflict for user ${user} on attempt ${attempt}.`);
       } catch (error) {
         logger.error(`[updateBalance] Error during attempt ${attempt} for user ${user}:`, error);
         lastError = error instanceof Error ? error : new Error(String(error));
@@ -472,7 +489,7 @@ export function createTransactionMethods(
     }
 
     logger.error(
-      `[updateBalance] Failed to update balance for user ${user} after ${maxRetries} attempts.`,
+      `[updateBalance] Balance change of ${incrementValue} credits was not applied for user ${user} after ${maxRetries} attempts.`,
     );
     throw (
       lastError ??
@@ -628,7 +645,7 @@ export function createTransactionMethods(
       ? await Balance.findOneAndUpdate(
           { user },
           { $set: set },
-          { new: true, sort: oldestFirst },
+          { returnDocument: 'after', sort: oldestFirst },
         ).lean<IBalance>()
       : await Balance.findOne({ user })
           .sort(oldestFirst)
@@ -641,7 +658,7 @@ export function createTransactionMethods(
       Balance.findOneAndUpdate(
         { _id: user },
         { ...(updatesExisting ? { $set: set } : {}), $setOnInsert: { ...setOnInsert, user } },
-        { upsert: true, new: true },
+        { upsert: true, returnDocument: 'after' },
       ).lean<IBalance & { _id: Types.ObjectId }>();
     try {
       return await create();
@@ -790,6 +807,25 @@ export function createTransactionMethods(
       { $set: { 'reservations.$[held].expiresAt': expiresAt } },
       { arrayFilters: [{ 'held.id': reservationId }] },
     );
+  }
+
+  /**
+   * Gives an in-flight reservation to another holder, under a new id and expiry. Resolves to
+   * `false` when it was released, pruned or taken over before.
+   */
+  async function takeBalanceReservation({
+    user,
+    reservationId,
+    nextId,
+    expiresAt,
+  }: BalanceReservationTransfer): Promise<boolean> {
+    const Balance = mongoose.models.Balance as Model<IBalance>;
+    const { matchedCount } = await Balance.updateOne(
+      { user, 'reservations.id': reservationId },
+      { $set: { 'reservations.$[held].id': nextId, 'reservations.$[held].expiresAt': expiresAt } },
+      { arrayFilters: [{ 'held.id': reservationId }] },
+    );
+    return matchedCount === 1;
   }
 
   /** Releases an in-flight reservation; releasing an unknown or already pruned id is a no-op. */
@@ -1191,7 +1227,7 @@ export function createTransactionMethods(
     return Balance.findOneAndUpdate(
       { user, tokenCredits: null },
       { $set: { tokenCredits, ...(sync && Object.keys(sync).length > 0 ? sync : {}) } },
-      { new: true, sort: oldestFirst },
+      { returnDocument: 'after', sort: oldestFirst },
     ).lean<IBalance & { _id: Types.ObjectId }>();
   }
 
@@ -1209,6 +1245,7 @@ export function createTransactionMethods(
     createTransaction,
     reserveBalance,
     renewBalanceReservation,
+    takeBalanceReservation,
     releaseBalanceReservation,
     createStructuredTransaction,
     reportDuplicateRequestKeys,

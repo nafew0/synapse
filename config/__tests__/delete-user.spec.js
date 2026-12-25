@@ -52,8 +52,13 @@ const mockMongoFavorites = {
 };
 
 const mockPurgeSubscriptions = jest.fn(async () => 0);
+const mockWithdrawConnections = jest.fn(async () => 0);
 jest.mock('../connect', () => jest.fn(async () => undefined));
-jest.mock('mongoose', () => ({ disconnect: jest.fn(async () => undefined) }));
+jest.mock('mongoose', () => ({
+  Schema: jest.requireActual('mongoose').Schema,
+  models: {},
+  disconnect: jest.fn(async () => undefined),
+}));
 jest.mock('@librechat/data-schemas', () => ({
   createModels: () => new Proxy({}, { get: (_target, prop) => mockModelFor(prop) }),
   createMethods: (_mongoose, deps) => ({ ...mockMethods, ...deps.toolFavorites }),
@@ -61,6 +66,7 @@ jest.mock('@librechat/data-schemas', () => ({
   createFixedScheduleHold: () => ({ claim: jest.fn() }),
   runAsSystem: (operation) => operation(),
   tenantStorage: mockTenantStorage,
+  createConnections: () => ({ withdrawAdded: mockWithdrawConnections }),
   createSubscriptions: () => ({ purge: mockPurgeSubscriptions }),
 }));
 jest.mock('@librechat/api', () => ({
@@ -376,10 +382,13 @@ describe('Delete user CLI', () => {
         openCheckpointDeletion: mockOpenCheckpointDeletion,
         deleteSharedLinks: expect.any(Function),
         deleteSubscriptions: expect.any(Function),
+        withdrawTokenConnections: expect.any(Function),
       }),
     );
     await deps.deleteSubscriptions(USER_ID);
     expect(mockPurgeSubscriptions).toHaveBeenCalledWith(USER_ID);
+    await deps.withdrawTokenConnections(USER_ID);
+    expect(mockWithdrawConnections).toHaveBeenCalledWith(USER_ID);
     await deps.deleteSharedLinks(USER_ID);
     expect(mockDeleteAllSharedLinksWithCleanup).toHaveBeenCalledWith(USER_ID, {
       awaitCleanup: true,

@@ -43,6 +43,7 @@ import {
 import { useSharePointFileHandlingNoChatContext } from '~/hooks/Files/useSharePointFileHandling';
 import { getUploadToolAllowances, PER_FILE_UPLOAD_ROUTE } from '~/utils';
 import { useGetStartupConfig, useGetFileConfig } from '~/data-provider';
+import useSharePointEnabled from '~/hooks/Files/useSharePointEnabled';
 import { useFileHandlingNoChatContext } from '~/hooks/Files';
 import usePhoneUpload from '~/hooks/Files/usePhoneUpload';
 import { ephemeralAgentByConvoId } from '~/store';
@@ -94,9 +95,7 @@ export interface UseAttachItems {
   onFileChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
   isSharePointDialogOpen: boolean;
   setIsSharePointDialogOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  onSharePointFilesSelected: (files: SharePointFile[]) => Promise<void>;
-  isProcessing: boolean;
-  downloadProgress: ReturnType<typeof useSharePointFileHandlingNoChatContext>['downloadProgress'];
+  onSharePointFilesSelected: (files: SharePointFile[]) => void;
   maxSelectionCount: number | undefined;
   /** "Upload from phone": the caller mounts its dialog beside the SharePoint one. */
   phoneUpload: PhoneUpload;
@@ -150,7 +149,9 @@ export default function useAttachItems({
   const toolResourceRef = useRef<string | undefined>();
   const [sharePointResource, setSharePointResource] = useState<string | undefined>();
   const [isSharePointDialogOpen, setIsSharePointDialogOpen] = useState(false);
+  const ephemeralAgent = useRecoilValue(ephemeralAgentByConvoId(conversationId));
   const [, setEphemeralAgent] = useRecoilState(ephemeralAgentByConvoId(conversationId));
+  const executeCode = ephemeralAgent?.[EToolResources.execute_code] === true;
 
   const { showToast } = useToastContext();
   const { handleFileChange, handleFiles } = useFileHandlingNoChatContext(undefined, {
@@ -159,17 +160,16 @@ export default function useAttachItems({
     setFiles,
     setFilesLoading,
     conversation,
+    executeCode,
   });
-  const { handleSharePointFiles, isProcessing, downloadProgress } =
-    useSharePointFileHandlingNoChatContext(
-      { toolResource: sharePointResource },
-      { index, files, setFiles, setFilesLoading, conversation },
-    );
+  const { handleSharePointFiles } = useSharePointFileHandlingNoChatContext(
+    { toolResource: sharePointResource },
+    { index, files, setFiles, setFilesLoading, conversation, executeCode },
+  );
 
-  const ephemeralAgent = useRecoilValue(ephemeralAgentByConvoId(conversationId));
   const { agentsConfig } = useGetAgentsConfig();
   const { data: startupConfig } = useGetStartupConfig();
-  const sharePointEnabled = startupConfig?.sharePointFilePickerEnabled;
+  const sharePointEnabled = useSharePointEnabled();
   /** With preparation on, the menu is two plain choices and Synapse works out the rest. */
   const autoPreparationEnabled = startupConfig?.autoFilePreparationEnabled === true;
   const { data: fileConfig = null } = useGetFileConfig({
@@ -488,13 +488,8 @@ export default function useAttachItems({
   );
 
   const onSharePointFilesSelected = useCallback(
-    async (sharePointFiles: unknown[]) => {
-      try {
-        await handleSharePointFiles(sharePointFiles as Parameters<typeof handleSharePointFiles>[0]);
-        setIsSharePointDialogOpen(false);
-      } catch (error) {
-        console.error('SharePoint file processing error:', error);
-      }
+    (sharePointFiles: SharePointFile[]) => {
+      void handleSharePointFiles(sharePointFiles);
     },
     [handleSharePointFiles],
   );
@@ -506,8 +501,6 @@ export default function useAttachItems({
     isSharePointDialogOpen,
     setIsSharePointDialogOpen,
     onSharePointFilesSelected,
-    isProcessing,
-    downloadProgress,
     maxSelectionCount: endpointFileConfig?.fileLimit,
     phoneUpload,
   };

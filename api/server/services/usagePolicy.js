@@ -224,7 +224,7 @@ async function createUsagePolicy({
             timezone: preview.proposedPolicy.timezone,
           },
         },
-        { new: true, session },
+        { returnDocument: 'after', session },
       )
       .lean()
       .exec();

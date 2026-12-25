@@ -8,7 +8,6 @@ import {
   AuthTypeEnum,
 } from 'librechat-data-provider';
 import {
-  Label,
   Button,
   Spinner,
   Textarea,
@@ -19,6 +18,7 @@ import {
   OGDialogContent,
   OGDialogDescription,
   useToastContext,
+  labelVariants,
 } from '@librechat/client';
 import type {
   Action,
@@ -30,9 +30,11 @@ import type { ActionAuthForm } from '~/common';
 import type { Spec } from './ActionsTable';
 import { ActionsTable, ActionsTableSkeleton, columns } from './ActionsTable';
 import ActionCallback from '~/components/SidePanel/Agents/ActionCallback';
+import { getErrorInfo, recordError } from '~/utils/errors';
 import { useUpdateAgentAction } from '~/data-provider';
-import useErrorToast from '~/hooks/useErrorToast';
+import { getActionErrorMessage } from './errors';
 import { useLocalize } from '~/hooks';
+import { cn } from '~/utils';
 
 const debouncedValidation = debounce(
   (input: string, callback: (result: ValidationResult) => void) => {
@@ -67,7 +69,6 @@ export default function ActionsInput({
 
   const localize = useLocalize();
   const { showToast } = useToastContext();
-  const showErrorToast = useErrorToast();
   const { handleSubmit, reset } = useFormContext<ActionAuthForm>();
   const [validationResult, setValidationResult] = useState<null | ValidationResult>(null);
   const [inputValue, setInputValue] = useState('');
@@ -122,7 +123,11 @@ export default function ActionsInput({
       }
     },
     onError(error) {
-      showErrorToast(error, 'com_ui_update_action_error');
+      recordError(getErrorInfo(error));
+      showToast({
+        message: getActionErrorMessage(error, localize),
+        status: 'error',
+      });
     },
   });
 
@@ -276,9 +281,9 @@ export default function ActionsInput({
       </div>
       {(data || showSkeleton) && (
         <div className="mt-4 flex min-h-0 flex-1 flex-col">
-          <Label className="mb-1 shrink-0 font-medium">
+          <h3 className={cn(labelVariants(), 'mb-1 shrink-0 font-medium')}>
             {localize('com_ui_available_actions')}
-          </Label>
+          </h3>
           <div className="min-h-0 flex-1 overflow-y-auto">
             {data ? <ActionsTable columns={columns} data={data} /> : <ActionsTableSkeleton />}
           </div>
@@ -301,7 +306,7 @@ export default function ActionsInput({
       </div>
 
       <OGDialog open={isSchemaDialogOpen} onOpenChange={setIsSchemaDialogOpen}>
-        <OGDialogContent className="flex h-[85vh] max-h-[85vh] w-11/12 max-w-5xl flex-col gap-3 p-5">
+        <OGDialogContent className="flex h-[85vh] max-h-[85vh] w-11/12 max-w-5xl flex-col gap-3">
           <OGDialogHeader className="space-y-0 pe-10">
             <OGDialogTitle className="text-start text-sm font-medium">
               {localize('com_ui_schema')}

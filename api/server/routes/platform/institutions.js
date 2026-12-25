@@ -224,7 +224,7 @@ router.get('/', async (req, res) => {
       Promise.all([db.listInstitutions({ filter, limit, offset }), db.countInstitutions(filter)]),
     );
     return res.status(200).json({ institutions, total, limit, offset });
-  } catch (error) {
+  } catch (_error) {
     return res.status(500).json({ error: 'Failed to list institutions' });
   }
 });
@@ -236,7 +236,7 @@ router.delete('/:tenantId', async (req, res) => {
       models.Institution.findOneAndUpdate(
         { tenantId: tenantId.trim(), status: { $ne: 'closed' } },
         { $set: { status: 'closed' } },
-        { new: true },
+        { returnDocument: 'after' },
       )
         .lean()
         .exec(),
@@ -404,7 +404,7 @@ router.get('/:tenantId', async (req, res) => {
       return res.status(404).json({ error: 'Institution not found' });
     }
     return res.status(200).json({ institution });
-  } catch (error) {
+  } catch (_error) {
     return res.status(500).json({ error: 'Failed to get institution' });
   }
 });
@@ -437,7 +437,7 @@ router.patch('/:tenantId/ocr-access', async (req, res) => {
       models.Institution.findOneAndUpdate(
         { tenantId: tenantId.trim() },
         { $set: { ocrAccess: enabled } },
-        { new: false, projection: { ocrAccess: 1, name: 1 } },
+        { returnDocument: 'before', projection: { ocrAccess: 1, name: 1 } },
       )
         .lean()
         .exec(),
@@ -481,7 +481,7 @@ router.put('/:tenantId/bdren-organization', async (req, res) => {
       : { $unset: { bdrenOrganizationId: 1 } };
     const before = await runAsSystem(() =>
       models.Institution.findOneAndUpdate({ tenantId: tenantId.trim() }, update, {
-        new: false,
+        returnDocument: 'before',
         projection: { bdrenOrganizationId: 1, name: 1 },
       })
         .lean()

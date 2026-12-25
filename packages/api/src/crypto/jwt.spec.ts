@@ -6,6 +6,7 @@ import {
   verifyFixedScheduleToken,
   selectTriggerJwtKey,
   generateAgentTriggerToken,
+  generateRagToken,
   generateShortLivedToken,
   isAgentTriggerRequest,
 } from './jwt';
@@ -82,13 +83,12 @@ describe('agent trigger identity', () => {
 });
 
 describe('RAG API tokens', () => {
-  const original = { jwt: process.env.JWT_SECRET, rag: process.env.RAG_JWT_SECRET };
-
-  const restore = (key: 'JWT_SECRET' | 'RAG_JWT_SECRET', value: string | undefined) => {
+  const { JWT_SECRET, RAG_JWT_SECRET } = process.env;
+  const restore = (name: string, value?: string) => {
     if (value == null) {
-      delete process.env[key];
+      delete process.env[name];
     } else {
-      process.env[key] = value;
+      process.env[name] = value;
     }
   };
 
@@ -98,13 +98,46 @@ describe('RAG API tokens', () => {
   });
 
   afterAll(() => {
-    restore('JWT_SECRET', original.jwt);
-    restore('RAG_JWT_SECRET', original.rag);
+    restore('JWT_SECRET', JWT_SECRET);
+    restore('RAG_JWT_SECRET', RAG_JWT_SECRET);
+  });
+
+  it('names the one entity the request sends, or none', () => {
+    expect(jwt.verify(generateRagToken('user-1', 'agent-1'), 'session-secret')).toMatchObject({
+      id: 'user-1',
+      entities: ['agent-1'],
+    });
+    expect(jwt.verify(generateRagToken('user-1'), 'session-secret')).toMatchObject({
+      id: 'user-1',
+      entities: [],
+    });
+  });
+
+  it('expires after five minutes', () => {
+    const payload = jwt.decode(generateRagToken('user-1')) as jwt.JwtPayload;
+    expect(payload.exp! - payload.iat!).toBe(300);
+  });
+
+  it('signs with its own key, so the token is no session token', () => {
+    process.env.RAG_JWT_SECRET = 'rag-secret';
+    const token = generateRagToken('user-1');
+    expect(jwt.verify(token, 'rag-secret')).toMatchObject({ id: 'user-1' });
+    expect(() => jwt.verify(token, 'session-secret')).toThrow('invalid signature');
+    expect(jwt.verify(generateShortLivedToken('user-1'), 'session-secret')).toMatchObject({
+      id: 'user-1',
+    });
+  });
+
+  it.each(['', '  '])('reads a blank key (%j) as unset', (secret) => {
+    process.env.RAG_JWT_SECRET = secret;
+    expect(jwt.verify(generateRagToken('user-1'), 'session-secret')).toMatchObject({
+      id: 'user-1',
+    });
   });
 
   it('signs with RAG_JWT_SECRET, so the session secret cannot verify it', () => {
     process.env.RAG_JWT_SECRET = 'rag-secret';
-    const token = generateShortLivedToken('user-1');
+    const token = generateRagToken('user-1');
 
     expect(jwt.verify(token, 'rag-secret', { algorithms: ['HS256'] })).toMatchObject({
       id: 'user-1',
@@ -115,9 +148,9 @@ describe('RAG API tokens', () => {
   });
 
   it('falls back to JWT_SECRET when RAG_JWT_SECRET is unset or empty', () => {
-    const unset = generateShortLivedToken('user-1');
+    const unset = generateRagToken('user-1');
     process.env.RAG_JWT_SECRET = '';
-    const empty = generateShortLivedToken('user-1');
+    const empty = generateRagToken('user-1');
 
     for (const token of [unset, empty]) {
       expect(jwt.verify(token, 'session-secret', { algorithms: ['HS256'] })).toMatchObject({

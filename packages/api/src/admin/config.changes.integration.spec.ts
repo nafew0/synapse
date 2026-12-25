@@ -896,6 +896,30 @@ describe('POST …/changes: env references and the credentials a write leaves el
     ]);
   });
 
+  it('refuses a private address a change adds, and not one the document already held', async () => {
+    const params = nextParams();
+    const held = endpoint('held', { baseURL: 'http://10.0.0.5:11434/v1' });
+    await seedDocument(params.principalId, { endpoints: { custom: [held] } }, []);
+    const upsert = (entry: Record<string, unknown>) =>
+      send({ ops: [{ op: 'upsertEntry', fieldPath: 'endpoints.custom', entry }] }, params);
+
+    const refused = await upsert(endpoint('new', { baseURL: 'http://ollama:11434/v1' }));
+    expect(refused.status).toBe(400);
+    expect(refused.body).toMatchObject({
+      code: 'CONFIG_OVERRIDE_INVALID',
+      issues: [
+        {
+          segments: ['endpoints', 'custom', '1', 'baseURL'],
+          code: 'custom',
+          params: { reason: 'private_address', address: 'ollama:11434' },
+        },
+      ],
+    });
+
+    const saved = await upsert(endpoint('new', { baseURL: 'https://models.example.com/v1' }));
+    expect(saved.status).toBe(200);
+  });
+
   it('names an upserted entry where the batch leaves it, after a later removal', async () => {
     const params = nextParams();
     await seedDocument(
@@ -1545,14 +1569,14 @@ describe("POST …/changes: hiding or removing the endpoint a profile's model sp
     ['an unset of the list', { op: 'unset', fieldPath: 'endpoints.custom' }],
   ])("takes the spec with %s of the profile's own endpoint", async (_case, op) => {
     const params = nextParams();
-    const written = await patchFields(
-      [
-        { fieldPath: 'endpoints.custom', value: [endpoint('Router')] },
-        { fieldPath: 'modelSpecs.list', value: [spec('router', 'Router')] },
-      ],
-      params,
+    await seedDocument(
+      params.principalId,
+      {
+        endpoints: { custom: [endpoint('Router')] },
+        modelSpecs: { list: [spec('router', 'Router')] },
+      },
+      [],
     );
-    expect(written.status).toBe(200);
 
     const { status, body } = await send({ ops: [op] }, params);
 
@@ -1563,7 +1587,8 @@ describe("POST …/changes: hiding or removing the endpoint a profile's model sp
     expect(valueAt(overrides, ['modelSpecs', 'list'])).toEqual([spec('router', 'Router')]);
   });
 
-  it('still refuses a spec the batch writes for the endpoint it hides', async () => {
+  /** Synapse: the model list has its own admin API, so the generic one skips it for every profile. */
+  it('skips a spec the batch writes for the endpoint it hides', async () => {
     const params = nextParams();
 
     const { status, body } = await send(
@@ -1576,14 +1601,13 @@ describe("POST …/changes: hiding or removing the endpoint a profile's model sp
       params,
     );
 
-    expect(status).toBe(400);
-    expect(body.issues).toEqual([
-      expect.objectContaining({
-        path: 'modelSpecs.list.0.preset.endpoint',
-        code: 'unknown_spec_endpoint',
-      }),
+    expect(status).toBe(200);
+    expect(body.applied.map(({ opIndex }) => opIndex)).toEqual([0]);
+    expect(body.skipped.map(({ opIndex, reason }) => [opIndex, reason])).toEqual([
+      [1, 'dedicated_section'],
     ]);
-    expect(await storedDocument(params.principalId)).toBeNull();
+    const { overrides } = (await storedDocument(params.principalId))!;
+    expect(valueAt(overrides, ['modelSpecs', 'list'])).toBeUndefined();
   });
 });
 

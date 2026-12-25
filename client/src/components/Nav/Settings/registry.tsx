@@ -14,7 +14,7 @@ import {
 } from '../SettingsTabs/Speech/TTS';
 import { SpeechToTextSwitch, LanguageSTTDropdown } from '../SettingsTabs/Speech/STT';
 import EnableTwoFactorItem from '../SettingsTabs/Account/TwoFactorAuthentication';
-import LangfuseConnection from '../SettingsTabs/Integrations/LangfuseConnection';
+import NotificationPosition from '../SettingsTabs/General/NotificationPosition';
 import ClockFormatSelector from '../SettingsTabs/General/ClockFormatSelector';
 import ImportConversations from '../SettingsTabs/Data/ImportConversations';
 import AnalyticsConsentToggle from '../SettingsTabs/Data/AnalyticsConsent';
@@ -29,17 +29,18 @@ import Integrations from '../SettingsTabs/Integrations/Integrations';
 import FontSizeSelector from '../SettingsTabs/Chat/FontSizeSelector';
 import ChatTitleInTab from '../SettingsTabs/General/ChatTitleInTab';
 import SidebarContent from '../SettingsTabs/General/SidebarContent';
+import { ArchivedChats } from '../SettingsTabs/Data/ArchivedChats';
 import DuringRunAction from '../SettingsTabs/Chat/DuringRunAction';
 import SidebarLabels from '../SettingsTabs/General/SidebarLabels';
 import DeleteAccount from '../SettingsTabs/Account/DeleteAccount';
 import StatefulWorkspaceDefault from './StatefulWorkspaceDefault';
-import LinksSettings from '~/components/Channels/LinksSettings';
 import { ManageFiles } from '../SettingsTabs/Data/ManageFiles';
 import ChangeEmail from '../SettingsTabs/Account/ChangeEmail';
 import { ClearChats } from '../SettingsTabs/Data/ClearChats';
 import { TokenCredits, AutoRefill } from './BillingControls';
 import AdminPanel from '../SettingsTabs/General/AdminPanel';
 import SharedLinks from '../SettingsTabs/Data/SharedLinks';
+import { followResponseAtom } from '~/store/autoScroll';
 import Passkeys from '../SettingsTabs/Account/Passkeys';
 import ProviderKeys from '../SettingsTabs/ProviderKeys';
 import { showLiaAtom } from '~/components/Lia/store';
@@ -240,6 +241,14 @@ export const registry: SettingEntry[] = [
       },
     }),
   },
+  {
+    id: 'notificationPosition',
+    tab: GENERAL,
+    section: 'notifications',
+    labelKey: 'com_nav_notification_position',
+    keywords: ['toast', 'corner', 'placement'],
+    Component: NotificationPosition,
+  },
   // General · Accessibility
   {
     id: 'keepScreenAwake',
@@ -375,6 +384,17 @@ export const registry: SettingEntry[] = [
     }),
   },
   {
+    id: 'followResponse',
+    tab: CHAT,
+    section: 'conversations',
+    labelKey: 'com_nav_follow_response',
+    Component: toggleControl({
+      stateAtom: followResponseAtom,
+      localizationKey: 'com_nav_follow_response',
+      switchId: 'followResponse',
+    }),
+  },
+  {
     id: 'defaultTemporaryChat',
     tab: CHAT,
     section: 'conversations',
@@ -503,6 +523,14 @@ export const registry: SettingEntry[] = [
     Component: ManageFiles,
   },
   {
+    id: 'archivedChats',
+    tab: DATA,
+    section: 'data',
+    labelKey: 'com_nav_archived_chats',
+    keywords: ['archive', 'archived', 'unarchive', 'restore', 'history', 'chats'],
+    Component: ArchivedChats,
+  },
+  {
     id: 'archiveAllChats',
     tab: DATA,
     section: 'data',
@@ -537,13 +565,13 @@ export const registry: SettingEntry[] = [
     show: (ctx) => ctx.hasRemoteAgents,
     Component: ApiKeys,
   },
-  // Langfuse
+  // Integrations
   {
     id: 'integrations',
     tab: INTEGRATIONS,
     section: 'integrations',
     labelKey: 'com_ui_integrations',
-    keywords: [
+    keywords: (ctx) => [
       'github',
       'gitlab',
       'bitbucket',
@@ -557,17 +585,17 @@ export const registry: SettingEntry[] = [
       'connections',
       'connect',
       'disconnect',
+      'channel',
+      'identity',
+      'link',
+      'unlink',
+      'revoke',
+      'account links',
+      ...(ctx.langfuseConnectionAccess || ctx.langfusePromptSyncAccess === true
+        ? ['langfuse', 'observability', 'tracing', 'telemetry', 'traces', 'prompt sync']
+        : []),
     ],
     Component: Integrations,
-  },
-  {
-    id: 'langfuseConnection',
-    tab: SettingsTabValues.LANGFUSE,
-    section: 'langfuse',
-    labelKey: 'com_ui_langfuse_title',
-    keywords: ['langfuse', 'observability', 'tracing', 'telemetry', 'traces'],
-    show: (ctx) => ctx.langfuseConnectionAccess || ctx.langfusePromptSyncAccess === true,
-    Component: LangfuseConnection,
   },
   // Data controls · Danger zone
   {
@@ -639,15 +667,6 @@ export const registry: SettingEntry[] = [
     keywords: ['passkey', 'webauthn', 'fido', 'security key', 'passwordless'],
     show: (ctx) => ctx.passkeyLoginEnabled,
     Component: Passkeys,
-  },
-  // Account · Connected accounts
-  {
-    id: 'channelLinks',
-    tab: ACCOUNT,
-    section: 'connections',
-    labelKey: 'com_ui_channel_link_personal',
-    keywords: ['slack', 'discord', 'channel', 'identity', 'link', 'revoke'],
-    Component: LinksSettings,
   },
   // Account · Billing
   {

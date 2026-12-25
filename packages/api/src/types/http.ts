@@ -11,7 +11,13 @@ import type {
   TReasoningOverride,
   Agents,
 } from 'librechat-data-provider';
-import type { IUser, AppConfig, IInstitution, IConversation } from '@librechat/data-schemas';
+import type {
+  IUser,
+  AppConfig,
+  UserRecord,
+  IInstitution,
+  IConversation,
+} from '@librechat/data-schemas';
 import type { Request } from 'express';
 import type { ResolvedChatProjectContext } from '../projects/context';
 import type { HistoryBranch } from '../messages/history';
@@ -34,6 +40,8 @@ export type RequestBody = {
   key?: string;
   /** Browser-requested temporary chat; read through `isTemporaryTurn`, which also applies forced retention. */
   isTemporary?: boolean;
+  /** Manual compaction: the turn summarizes the branch and submits no user message. */
+  compact?: boolean;
   chatProjectId?: string | null;
   endpointOption?: Partial<TEndpointOption>;
   reasoningOverride?: TReasoningOverride;
@@ -42,7 +50,13 @@ export type RequestBody = {
   codeApprovalMode?: CodeApprovalMode;
   codeEnvironmentMode?: CodeEnvironmentMode;
   codeWorkspaces?: CodeWorkspaceSelection[];
+  /** On a resume: the pending action it decides, and the generation the browser saw it in. */
+  actionId?: string;
+  generationCreatedAt?: number;
 };
+
+/** The authenticated caller as plain data. A request's `user` document satisfies it. */
+export type RequestUser = UserRecord & { id: string };
 
 export type ServerRequest = Request<unknown, unknown, RequestBody> & {
   /** Untrusted browser correlation; never use this context for authorization. */

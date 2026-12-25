@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import { logger } from '@librechat/data-schemas';
 import type { ServiceChargeResult } from './charges';
-import type { ServerRequest } from '~/types';
+import type { TurnCaller } from '~/agents/scope';
 import { recordServiceCharge, resolveServicePricing } from './charges';
 
 const MINUTE_MS = 60_000;
@@ -106,7 +106,7 @@ function recordVoiceChargeUnsafe({
 
 /** Who a transcription is billed to: the signed-in user, at the price from `servicePricing`. */
 export function getVoiceCharge(
-  req?: Pick<ServerRequest, 'user' | 'config'>,
+  req?: Pick<TurnCaller, 'user' | 'config'>,
 ): Pick<VoiceChargeInput, 'user' | 'tenantId' | 'pricePerSecondUsd'> | undefined {
   if (!req?.user?.id) {
     return undefined;

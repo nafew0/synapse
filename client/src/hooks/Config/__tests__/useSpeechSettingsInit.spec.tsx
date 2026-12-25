@@ -195,6 +195,23 @@ describe('useSpeechSettingsInit', () => {
     expect(localStorage.getItem('engineTTS')).toBe(JSON.stringify('external'));
   });
 
+  it.each([
+    [null, '-70'],
+    ['-60', '-60'],
+  ])('keeps a saved silence threshold of %s over the server default', (saved, stored) => {
+    if (saved !== null) {
+      localStorage.setItem('decibelValue', saved);
+    }
+    mockUseGetCustomConfigSpeechQuery.mockReturnValue({
+      data: { decibelValue: -70 },
+      isFetched: true,
+    });
+
+    renderHook(() => useSpeechSettingsHarness(), { wrapper });
+
+    expect(localStorage.getItem('decibelValue')).toBe(stored);
+  });
+
   it('does not write browser defaults before a server default is provided', () => {
     mockUseGetCustomConfigSpeechQuery.mockReturnValue({
       data: { sttExternal: false, ttsExternal: false },
@@ -289,7 +306,6 @@ describe('useSpeechSettingsInit', () => {
         return {
           autoTranscribeAudio: useRecoilValue(store.autoTranscribeAudio),
           autoSendText: useRecoilValue(store.autoSendText),
-          decibelValue: useRecoilValue(store.decibelValue),
         };
       },
       { wrapper },
@@ -297,6 +313,6 @@ describe('useSpeechSettingsInit', () => {
 
     await waitFor(() => expect(result.current.autoTranscribeAudio).toBe(true));
     expect(result.current.autoSendText).toBe(0);
-    expect(result.current.decibelValue).toBe(-30);
+    expect(localStorage.getItem('decibelValue')).toBe(JSON.stringify(-30));
   });
 });

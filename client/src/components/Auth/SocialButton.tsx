@@ -1,6 +1,5 @@
 import React from 'react';
-import { useImageLoad } from '@librechat/client';
-import { cn } from '~/utils';
+import { Button, useImageLoad } from '@librechat/client';
 
 function SocialProviderLogo({
   imageUrl,
@@ -37,6 +36,8 @@ interface SocialButtonProps {
   Icon: React.ComponentType;
   imageUrl?: string;
   label?: string;
+  /** Shown in place of `label` in the two-column grid; `label` stays the accessible name. */
+  name?: string;
   /** The branded sign-in card: drawn on the auth surface roles. */
   immersive?: boolean;
 }
@@ -49,6 +50,7 @@ const SocialButton = ({
   Icon,
   imageUrl,
   label,
+  name,
   immersive = false,
 }: SocialButtonProps) => {
   if (!enabled) {
@@ -56,24 +58,20 @@ const SocialButton = ({
   }
 
   return (
-    <div className="mt-2 flex gap-x-2">
-      <a
-        aria-label={`${label ?? ''}`}
-        className={cn(
-          'rounded-theme-control duration-theme-normal flex min-h-14 w-full items-center justify-center gap-3 border px-5 py-3 transition-colors',
-          immersive
-            ? 'border-auth-border/50 bg-auth-surface-alt/70 text-auth-text hover:bg-auth-surface-alt'
-            : 'border-border-light bg-surface-primary text-text-primary hover:bg-surface-tertiary',
-        )}
-        href={`${serverDomain}/oauth/${oauthPath}`}
-        data-testid={id}
-      >
-        <span className="flex h-5 w-5 shrink-0 items-center justify-center">
+    <Button
+      asChild
+      variant={immersive ? 'provider-auth' : 'provider'}
+      size="auth"
+      shape="soft"
+      className="w-full min-w-0"
+    >
+      <a aria-label={label} href={`${serverDomain}/oauth/${oauthPath}`} data-testid={id}>
+        <span className="flex size-5 shrink-0 items-center justify-center">
           {imageUrl ? <SocialProviderLogo imageUrl={imageUrl} FallbackIcon={Icon} /> : <Icon />}
         </span>
-        <p className="min-w-0 text-center">{label}</p>
+        <span className="truncate">{name ?? label}</span>
       </a>
-    </div>
+    </Button>
   );
 };
 

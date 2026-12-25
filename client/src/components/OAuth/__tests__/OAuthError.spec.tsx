@@ -27,7 +27,7 @@ describe('getOAuthErrorKey', () => {
     ['missing_state', 'com_ui_oauth_error_missing_state'],
     ['invalid_state', 'com_ui_oauth_error_invalid_state'],
     ['callback_failed', 'com_ui_oauth_error_callback_failed'],
-    ['slack_stale_install', 'com_ui_slack_workspaces_restart'],
+    ['slack_stale_install', 'com_ui_slack_workspaces_start_again'],
     ['token_exchange_failed_at_provider', 'com_ui_oauth_error_generic'],
     ['toString', 'com_ui_oauth_error_generic'],
     [null, 'com_ui_oauth_error_generic'],
@@ -61,4 +61,28 @@ describe('OAuthError', () => {
     expect(screen.getByText('com_ui_oauth_error_generic')).toBeInTheDocument();
     expect(screen.queryByText(/invalid_client_secret/i)).not.toBeInTheDocument();
   });
+
+  it.each([
+    ['access_denied', 'com_ui_oauth_error_access_denied'],
+    ['invalid_scope', 'com_ui_oauth_error_invalid_scope'],
+    ['invalid_client', 'com_ui_oauth_error_invalid_client'],
+    ['unauthorized_client', 'com_ui_oauth_error_unauthorized_client'],
+    ['invalid_grant', 'com_ui_oauth_error_invalid_grant'],
+    ['invalid_request', 'com_ui_oauth_error_invalid_request'],
+    ['invalid_target', 'com_ui_oauth_error_invalid_target'],
+    ['unsupported_grant_type', 'com_ui_oauth_error_unsupported_grant_type'],
+    ['server_error', 'com_ui_oauth_error_server_error'],
+    ['temporarily_unavailable', 'com_ui_oauth_error_temporarily_unavailable'],
+  ])('maps standard OAuth error code %s to %s', (code, expectedKey) => {
+    renderAt(`/oauth/error?error=${code}`);
+    expect(screen.getByText(expectedKey)).toBeInTheDocument();
+  });
+
+  it.each(['unknown_error', 'custom_provider_error'])(
+    'falls back to the generic message for unknown code %s',
+    (code) => {
+      renderAt(`/oauth/error?error=${code}`);
+      expect(screen.getByText('com_ui_oauth_error_generic')).toBeInTheDocument();
+    },
+  );
 });

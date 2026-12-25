@@ -62,8 +62,10 @@ import { createLazyOboUpstreamTokenProvider, awaitOboOperation } from '~/mcp/oau
 import { refuseUnattendedOAuth } from './oauth/unattended';
 import { invokeOAuthStart } from './oauth/publication';
 import { preProcessGraphTokens } from '~/utils/graph';
+import { assertCredentialHosts } from './hosts';
 import { isAbortError } from '~/utils/errors';
 import { MCPConnection } from './connection';
+import { getServerProxy } from './proxy';
 import { processMCPEnv } from '~/utils';
 import { mcpConfig } from './mcpConfig';
 
@@ -105,6 +107,7 @@ export class MCPConnectionFactory {
   protected readonly directBearerRecoveryEnabled: boolean;
   private readonly resolveRequestHeaders?: t.MCPRequestHeaderResolver;
   protected readonly capabilityProfile: t.BasicConnectionOptions['capabilityProfile'];
+  protected readonly cycles: t.BasicConnectionOptions['cycles'];
   protected readonly operationLimits: t.BasicConnectionOptions['operationLimits'];
 
   // OAuth-related properties (only set when useOAuth is true)
@@ -458,6 +461,7 @@ export class MCPConnectionFactory {
         allowedAddresses: this.allowedAddresses,
         ephemeralConnection: this.ephemeralConnection,
         resolveRequestHeaders: this.resolveRequestHeaders,
+        ...(this.cycles && { cycles: this.cycles }),
         ...(this.capabilityProfile && { capabilityProfile: this.capabilityProfile }),
         ...(this.operationLimits && { operationLimits: this.operationLimits }),
         ...(this.directBearerRecoveryEnabled && { directBearerRecoveryEnabled: true }),
@@ -507,7 +511,7 @@ export class MCPConnectionFactory {
           await this.disposeQuietly(connection);
           throw error;
         }
-        MCPConnection.decrementCycleCount(this.serverName);
+        this.releaseCycle();
         logger.debug(
           `${this.logPrefix} [Discovery] Connection failed, attempting unauthenticated tool listing`,
         );
@@ -538,14 +542,23 @@ export class MCPConnectionFactory {
         );
         return { tools, connection: null, oauthRequired, oauthUrl };
       }
-      MCPConnection.decrementCycleCount(this.serverName);
+      this.releaseCycle();
     } catch (error) {
       if (isMCPInitializationError(error)) throw error;
-      MCPConnection.decrementCycleCount(this.serverName);
+      this.releaseCycle();
       logger.debug(`${this.logPrefix} [Discovery] Unauthenticated tool listing failed`);
     }
 
     return { tools: null, connection: null, oauthRequired, oauthUrl };
+  }
+
+  /** Gives back the cycle of a failed discovery attempt, which says nothing about a loop. */
+  private releaseCycle(): void {
+    if (this.cycles) {
+      this.cycles.release();
+      return;
+    }
+    MCPConnection.decrementCycleCount(this.serverName);
   }
 
   /** Clamps a single `connect()` to whatever remains of the caller's overall discovery budget. */
@@ -637,6 +650,7 @@ export class MCPConnectionFactory {
       allowedAddresses: this.allowedAddresses,
       ephemeralConnection: this.ephemeralConnection,
       resolveRequestHeaders: this.resolveRequestHeaders,
+      ...(this.cycles && { cycles: this.cycles }),
       ...(this.capabilityProfile && { capabilityProfile: this.capabilityProfile }),
       ...(this.operationLimits && { operationLimits: this.operationLimits }),
     });
@@ -688,6 +702,12 @@ export class MCPConnectionFactory {
           customUserVars: options?.customUserVars,
         });
     this.serverName = basic.serverName;
+    assertCredentialHosts({
+      serverName: this.serverName,
+      definition: this.serverDefinition,
+      destinations: this.serverConfig as { url?: string; oauth?: t.MCPOptions['oauth'] },
+      allowedDomains: basic.allowedDomains,
+    });
     this.useSSRFProtection = basic.useSSRFProtection === true;
     this.allowedDomains = basic.allowedDomains;
     this.allowedAddresses = basic.allowedAddresses;
@@ -696,6 +716,7 @@ export class MCPConnectionFactory {
       basic.directBearerSourceConfig ?? basic.serverConfig,
     );
     this.capabilityProfile = basic.capabilityProfile;
+    this.cycles = basic.cycles;
     this.operationLimits = basic.operationLimits;
     this.connectionTimeout = options?.connectionTimeout;
     this.deadlineMs = options?.deadlineMs;
@@ -840,6 +861,7 @@ export class MCPConnectionFactory {
       allowedAddresses: this.allowedAddresses,
       ephemeralConnection: this.ephemeralConnection,
       resolveRequestHeaders: this.resolveRequestHeaders,
+      ...(this.cycles && { cycles: this.cycles }),
       ...(this.capabilityProfile && { capabilityProfile: this.capabilityProfile }),
       ...(this.operationLimits && { operationLimits: this.operationLimits }),
       ...(this.directBearerRecoveryEnabled && {
@@ -1257,6 +1279,7 @@ export class MCPConnectionFactory {
         this.allowedDomains,
         this.allowedAddresses,
         signal,
+        getServerProxy(this.serverConfig),
       );
     };
   }
@@ -1597,6 +1620,12 @@ export class MCPConnectionFactory {
       );
       return false;
     }
+    if (!MCPOAuthHandler.matchesPromptParameterDecision(meta, this.serverConfig.oauth)) {
+      logger.info(
+        `${this.logPrefix} Pending OAuth flow predates an OAuth prompt configuration change; starting a new flow`,
+      );
+      return false;
+    }
     return this.isCurrentServerOAuthFlow(meta);
   }
 
@@ -1725,6 +1754,17 @@ export class MCPConnectionFactory {
 
     const expiresAt = createdAt + PENDING_STALE_MS;
     return expiresAt > Date.now() ? expiresAt : undefined;
+  }
+
+  /**
+   * Opens no flow that nobody waiting here could follow: it would stay pending, and everywhere
+   * else the person would see a sign-in under way in place of the button that starts one.
+   */
+  private assertAttended(): void {
+    const refusal = refuseUnattendedOAuth(this.oauthStart);
+    if (refusal) {
+      throw refusal;
+    }
   }
 
   /** Keep URL publication fenced; authorization completion happens after releasing the lease. */
@@ -2049,6 +2089,7 @@ export class MCPConnectionFactory {
             );
           }
 
+          this.assertAttended();
           const {
             authorizationUrl,
             flowId: newFlowId,
@@ -2065,6 +2106,7 @@ export class MCPConnectionFactory {
               this.tokenMethods?.deleteTokens ? this.tokenMethods.findToken : undefined,
               this.allowedAddresses,
               this.tenantId,
+              getServerProxy(this.serverConfig),
             ),
           );
 
@@ -2544,6 +2586,7 @@ export class MCPConnectionFactory {
         throw new Error('OAuth attempt changed before it could be joined');
       }
 
+      this.assertAttended();
       logger.debug(`${this.logPrefix} Initiating new OAuth flow`);
       const {
         authorizationUrl,
@@ -2560,6 +2603,7 @@ export class MCPConnectionFactory {
           this.tokenMethods?.deleteTokens ? this.tokenMethods.findToken : undefined,
           this.allowedAddresses,
           this.tenantId,
+          getServerProxy(this.serverConfig),
         ),
       );
 

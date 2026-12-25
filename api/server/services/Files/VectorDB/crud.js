@@ -1,9 +1,9 @@
 const axios = require('axios');
 const {
+  generateRagToken,
   sanitizeFilename,
   getEmbeddingBilling,
   recordEmbeddingCharge,
-  generateShortLivedToken,
   createVectorFileDeleter,
   createVectorFileUploader,
 } = require('@librechat/api');
@@ -12,7 +12,7 @@ const deleteVectors = (req, file) =>
   createVectorFileDeleter({
     baseUrl: process.env.RAG_API_URL,
     httpClient: axios,
-    generateToken: generateShortLivedToken,
+    generateToken: generateRagToken,
     ownershipTrackingStart: req.config?.fileConfig?.vectorOwnershipTrackingStart,
     namespaceConcurrency: req.config?.fileConfig?.vectorDeletionConcurrency,
   })(req, file);
@@ -32,7 +32,7 @@ const uploadVectors = async (params) => {
   const { tokens, ...result } = await createVectorFileUploader({
     baseUrl: process.env.RAG_API_URL,
     httpClient: axios,
-    generateToken: generateShortLivedToken,
+    generateToken: generateRagToken,
   })(params);
 
   const { req, file, file_id } = params;

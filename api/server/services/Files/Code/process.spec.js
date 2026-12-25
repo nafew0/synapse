@@ -139,6 +139,7 @@ jest.mock('@librechat/api', () => {
         return attempt();
       }
     }),
+    createCodeApiUploadRegistry: () => ({ scopes: new Map() }),
     withCodeApiUploadRecovery: jest.fn(async ({ openSource, upload }) => {
       try {
         return await upload(await openSource());
@@ -270,10 +271,6 @@ jest.mock('~/server/services/Files/images/convert', () => ({
   convertImage: jest.fn(),
 }));
 
-jest.mock('~/server/services/Files/retention', () => ({
-  getRetentionExpiry: jest.fn(() => ({})),
-}));
-
 // Mock determineFileType
 jest.mock('~/server/utils', () => ({
   determineFileType: jest.fn(),
@@ -282,7 +279,6 @@ jest.mock('~/server/utils', () => ({
 const http = require('http');
 const https = require('https');
 const { createFile, getFiles } = require('~/models');
-const { getRetentionExpiry } = require('~/server/services/Files/retention');
 const { getStrategyFunctions } = require('~/server/services/Files/strategies');
 const { convertImage } = require('~/server/services/Files/images/convert');
 const { determineFileType } = require('~/server/utils');
@@ -320,8 +316,10 @@ describe('Code Process', () => {
     },
   };
 
+  const getExpiry = jest.fn(async () => ({}));
   const baseParams = {
     req: mockReq,
+    getExpiry,
     id: 'file-id-123',
     name: 'test-file.txt',
     apiKey: 'test-api-key',
@@ -600,7 +598,7 @@ describe('Code Process', () => {
         claimRunArtifactFile: async () => ({ file_id: 'published-id' }),
         publishRunArtifactFile,
         findRunArtifactFile: async () => null,
-        processCodeOutput: (input) => processCodeOutput({ ...input, req: mockReq }),
+        processCodeOutput: (input) => processCodeOutput({ ...input, req: mockReq, getExpiry }),
         prepare: async () => Buffer.from('report data'),
         discard,
         finalize: jest.fn(),
@@ -636,7 +634,7 @@ describe('Code Process', () => {
         claimRunArtifactFile: async () => ({ file_id: 'published-id' }),
         publishRunArtifactFile,
         findRunArtifactFile: async () => null,
-        processCodeOutput: (input) => processCodeOutput({ ...input, req: mockReq }),
+        processCodeOutput: (input) => processCodeOutput({ ...input, req: mockReq, getExpiry }),
         prepare: async () => Buffer.from('image data'),
         discard,
         finalize: jest.fn(),
@@ -693,7 +691,7 @@ describe('Code Process', () => {
         }),
       );
       expect(file.usage).toBe(1);
-      expect(getRetentionExpiry).toHaveBeenCalledWith(baseParams.req);
+      expect(getExpiry).toHaveBeenCalledTimes(1);
     });
 
     it('keeps an older background capture instead of discarding its history', async () => {
@@ -3237,9 +3235,11 @@ describe('Code Process', () => {
       });
 
       const { withCodeApiUploadRecovery } = require('@librechat/api');
+      const { uploadRegistry } = require('./uploads');
       expect(withCodeApiUploadRecovery).toHaveBeenCalledWith(
         expect.objectContaining({ signal: controller.signal }),
       );
+      expect(withCodeApiUploadRecovery.mock.calls[0][0].registry).toBe(uploadRegistry);
       expect(handleFileUpload).toHaveBeenCalledTimes(2);
       expect(handleFileUpload).toHaveBeenCalledWith(
         expect.objectContaining({ signal: controller.signal }),
@@ -5380,6 +5380,95 @@ describe('Code Process', () => {
       expect(result.files).toEqual([
         expect.objectContaining({ id: 'fresh-object', kind: 'user', resource_id: 'user-123' }),
       ]);
+    });
+  });
+
+  describe('generated file delivery-path resolution', () => {
+    it.each([
+      ['chart.png', 'image/png', 'provider', true, null],
+      ['report.pdf', 'application/pdf', 'provider', false, null],
+      ['bundle.zip', 'application/zip', 'none', false, null],
+      ['table.csv', 'text/csv', 'none', false, null],
+      ['notes.txt', 'text/plain', 'text', false, 'extracted plain text'],
+      ['large.txt', 'text/plain', 'none', false, null],
+      ['large.json', 'application/json', 'none', false, null],
+    ])(
+      'resolves %s (%s) to llmDeliveryPath "%s"',
+      async (name, mimeType, expectedPath, isImage, extractedText) => {
+        const buffer = Buffer.from('generated-content');
+        getStrategyFunctions.mockReturnValue({
+          saveBuffer: jest.fn().mockResolvedValue(`/uploads/${name}`),
+        });
+        convertImage.mockResolvedValue({
+          filepath: `/images/${name}`,
+          bytes: buffer.length,
+          width: 100,
+          height: 100,
+          sha256: 'img-sha',
+        });
+        determineFileType.mockResolvedValue({ mime: mimeType });
+        mockExtractCodeArtifactText.mockResolvedValue(extractedText);
+
+        const result = await processCodeOutput({
+          ...baseParams,
+          name,
+          preparedBuffer: buffer,
+        });
+
+        expect(result.file.llmDeliveryPath).toBe(expectedPath);
+        if (isImage) {
+          expect(result.file.type).toBe('image/webp');
+        } else {
+          expect(result.file.type).toBe(mimeType);
+        }
+      },
+    );
+
+    it('keeps deferred office-preview outputs on tool-only delivery rather than text', async () => {
+      const buffer = Buffer.from('docx-bytes');
+      getStrategyFunctions.mockReturnValue({
+        saveBuffer: jest.fn().mockResolvedValue('/uploads/report.docx'),
+      });
+      determineFileType.mockResolvedValue({
+        mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      });
+      mockHasOfficeHtmlPath.mockReturnValueOnce(true);
+
+      const result = await processCodeOutput({
+        ...baseParams,
+        name: 'report.docx',
+        preparedBuffer: buffer,
+      });
+
+      expect(result.file.llmDeliveryPath).toBe('none');
+      expect(result.file.status).toBe('pending');
+    });
+
+    it('honors endpoint defaultLLMDeliveryPath overrides on generated code outputs', async () => {
+      const buffer = Buffer.from('%PDF-1.4');
+      getStrategyFunctions.mockReturnValue({
+        saveBuffer: jest.fn().mockResolvedValue('/uploads/report.pdf'),
+      });
+      determineFileType.mockResolvedValue({ mime: 'application/pdf' });
+
+      const result = await processCodeOutput({
+        ...baseParams,
+        req: {
+          ...mockReq,
+          config: {
+            ...mockReq.config,
+            fileConfig: {
+              endpoints: {
+                agents: { defaultLLMDeliveryPath: { overrides: { 'application/pdf': 'none' } } },
+              },
+            },
+          },
+        },
+        name: 'report.pdf',
+        preparedBuffer: buffer,
+      });
+
+      expect(result.file.llmDeliveryPath).toBe('none');
     });
   });
 });

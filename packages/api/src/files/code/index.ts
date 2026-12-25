@@ -20,3 +20,4 @@ export * from './snapshot';
 export * from './text';
 export * from './working';
 export * from './deferred';
+export * from './upload';

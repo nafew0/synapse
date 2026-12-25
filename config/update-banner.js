@@ -489,7 +489,10 @@ async function saveBanner(banner) {
   const $set = Object.fromEntries(Object.entries(banner).filter(([key]) => !(key in $unset)));
   $set.persistable = banner.display === 'always';
   const update = Object.keys($unset).length ? { $set, $unset } : { $set };
-  return Banner.findOneAndUpdate(appFilter(banner.app), update, { upsert: true, new: true });
+  return Banner.findOneAndUpdate(appFilter(banner.app), update, {
+    upsert: true,
+    returnDocument: 'after',
+  });
 }
 
 (async () => {

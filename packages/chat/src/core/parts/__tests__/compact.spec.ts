@@ -36,6 +36,14 @@ const kinds = (groups: CompactPart[]): string[] =>
   );
 
 describe('groupCompactActivity', () => {
+  it('treats a dispatcher call as the tool it ran', () => {
+    const parts = withIndex([
+      namedCall('d1', 'call_tool', { dispatched: { name: 'web_search', args: '{}' } }),
+      namedCall('d2', 'call_tool', { dispatched: { name: Constants.SUBAGENT, args: '{}' } }),
+    ]);
+    expect(kinds(groupCompactActivity(parts))).toEqual(['activity:0', 'single:1']);
+  });
+
   /** The Office Assistant shape: thoughts between every step, notes between steps, a file built
    *  mid-way, and the answer at the end. */
   it('folds a whole turn into one block and leaves the answer outside', () => {

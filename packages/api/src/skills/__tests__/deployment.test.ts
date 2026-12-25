@@ -855,6 +855,7 @@ describe('priming a deployment skill', () => {
         skill: { _id: skill._id, name: skill.name, body: skill.body, version: skill.version },
         skillFiles: (await methods.listSkillFiles?.(skillId)) ?? [],
         req: primeRequest(),
+        uploadRegistry,
         getStrategyFunctions: () => ({
           getDownloadStream: async (_req: ServerRequest, filepath: string) =>
             getDeploymentSkillDownloadStream(filepath),
@@ -921,6 +922,7 @@ describe('priming a deployment skill from two tenants', () => {
           skill: { _id: skill._id, name: skill.name, body: skill.body, version: skill.version },
           skillFiles: (await methods.listSkillFiles?.(skillId)) ?? [],
           req: primeRequest(tenantId),
+          uploadRegistry,
           getStrategyFunctions: () => ({
             getDownloadStream: async (_req: ServerRequest, filepath: string) =>
               getDeploymentSkillDownloadStream(filepath),

@@ -97,9 +97,8 @@ export function usePaletteSources(input: PaletteSourcesInput): PaletteSources {
           isOpen={attach.isSharePointDialogOpen}
           onOpenChange={attach.setIsSharePointDialogOpen}
           onFilesSelected={attach.onSharePointFilesSelected}
-          isDownloading={attach.isProcessing}
-          downloadProgress={attach.downloadProgress}
           maxSelectionCount={attach.maxSelectionCount}
+          returnFocusRef={input.catalogReturnRef}
         />
         {attach.phoneUpload.isDialogOpen && (
           <PhoneUploadDialog

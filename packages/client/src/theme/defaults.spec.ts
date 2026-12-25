@@ -98,7 +98,7 @@ const stockAliases: Partial<
   menuPanelRadius: 'radiusXl',
   compactPanelRadius: 'radiusLg',
   composerActionRadius: 'roundControlRadius',
-  authControlRadius: 'radius2xl',
+  authControlRadius: 'radiusXl',
   authActionHeight: 'buttonHeight',
   authActionRadius: 'radiusLg',
   checkboxRadius: 'radiusSm',

@@ -1,7 +1,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/extend-expect';
 import { MemoryRouter } from 'react-router-dom';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import SkillsSidePanel from '../SkillsSidePanel';
 
 const mockFetchNextPage = jest.fn();
@@ -10,15 +10,17 @@ const mockUseNavScrolling = jest.fn((_options?: object) => ({
 }));
 const mockUseSkillsInfiniteQuery = jest.fn((_params?: object) => ({
   data: {
-    pages: [{ skills: [], has_more: true, after: 'cursor-2' }],
+    pages: [{ skills: [{ _id: 'writing' }], has_more: true, after: 'cursor-2' }],
   },
   isFetchingNextPage: false,
   fetchNextPage: mockFetchNextPage,
   isLoading: false,
 }));
 
+let mockSidebarExpanded = true;
+
 jest.mock('recoil', () => ({
-  useRecoilValue: () => true,
+  useRecoilValue: () => mockSidebarExpanded,
 }));
 
 jest.mock('~/store', () => ({
@@ -41,18 +43,10 @@ jest.mock('~/components/ui', () => {
   const PanelContent = ReactModule.forwardRef<HTMLDivElement, { children?: React.ReactNode }>(
     ({ children }, ref) => <div ref={ref}>{children}</div>,
   );
-  /** SkillList renders its body through Collapse, which keeps children mounted
-   *  and marks them hidden when closed rather than unmounting them. */
-  const Collapse = ({ open, children }: { open: boolean; children?: React.ReactNode }) => (
-    <div aria-hidden={!open || undefined}>{children}</div>
-  );
   const { default: ListLoading } = jest.requireActual<typeof import('~/components/ui/ListLoading')>(
     '~/components/ui/ListLoading',
   );
-  /** jsdom has no layout, so the virtualised grid renders every row. */
-  const VirtualGrid = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>;
-  const NoMatches = () => <div />;
-  return { PanelContent, Collapse, ListLoading, VirtualGrid, NoMatches };
+  return { PanelContent, ListLoading, VirtualGrid: PanelContent };
 });
 
 jest.mock('../FilterSkills', () => ({
@@ -62,14 +56,15 @@ jest.mock('../FilterSkills', () => ({
 
 jest.mock('../../lists/SkillListItem', () => ({
   __esModule: true,
-  default: ({ skill }: { skill: { name: string } }) => (
-    <div data-testid="skill-row">{skill.name}</div>
+  default: ({ skill }: { skill: { _id: string; name?: string } }) => (
+    <div data-testid={`skill-${skill._id}`}>{skill.name}</div>
   ),
 }));
 
 describe('SkillsSidePanel', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockSidebarExpanded = true;
   });
 
   it('hides skills the user cannot invoke', () => {
@@ -106,31 +101,28 @@ describe('SkillsSidePanel', () => {
     expect(screen.queryByText('pdf-to-docx')).not.toBeInTheDocument();
   });
 
-  it('disables automatic pagination while My Skills is collapsed', () => {
-    render(
+  it('lists skills directly without a redundant My Skills group header and gates pagination on sidebar state', () => {
+    const { rerender } = render(
       <MemoryRouter>
         <SkillsSidePanel />
       </MemoryRouter>,
     );
 
-    const toggle = screen.getByRole('button', { name: 'com_ui_my_skills' });
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('skill-writing')).toBeInTheDocument();
+    expect(screen.queryByText('com_ui_my_skills')).not.toBeInTheDocument();
     expect(mockUseNavScrolling).toHaveBeenLastCalledWith(
       expect.objectContaining({ enabled: true }),
     );
 
-    fireEvent.click(toggle);
+    mockSidebarExpanded = false;
+    rerender(
+      <MemoryRouter>
+        <SkillsSidePanel />
+      </MemoryRouter>,
+    );
 
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(mockUseNavScrolling).toHaveBeenLastCalledWith(
       expect.objectContaining({ enabled: false }),
-    );
-
-    fireEvent.click(toggle);
-
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(mockUseNavScrolling).toHaveBeenLastCalledWith(
-      expect.objectContaining({ enabled: true }),
     );
   });
 

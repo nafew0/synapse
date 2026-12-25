@@ -182,7 +182,19 @@ const stripBasePath = (pathname: string) => {
     return normalizedPathname;
   }
 
-  const normalizedBaseUrl = normalizePathname(baseUrl);
+  let basePathname = baseUrl;
+  if (/^https?:\/\//i.test(baseUrl)) {
+    try {
+      basePathname = new URL(baseUrl).pathname.replace(/\/+$/, '');
+    } catch {
+      basePathname = baseUrl;
+    }
+  }
+  if (!basePathname || basePathname === '/') {
+    return normalizedPathname;
+  }
+
+  const normalizedBaseUrl = normalizePathname(basePathname);
   if (
     normalizedPathname === normalizedBaseUrl ||
     normalizedPathname.startsWith(`${normalizedBaseUrl}/`)
@@ -715,6 +727,7 @@ async function _authenticatedFetch(
     return transport(url, options);
   }
 
+  url = endpoints.resolveAppUrl(url);
   const token = (await refreshBeforeRequest(url)) ?? getBearerToken();
   const requestGeneration = getAuthGeneration();
   let response = await sendWhileMoving(url, withAuthorization(options, token), transport);
@@ -782,6 +795,9 @@ if (typeof window !== 'undefined') {
   axios.defaults.withXSRFToken = false;
 
   axios.interceptors.request.use(async (config) => {
+    /** Stored file paths and attachment hrefs are root-relative (`/api/files/...`), which
+     *  `<base href>` does not cover; endpoint helpers already carry the base, so this is idempotent. */
+    config.url = endpoints.resolveAppUrl(config.url);
     const token = await refreshBeforeRequest(config.url);
     if (token) {
       setRequestAuthorizationHeader(config, token);

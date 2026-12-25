@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { clickHouseToolInfo } from '@librechat/chat/clickhouse';
 import { WEB_READ_TOOL_NAMES, WEB_SEARCH_TOOL_NAMES } from '@librechat/chat';
 import { Part as ChatPart, extendPartRenderers } from '@librechat/chat/components';
 import type { StoredContentPart, TAttachment } from 'librechat-data-provider';
@@ -44,9 +45,12 @@ const webTools: Record<string, ToolRenderer> = Object.fromEntries(
   [...WEB_SEARCH_TOOL_NAMES, ...WEB_READ_TOOL_NAMES].map((name) => [name, renderWebTool]),
 );
 
-/** The chat package's renderers with this app's web tool rows: this app draws every part with
- *  them. */
-export const renderers: PartRenderers = extendPartRenderers({ tools: webTools });
+/** The chat package's renderers with this app's web tool rows, and the package's card for the
+ *  tools of a ClickHouse server: this app draws every part with them. */
+export const renderers: PartRenderers = extendPartRenderers({
+  tools: webTools,
+  matchToolInfo: clickHouseToolInfo(),
+});
 
 type PartProps = {
   part?: StoredContentPart;

@@ -33,12 +33,14 @@ jest.mock('~/server/services/serviceMeter', () => ({
   createServiceMeter: jest.fn(async () => null),
 }));
 jest.mock('@librechat/api', () => ({
+  ...jest.requireActual('../../../../packages/api/src/agents/chat/state'),
   ...jest.requireActual('../../../../packages/api/src/files/finalize'),
   ...jest.requireActual('../../../../packages/api/src/files/mistral/auth'),
   sanitizeFilename: jest.fn((n) => n),
   parseText: jest.fn().mockResolvedValue({ text: '', bytes: 0 }),
   processAudioFile: jest.fn(),
   getStorageSource: (file) => file.metadata?.storageSource ?? file.source ?? 'local',
+  createCodeApiUploadRegistry: () => ({ scopes: new Map() }),
 }));
 
 jest.mock('~/server/services/Tools/credentials', () => ({

@@ -186,7 +186,7 @@ async function ensureSeatStats(tenantId) {
     models.Institution.findOneAndUpdate(
       { tenantId },
       { $set: { 'stats.activeMembers': activeMembers } },
-      { new: true },
+      { returnDocument: 'after' },
     )
       .lean()
       .exec(),
@@ -307,7 +307,7 @@ async function reserveActiveSeat(tenantId) {
         ],
       },
       { $inc: { 'stats.activeMembers': 1 } },
-      { new: true },
+      { returnDocument: 'after' },
     )
       .lean()
       .exec(),
@@ -328,7 +328,7 @@ async function releaseActiveSeat(tenantId) {
         'stats.activeMembers': { $gt: 0 },
       },
       { $inc: { 'stats.activeMembers': -1 } },
-      { new: true },
+      { returnDocument: 'after' },
     )
       .lean()
       .exec(),
@@ -366,7 +366,7 @@ async function activateMemberWithoutTransaction(tenantId, userId) {
           removedBy: null,
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     )
       .lean()
       .exec();
@@ -417,7 +417,7 @@ async function suspendMemberWithoutTransaction(tenantId, userId, actorId) {
         suspendedBy: toObjectId(actorId),
       },
     },
-    { new: false },
+    { returnDocument: 'before' },
   )
     .lean()
     .exec();
@@ -1292,7 +1292,7 @@ async function revokeStandaloneInvite({ inviteId, actor, context }) {
           revokedBy: toObjectId(actor?.id ?? actor?._id),
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     )
       .lean()
       .exec(),
@@ -1323,7 +1323,7 @@ async function revokeInstitutionInvite({ tenantId, inviteId, actor, context }) {
           revokedBy: toObjectId(actor?.id ?? actor?._id),
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     )
       .lean()
       .exec(),
@@ -2202,7 +2202,7 @@ async function completeInviteAcceptance({ inviteId, userId }) {
           acceptedUserId: toObjectId(userId),
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     )
       .lean()
       .exec(),
@@ -2607,7 +2607,7 @@ async function createInstitutionImportJob({ tenantId, csvText, actor, context })
                   ...(row.name ? { name: row.name } : null),
                 },
               },
-              { new: true },
+              { returnDocument: 'after' },
             ).exec();
           });
           if (normalizeRole(row.requestedRole) === INSTITUTION_ADMIN_ROLE) {
@@ -2639,7 +2639,7 @@ async function createInstitutionImportJob({ tenantId, csvText, actor, context })
             results: finalResults,
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       )
         .lean()
         .exec(),
@@ -2671,7 +2671,7 @@ async function createInstitutionImportJob({ tenantId, csvText, actor, context })
           results: finalResults,
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     )
       .lean()
       .exec(),

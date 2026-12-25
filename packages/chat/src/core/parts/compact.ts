@@ -1,4 +1,4 @@
-import { Constants, ContentTypes } from 'librechat-data-provider';
+import { Constants, ContentTypes, resolveDisplayToolCall } from 'librechat-data-provider';
 import type { StoredContentPart, Agents } from 'librechat-data-provider';
 import type { PartWithIndex } from '../content';
 import { hasPendingApprovalInPart, hasPendingAuthInPart } from '../pending';
@@ -14,7 +14,8 @@ function toolCallName(part: StoredContentPart): string | undefined {
   if (part.type !== ContentTypes.TOOL_CALL) {
     return undefined;
   }
-  return (part[ContentTypes.TOOL_CALL] as Agents.ToolCall | undefined)?.name;
+  const toolCall = part[ContentTypes.TOOL_CALL] as Agents.ToolCall | undefined;
+  return toolCall && resolveDisplayToolCall(toolCall).name;
 }
 
 /**

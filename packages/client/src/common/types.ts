@@ -5,7 +5,7 @@ export type TToastAction = {
   onClick: () => void;
 };
 
-/** `solid` is the strong filled bar; `soft` is a calm tinted note for problems the user can retry */
+/** `solid` is the standard card; `soft` is a calm tinted note for problems the user can retry */
 export type TToastTone = 'solid' | 'soft';
 
 export type TShowToast = {
@@ -14,9 +14,12 @@ export type TShowToast = {
   action?: TToastAction;
   severity?: NotificationSeverity;
   showIcon?: boolean;
+  /** Milliseconds on screen. `Infinity` or 0 keeps the toast until it is closed. */
   duration?: number;
   tone?: TToastTone;
-  status?: 'error' | 'success' | 'warning' | 'info';
+  status?: 'error' | 'success' | 'warning' | 'info' | 'loading';
+  /** Names the toast, so a later call with the same id updates it in place. */
+  id?: string;
 };
 
 export type Option = Record<string, unknown> & {

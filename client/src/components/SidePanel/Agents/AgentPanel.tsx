@@ -24,6 +24,7 @@ import {
 } from '@librechat/client';
 import {
   MemoryScope,
+  MemoryAccess,
   SystemRoles,
   ResourceType,
   EModelEndpoint,
@@ -50,16 +51,17 @@ import {
   useUploadAgentAvatarMutation,
 } from '~/data-provider';
 import {
+  createProviderOption,
+  getAvailableAgentSelection,
+  getDefaultAgentFormValues,
+  getInitialAgentSelection,
+  getApiErrorAgentIds,
+} from '~/utils';
+import {
   isRestrictedInstructionsPrompt,
   getInstructionsPromptErrorCode,
   instructionsPromptErrorKeys,
 } from './instructionsPromptUtils';
-import {
-  createProviderOption,
-  getAvailableAgentSelection,
-  getDefaultAgentFormValues,
-  getApiErrorAgentIds,
-} from '~/utils';
 import { pruneAgentModelParameters, resolveAgentParameterSettings } from './parameters';
 import { WorkspaceActions, useWorkspace } from '~/components/Workspace/presentation';
 import { useSelectAgent, useLocalize, useAuthContext, useHasAccess } from '~/hooks';
@@ -84,7 +86,9 @@ import Leaving from './Page/Leaving';
 import Back from './Page/Back';
 import '~/components/Workspace/Page/page.css';
 import './Page/page.css';
+import { CLEARED_FIELDS, getRemoteChoice, showsLocalTools, composeRuntimePayload } from './remote';
 import { getErrorInfo, getErrorMessage, recordError } from '~/utils/errors';
+import { getSupportContactErrors } from './Advanced/SupportContact';
 import AdvancedPanel from './Advanced/AdvancedPanel';
 import { Panel, isEphemeralAgent } from '~/common';
 import AgentConfig from './AgentConfig';
@@ -229,7 +233,10 @@ export function composeAgentUpdatePayload(
     skill_authoring_enabled,
     skills_scope,
     memory_scope,
+    memory_access,
     text_only,
+    allow_parameter_overrides,
+    allow_caller_instructions,
     avatar_action: avatarActionState,
   } = data;
 
@@ -324,9 +331,11 @@ export function composeAgentUpdatePayload(
       skill_authoring_enabled,
       skills_scope,
       text_only,
-      /** A hidden stale 'agent' scope must not survive disabling memory —
-       *  runtime partitioning keys off memory_scope alone. */
-      memory_scope: data.memory === true ? memory_scope : MemoryScope.user,
+      allow_parameter_overrides,
+      allow_caller_instructions,
+      memory_access,
+      /** The builder hides the scope of an agent that never uses memories, so none is kept. */
+      memory_scope: memory_access === MemoryAccess.none ? MemoryScope.user : memory_scope,
       ...(shouldResetAvatar ? { avatar: null } : {}),
     },
     provider,
@@ -407,7 +416,7 @@ export async function persistAvatarChanges({
   }
 
   const formData = new FormData();
-  formData.append('file', avatarFile, avatarFile.name);
+  formData.append('file', avatarFile, encodeURIComponent(avatarFile.name));
 
   await uploadAvatar({
     agent_id: agentId,
@@ -674,6 +683,7 @@ export default function AgentPanel() {
     reset,
     getValues,
     setValue,
+    setError,
     resetField,
     formState: { dirtyFields, errors, isSubmitted },
   } = methods;
@@ -732,6 +742,23 @@ export default function AgentPanel() {
       resetField('conversation_starters', { defaultValue: saved.conversation_starters ?? [] });
     },
     [getValues, resetField],
+  );
+  /** A switch to a remote agent stored it without these fields, so the form drops them too. */
+  const syncRemote = useCallback(
+    (saved: Agent, switched: AgentUpdateParams['sdk_runtime']) => {
+      const { picked } = getRemoteChoice(endpointsConfig, switched);
+      if (!picked || getValues('id') !== saved.id || getValues('sdk_runtime')?.id !== picked.id) {
+        return;
+      }
+      const defaults = getDefaultAgentFormValues();
+      for (const name of CLEARED_FIELDS) {
+        const defaultValue = Reflect.get(defaults, name);
+        /** `resetField` leaves alone a field that no input registered, such as the tools. */
+        setValue(name, defaultValue, { shouldDirty: true });
+        resetField(name, { defaultValue });
+      }
+    },
+    [endpointsConfig, getValues, resetField, setValue],
   );
   const [isAvatarUploadInFlight, setIsAvatarUploadInFlight] = useState(false);
 
@@ -859,13 +886,14 @@ export default function AgentPanel() {
       return;
     }
 
+    const initialSelection = getInitialAgentSelection(storedSelection, providerEndpoints, models);
     const selectedModel = getValues('model') ?? '';
 
-    if (storedSelection.provider !== selectedProvider) {
-      setValue('provider', createProviderOption(storedSelection.provider));
+    if (initialSelection.provider !== selectedProvider) {
+      setValue('provider', createProviderOption(initialSelection.provider));
     }
-    if (storedSelection.model !== selectedModel) {
-      setValue('model', storedSelection.model);
+    if (initialSelection.model !== selectedModel) {
+      setValue('model', initialSelection.model);
     }
   }, [
     current_agent_id,
@@ -918,6 +946,7 @@ export default function AgentPanel() {
 
       syncSavedInstructions(data);
       syncSavedStarters(data);
+      syncRemote(data, submittedRef.current.payload?.sdk_runtime);
 
       const agentOption = getValues('agent');
       if (isSavedAgentOption(agentOption, data.id)) {
@@ -1008,7 +1037,26 @@ export default function AgentPanel() {
       if (!selectionReady) {
         return 'stopped';
       }
-      const tools = Array.from(new Set([...(data.tools ?? []), ...resolveCapabilityTools(data)]));
+      const supportContactErrors = getSupportContactErrors(data.support_contact, localize);
+      if (supportContactErrors.name != null || supportContactErrors.email != null) {
+        if (supportContactErrors.name != null) {
+          setError('support_contact.name', {
+            type: 'minLength',
+            message: supportContactErrors.name,
+          });
+        }
+        if (supportContactErrors.email != null) {
+          setError('support_contact.email', {
+            type: 'validate',
+            message: supportContactErrors.email,
+          });
+        }
+        if (!workspace) {
+          setActivePanel(Panel.advanced);
+        }
+        return 'stopped';
+      }
+      const remote = getRemoteChoice(endpointsConfig, data.sdk_runtime);
 
       /** A persisted agent whose expanded query hasn't resolved (or failed) carries no
        *  trustworthy link to diff against: the form may still hold the previously
@@ -1022,16 +1070,21 @@ export default function AgentPanel() {
               data.instructionsPrompt,
               lastLoadedInstructionsPromptRef.current,
             );
-      const {
-        payload: basePayload,
-        provider,
-        model,
-      } = composeAgentUpdatePayload(
+      const composed = composeAgentUpdatePayload(
         data,
         agent_id,
         { endpointsConfig, startupConfig },
         { instructionsPromptChanged },
       );
+      const basePayload = {
+        ...composed.payload,
+        ...composeRuntimePayload(data, remote, {
+          model: composed.model,
+          provider: composed.provider,
+          tools: Array.from(new Set([...(data.tools ?? []), ...resolveCapabilityTools(data)])),
+        }),
+      };
+      const { provider, model } = basePayload;
 
       if (agent_id) {
         if (data.avatar_action === 'upload' && isAvatarUploadOnlyDirty(dirtyFields)) {
@@ -1058,7 +1111,7 @@ export default function AgentPanel() {
             ? { agentId: agent_id, source: data.instructionsSource, link: data.instructionsPrompt }
             : null;
         submittedStartersRef.current = { agentId: agent_id, starters: data.conversation_starters };
-        update.mutate({ agent_id, data: { ...basePayload, tools } });
+        update.mutate({ agent_id, data: basePayload });
         return 'pending';
       }
 
@@ -1069,14 +1122,17 @@ export default function AgentPanel() {
         });
         return 'stopped';
       }
-      if (!isProviderReady(provider)) {
+      if (!remote.picked && !isProviderReady(provider)) {
         showToast({
           message: localize('com_error_models_not_loaded'),
           status: 'error',
         });
         return 'stopped';
       }
-      if (!(models[resolveModelCatalogKey(provider, models)] ?? []).includes(model)) {
+      if (
+        !remote.picked &&
+        !(models[resolveModelCatalogKey(provider, models)] ?? []).includes(model)
+      ) {
         showToast({
           message: localize('com_error_model_not_found'),
           status: 'error',
@@ -1101,9 +1157,6 @@ export default function AgentPanel() {
         ...basePayload,
         git_identity: basePayload.git_identity ?? undefined,
         repositoryInstructions: basePayload.repositoryInstructions,
-        model,
-        tools,
-        provider,
       });
       return 'pending';
     },
@@ -1117,9 +1170,12 @@ export default function AgentPanel() {
       models,
       isProviderReady,
       selectionReady,
+      setActivePanel,
+      setError,
       update,
       showToast,
       startupConfig,
+      workspace,
       localize,
     ],
   );
@@ -1185,6 +1241,11 @@ export default function AgentPanel() {
 
   const formRef = useRef<HTMLFormElement>(null);
   const agentName = useWatch({ control, name: 'name' });
+  const binding = useWatch({ control, name: 'sdk_runtime' });
+  const remote = useMemo(
+    () => getRemoteChoice(endpointsConfig, binding),
+    [endpointsConfig, binding],
+  );
   const loading = agentQuery.isInitialLoading;
   const { showSkeleton, showNotAvailable } = getAgentPanelVisibility({
     canEditAgent,
@@ -1365,6 +1426,7 @@ export default function AgentPanel() {
       createMutation={create}
       updateMutation={update}
       isAvatarUploading={isAvatarUploadInFlight || uploadAvatarMutation.isLoading}
+      remote={binding != null}
       activePanel={activePanel}
       setActivePanel={setActivePanel}
       setCurrentAgentId={setCurrentAgentId}
@@ -1436,6 +1498,7 @@ export default function AgentPanel() {
                   channels={channelsSection}
                   events={eventsSection}
                   providers={providers}
+                  remote={remote}
                   profileAction={historyToggle('single')}
                   capabilitiesAction={historyToggle('split')}
                 />
@@ -1585,6 +1648,7 @@ export default function AgentPanel() {
                   channels={channelsSection}
                   events={eventsSection}
                   providers={providers}
+                  remote={remote}
                 />
               )}
             {/* Without the editor the builder is not drawn, so a sharer still gets the section here. */}
@@ -1593,7 +1657,9 @@ export default function AgentPanel() {
             {canEditAgent &&
               selectionReady &&
               !agentQuery.isInitialLoading &&
-              activePanel === Panel.advanced && <AdvancedPanel />}
+              activePanel === Panel.advanced && (
+                <AdvancedPanel remote={!showsLocalTools(remote, getValues())} />
+              )}
           </PanelTransition>
         </div>
         {footer}

@@ -3,12 +3,13 @@ import type { TStartupConfig } from 'librechat-data-provider';
 import { hasPublishedPolicies, policyUrls } from '~/utils/policies';
 import { getLinkAttributes } from '~/utils/links';
 import { useLocalize } from '~/hooks';
+import { cn } from '~/utils';
 
 /** The links sit inside a sentence, so they keep an underline of their own:
  *  colour alone would be the only thing telling them apart from the text
  *  around them. They open the way each policy's `openNewTab` says, like the footer. */
 const linkClassName =
-  'font-medium text-accent-primary underline underline-offset-2 transition-colors hover:text-accent-primary-hover focus-visible:text-accent-primary-hover';
+  'text-text-secondary underline underline-offset-2 transition-colors hover:text-text-primary focus-visible:text-text-primary';
 
 /** Worded for whichever policies the deployment published, so one it never
  *  wrote is never claimed to have been agreed to. */
@@ -29,7 +30,13 @@ const consentKey = (privacyPolicyUrl?: string, termsOfServiceUrl?: string) => {
  * through a provider creates an account too. Absent entirely on a deployment
  * that published neither policy.
  */
-function LegalConsent({ startupConfig }: { startupConfig: TStartupConfig | null | undefined }) {
+function LegalConsent({
+  startupConfig,
+  className,
+}: {
+  startupConfig: TStartupConfig | null | undefined;
+  className?: string;
+}) {
   const localize = useLocalize();
   const { privacyPolicyUrl, termsOfServiceUrl } = policyUrls(startupConfig);
 
@@ -41,7 +48,7 @@ function LegalConsent({ startupConfig }: { startupConfig: TStartupConfig | null 
   }
 
   return (
-    <p className="text-text-secondary mt-4 text-center text-sm font-light">
+    <p className={cn('text-text-tertiary mt-8 text-center text-xs leading-4.5', className)}>
       <Trans
         i18nKey={consentKey(privacyPolicyUrl, termsOfServiceUrl)}
         components={{

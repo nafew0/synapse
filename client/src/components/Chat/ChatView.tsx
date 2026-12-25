@@ -7,6 +7,7 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import { ChatScreen, QueuedTurnPortalProvider } from '@librechat/chat/components';
 import {
   submissionByIndex,
+  useBranchRecall,
   ChatSessionProvider,
   useScrollbarGutterSeed,
   useChatSessionMessages,
@@ -31,6 +32,7 @@ import { OwnerTextProvider } from './Messages/PrivateText';
 import { TargetContext } from '~/Providers/TargetContext';
 import { useGetUserQuery } from '~/data-provider';
 import PlaygroundHost from './Playground/Host';
+import { branchMemory } from '~/utils/branch';
 import useTarget from '~/hooks/Chat/target';
 import { useAddedResponse } from '~/hooks';
 import Presentation from './Presentation';
@@ -110,7 +112,15 @@ function ChatViewScreen({
   submission,
   showTaskTiles,
 }: ChatViewScreenProps) {
-  const { messages, isLoading } = useChatSessionMessages(conversationId, index);
+  const { messages, isLoading, isFetching } = useChatSessionMessages(conversationId, index);
+  useBranchRecall({
+    conversationId,
+    messages,
+    fileMap,
+    isFetching,
+    isSubmitting,
+    memory: branchMemory,
+  });
   return (
     <ChatScreen
       index={index}

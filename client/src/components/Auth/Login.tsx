@@ -1,7 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErrorTypes, registerPage } from 'librechat-data-provider';
 import { useOutletContext, useSearchParams, useLocation } from 'react-router-dom';
-import { Button, OGDialog, OGDialogTemplate, OpenIDIcon, useToastContext } from '@librechat/client';
+import {
+  Alert,
+  Button,
+  Spinner,
+  OGDialog,
+  OpenIDIcon,
+  InfoHoverCard,
+  OGDialogTemplate,
+  useToastContext,
+} from '@librechat/client';
 import type { TLoginLayoutContext } from '~/common';
 import type { TranslationKeys } from '~/hooks';
 import {
@@ -12,13 +21,41 @@ import {
 } from '~/utils';
 import MarkdownLite from '~/components/Chat/Messages/Content/MarkdownLite';
 import { ErrorMessage } from '~/components/Auth/ErrorMessage';
+import { useResendVerificationEmail } from '~/data-provider';
 import SocialButton from '~/components/Auth/SocialButton';
 import { hasPublishedPolicies } from '~/utils/policies';
 import { useAuthContext } from '~/hooks/AuthContext';
+import AuthStatus, { AuthSkeleton } from './Status';
+import SocialLoginRender from './SocialLoginRender';
+import { withBasePath } from '~/utils/redirect';
 import { useAuthImage } from './image';
 import { useLocalize } from '~/hooks';
 import LoginForm from './LoginForm';
 import Footer from './Footer';
+
+const linkClassName =
+  'text-accent-primary hover:text-accent-primary-hover font-medium underline decoration-transparent underline-offset-2 transition-colors hover:decoration-current focus-visible:decoration-current';
+
+/** Sends the verification email again to the address that was just refused as unverified. */
+function Resend({ email, onSend }: { email: string; onSend: () => void }) {
+  const localize = useLocalize();
+  const resend = useResendVerificationEmail({ onMutate: onSend });
+  return (
+    <p className="text-text-secondary text-center text-sm">
+      {localize('com_auth_email_verification_resend_prompt')}{' '}
+      <Button
+        type="button"
+        variant="link-accent"
+        size="bare"
+        className="inline"
+        disabled={resend.isLoading}
+        onClick={() => resend.mutate({ email })}
+      >
+        {localize('com_auth_email_resend_link')}
+      </Button>
+    </p>
+  );
+}
 
 interface LoginLocationState {
   redirect_to?: string;
@@ -35,7 +72,7 @@ function Login() {
   const localize = useLocalize();
   const { showToast } = useToastContext();
   const { error, setError, login } = useAuthContext();
-  const { startupConfig } = useOutletContext<TLoginLayoutContext>();
+  const { startupConfig, isFetching } = useOutletContext<TLoginLayoutContext>();
 
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
@@ -140,62 +177,16 @@ function Login() {
     }
   }, [shouldAutoRedirect, requiresConsent, startupConfig]);
 
-  if (requiresConsent) {
-    return (
-      <OGDialog open onOpenChange={(open) => !open && setIsAutoRedirectDisabled(true)}>
-        <OGDialogTemplate
-          title={localize('com_auth_sign_in')}
-          className="w-11/12 max-w-md"
-          showCancelButton={false}
-          description={localize('com_auth_openid_review_policy', {
-            0: openidLabel || 'OpenID',
-          })}
-          main={
-            <>
-              {terms?.modalAcceptance && terms.modalContent && (
-                <section
-                  className="max-h-[45vh] overflow-auto"
-                  tabIndex={0}
-                  aria-label={terms.modalTitle || localize('com_ui_terms_of_service')}
-                >
-                  <MarkdownLite
-                    content={
-                      Array.isArray(terms.modalContent)
-                        ? terms.modalContent.join('\n')
-                        : terms.modalContent
-                    }
-                  />
-                </section>
-              )}
-              <Footer startupConfig={startupConfig} />
-            </>
-          }
-          buttons={
-            <>
-              <Button variant="outline" onClick={() => setIsAutoRedirectDisabled(true)}>
-                {localize('com_ui_decline')}
-              </Button>
-              <Button
-                onClick={() => {
-                  window.location.href = `${startupConfig.serverDomain}/oauth/openid`;
-                }}
-              >
-                {localize('com_ui_continue')}
-              </Button>
-            </>
-          }
-        />
-      </OGDialog>
-    );
-  }
+  /** The address the last attempt signed in with, for resending its verification email. */
+  const submitted = useRef<string | undefined>(undefined);
 
-  if (shouldAutoRedirect) {
+  if (shouldAutoRedirect && !requiresConsent) {
     return (
-      <div className="flex min-h-72 flex-col items-center justify-center p-4">
-        <p className="text-lg font-semibold">
-          {localize('com_ui_redirecting_to_provider', { 0: openidLabel })}
-        </p>
-        <div className="mt-4">
+      <AuthStatus
+        title={localize('com_ui_redirecting_to_provider', { 0: openidLabel })}
+        mark={<Spinner className="size-6" />}
+      >
+        <div className="flex w-full flex-col items-center gap-6">
           <SocialButton
             key="openid"
             enabled={startupConfig.openidLoginEnabled}
@@ -204,46 +195,150 @@ function Login() {
             Icon={renderOpenIdIcon}
             label={openidLabel}
             id="openid"
+            immersive
           />
+          {!ssoOnly && (
+            <a href={withBasePath('/login?redirect=false')} className={linkClassName}>
+              {localize('com_auth_other_ways')}
+            </a>
+          )}
         </div>
-      </div>
+      </AuthStatus>
     );
   }
 
+  if (startupConfig == null && isFetching) {
+    return <AuthSkeleton />;
+  }
+
+  const content = terms?.modalAcceptance === true ? terms.modalContent : undefined;
+  const termsText = Array.isArray(content) ? content.join('\n') : content;
+
+  const notice = () => {
+    if (error == null) {
+      return null;
+    }
+    const key = getLoginError(error);
+    if (key === 'com_auth_error_login_unverified') {
+      return (
+        <div className="flex flex-col gap-3">
+          <Alert variant="warning">{localize(key)}</Alert>
+          {submitted.current != null && submitted.current !== '' && (
+            <Resend email={submitted.current} onSend={() => setError(undefined)} />
+          )}
+        </div>
+      );
+    }
+    if (key === 'com_auth_error_login_ban') {
+      return (
+        <ErrorMessage>
+          <span className="flex items-center justify-between gap-2">
+            {localize(key)}
+            <InfoHoverCard icon="info" text={localize('com_auth_error_login_ban_detail')} />
+          </span>
+        </ErrorMessage>
+      );
+    }
+    const credentials =
+      key === 'com_auth_error_login' && startupConfig?.ldap?.username === true
+        ? 'com_auth_error_login_username'
+        : key;
+    return <ErrorMessage>{localize(credentials)}</ErrorMessage>;
+  };
+
   return (
-    <>
+    <div className="flex w-full flex-col gap-5">
       {accountNotLinked && (
         <ErrorMessage>{localize('com_auth_error_account_not_linked')}</ErrorMessage>
       )}
+      {notice()}
       {ssoOnly && (
-        <p className="text-auth-muted mt-6 text-center text-sm lg:text-start">
+        <p className="text-auth-muted text-center text-sm lg:text-start">
           {localize('com_auth_sign_in_bdren_hint')}
         </p>
       )}
       {startupConfig?.emailLoginEnabled === true && (
         <LoginForm
-          onSubmit={login}
+          onSubmit={(data) => {
+            submitted.current = data.email;
+            return login(data);
+          }}
           startupConfig={startupConfig}
           error={error}
-          setError={setError}
         />
       )}
-      {error != null && (
-        <ErrorMessage className="mt-4">{localize(getLoginError(error))}</ErrorMessage>
-      )}
+      <SocialLoginRender
+        startupConfig={startupConfig}
+        hasForm={startupConfig?.emailLoginEnabled}
+        showPasskey
+        immersive
+      />
       {startupConfig?.registrationEnabled === true && (
-        <p className="text-auth-muted my-5 text-center text-sm font-light">
-          {' '}
+        <p className="text-auth-muted mt-3 text-center text-sm">
           {localize('com_auth_no_account')}{' '}
-          <a
-            href={registerPage()}
-            className="text-accent-primary hover:text-accent-primary-hover hover:decoration-accent-primary-hover focus:text-accent-primary-hover focus:decoration-accent-primary-hover duration-theme-normal inline-flex p-1 text-sm font-medium underline decoration-transparent transition-colors"
-          >
+          <a href={registerPage()} className={linkClassName}>
             {localize('com_auth_sign_up')}
           </a>
         </p>
       )}
-    </>
+      {requiresConsent && (
+        <OGDialog open onOpenChange={(open) => !open && setIsAutoRedirectDisabled(true)}>
+          <OGDialogTemplate
+            size="roomy"
+            title={
+              termsText
+                ? terms?.modalTitle || localize('com_ui_terms_of_service')
+                : localize('com_auth_sign_in')
+            }
+            className="max-w-md"
+            showCancelButton={false}
+            description={
+              termsText
+                ? undefined
+                : localize('com_auth_openid_review_policy', {
+                    0: openidLabel || 'OpenID',
+                  })
+            }
+            main={
+              <>
+                {termsText && (
+                  <section
+                    className="text-text-secondary max-h-50 overflow-y-auto mask-b-from-75% pb-4 text-sm leading-5.25"
+                    tabIndex={0}
+                    aria-label={terms?.modalTitle || localize('com_ui_terms_of_service')}
+                  >
+                    <MarkdownLite content={termsText} />
+                  </section>
+                )}
+                <Footer startupConfig={startupConfig} />
+              </>
+            }
+            buttons={
+              <>
+                <Button
+                  variant="outline"
+                  size="auth"
+                  shape="soft"
+                  onClick={() => setIsAutoRedirectDisabled(true)}
+                >
+                  {localize('com_auth_terms_decline')}
+                </Button>
+                <Button
+                  variant="submit"
+                  size="auth"
+                  shape="soft"
+                  onClick={() => {
+                    window.location.href = `${startupConfig.serverDomain}/oauth/openid`;
+                  }}
+                >
+                  {localize('com_auth_terms_accept')}
+                </Button>
+              </>
+            }
+          />
+        </OGDialog>
+      )}
+    </div>
   );
 }
 

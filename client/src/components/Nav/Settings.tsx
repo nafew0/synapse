@@ -5,7 +5,7 @@ import type { SectionId, SettingsTab } from './Settings/types';
 import store from '~/store';
 
 interface SettingsTarget {
-  tab: SettingsTab;
+  tab?: SettingsTab;
   section?: SectionId;
   trigger?: HTMLButtonElement | null;
 }

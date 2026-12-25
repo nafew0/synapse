@@ -186,6 +186,8 @@ describe('useSharePointBatchDownload', () => {
         fileConfig: mergedConfig,
       }),
     ).toBe(false);
-    expect(setError).toHaveBeenCalledWith('com_error_files_unsupported');
+    expect(setError).toHaveBeenCalledWith('com_error_files_unsupported_type', {
+      0: downloaded[2].name,
+    });
   });
 });

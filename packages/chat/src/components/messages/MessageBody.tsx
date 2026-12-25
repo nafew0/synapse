@@ -4,6 +4,7 @@ import { Constants, parseThinkingContent } from 'librechat-data-provider';
 import type { NamedExoticComponent, ReactNode } from 'react';
 import type { TMessage } from 'librechat-data-provider';
 import type { MessageBodySlotProps } from '../../react/messages/host';
+import ContentFilterNotice, { isContentFilteredMessage } from '../parts/ContentFilterNotice';
 import ErrorMessage, { ErrorBox, UNFINISHED_ERROR_TEXT } from '../errors/ErrorMessage';
 import { renderMarkdown as defaultRenderMarkdown } from '../renderers';
 import ToolCallLimitNotice from '../parts/ToolCallLimitNotice';
@@ -89,6 +90,14 @@ export function UnfinishedMessage({ message }: { message: TMessage }): ReactNode
     );
   }
 
+  if (isContentFilteredMessage(message)) {
+    return (
+      <Container message={message}>
+        <ContentFilterNotice message={message} />
+      </Container>
+    );
+  }
+
   /**
    * Copy this package authored, not a persisted failure: it goes straight into the error box.
    * Routing it through the error card would have the unclassified-text path treat the sentence as
@@ -156,6 +165,11 @@ function Body({
         isCreatedByUser={isCreatedByUser}
       />
       {unfinishedMessage}
+      {!isSubmitting && !unfinished && isContentFilteredMessage(message) && (
+        <Container message={message}>
+          <ContentFilterNotice message={message} />
+        </Container>
+      )}
     </>
   );
 }

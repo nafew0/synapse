@@ -31,3 +31,5 @@ export * from './thoughts';
 export * from './milestones';
 export * from './writing';
 export * from './compact';
+export * from './exhibit';
+export * from './guide';

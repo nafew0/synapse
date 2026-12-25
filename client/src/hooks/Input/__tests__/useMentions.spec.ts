@@ -37,6 +37,10 @@ jest.mock('~/hooks/Roles/useHasAccess', () => ({
   default: () => true,
 }));
 
+jest.mock('~/hooks/AuthContext', () => ({
+  useAuthContext: () => ({ user: undefined }),
+}));
+
 jest.mock('~/components/Endpoints', () => ({
   EndpointIcon: () => null,
 }));

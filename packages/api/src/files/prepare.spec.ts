@@ -70,11 +70,11 @@ describe('planExtraction', () => {
   it('starts documents on the free parser rather than OCR', () => {
     expect(planExtraction(FileCategory.document, PDF)).toBe(ExtractionMethod.parser);
     expect(planExtraction(FileCategory.document, DOCX)).toBe(ExtractionMethod.parser);
+    expect(planExtraction(FileCategory.document, PPTX)).toBe(ExtractionMethod.parser);
   });
 
   it('leaves types the parser cannot open alone', () => {
     expect(planExtraction(FileCategory.document, 'text/plain')).toBe(ExtractionMethod.none);
-    expect(planExtraction(FileCategory.document, PPTX)).toBe(ExtractionMethod.none);
   });
 });
 

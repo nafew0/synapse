@@ -18,6 +18,7 @@ export default function renderStagedFile(file: ExtendedFile, onDelete: () => voi
   }
   return (
     <AttachmentImage
+      alt={file.filename || undefined}
       url={getCachedPreview(file.file_id) ?? file.preview ?? file.filepath}
       onDelete={onDelete}
       progress={file.progress}

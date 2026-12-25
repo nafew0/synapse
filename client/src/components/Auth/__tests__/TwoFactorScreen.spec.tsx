@@ -52,7 +52,7 @@ describe('TwoFactorScreen verification errors', () => {
     'submits the full legacy or new backup code: %s',
     async (code) => {
       renderScreen();
-      fireEvent.click(screen.getByRole('button', { name: 'com_ui_use_backup_code' }));
+      fireEvent.click(screen.getByRole('button', { name: 'com_auth_two_factor_use_backup' }));
       const input = screen.getByRole('textbox', {
         name: 'com_ui_backup_code_verification_required',
       });
@@ -82,7 +82,7 @@ describe('TwoFactorScreen verification errors', () => {
     });
   });
 
-  it('shows a friendly message, never the raw server text, for other verification failures', () => {
+  it('marks a rejected code on the field and toasts a friendly message, never the raw server text, for other failures', () => {
     renderScreen();
 
     act(() => {
@@ -91,12 +91,22 @@ describe('TwoFactorScreen verification errors', () => {
       });
     });
 
+    expect(mockShowToast).not.toHaveBeenCalled();
+    expect(screen.getByText('com_auth_two_factor_rejected')).toBeInTheDocument();
+    expect(
+      screen.getByRole('textbox', { name: 'com_ui_2fa_verification_required' }),
+    ).toHaveAttribute('aria-invalid', 'true');
+
+    act(() => {
+      mockVerifyOptions?.onError({ response: { data: { message: 'Too many attempts' } } });
+    });
+
     expect(mockShowToast).toHaveBeenCalledWith({
       message: "Couldn't verify the code. Please try again.",
       status: 'error',
     });
     expect(mockShowToast).not.toHaveBeenCalledWith(
-      expect.objectContaining({ message: 'Invalid 2FA code or backup code' }),
+      expect.objectContaining({ message: 'Too many attempts' }),
     );
   });
 });
@@ -123,7 +133,7 @@ it('verifies the code only after the logout retry in flight has answered', async
       }),
   );
   renderScreen();
-  fireEvent.click(screen.getByRole('button', { name: 'com_ui_use_backup_code' }));
+  fireEvent.click(screen.getByRole('button', { name: 'com_auth_two_factor_use_backup' }));
   fireEvent.change(
     screen.getByRole('textbox', { name: 'com_ui_backup_code_verification_required' }),
     { target: { value: 'deadbeef' } },

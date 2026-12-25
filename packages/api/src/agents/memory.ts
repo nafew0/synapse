@@ -8,6 +8,7 @@ import { AIMessage, HumanMessage, ToolMessage } from '@librechat/agents/langchai
 import {
   Tools,
   MemoryScope,
+  MemoryAccess,
   Permissions,
   EModelEndpoint,
   PermissionTypes,
@@ -43,17 +44,26 @@ import type { BaseMessage } from '@librechat/agents/langchain/messages';
 import type { DynamicStructuredTool } from '@librechat/agents/langchain/tools';
 import type { Response as ServerResponse } from 'express';
 import type { UsageMetadata } from '~/stream/interfaces/IJobStore';
+import type { TurnConversationRequest } from '~/conversations/save';
+import type { TurnToolApproval } from '~/agents/hitl/unattended';
 import type { LangfuseTraceContext } from '~/langfuse/identity';
-import type { ServerRequest, RunLLMConfig } from '~/types';
+import type { ContextAgent } from './systemParts';
+import type { MemoryReader } from './chat/state';
+import type { TurnCaller } from '~/agents/scope';
+import type { RunLLMConfig } from '~/types';
 import { resolveConfigHeaders, createSafeUser, getSafeErrorMetadata, writeGuarded } from '~/utils';
+import { buildUnattendedApprovalHooks, canRunUnattended } from '~/agents/hitl/unattended';
 import { contentFilterModelBoundBlockResponse } from '~/middleware/contentFilter';
 import { extractMemoryContent } from '~/protection/adapters/submissions';
 import { assertModelBoundContent } from '~/middleware/modelBoundContent';
 import { GenerationJobManager } from '~/stream/GenerationJobManager';
+import { getTemporalAgentInstructions } from './contextUpdates';
 import { isTemporaryTurn } from '~/conversations/retention';
+import { skipBlockedEndpoint } from '~/endpoints/address';
 import { buildLangfuseConfig } from '~/langfuse/config';
 import { inspectContent } from '~/protection/runtime';
 import { checkAccess } from '~/middleware/access';
+import { ContextPartKeys } from './systemParts';
 import { countTokens } from '~/utils/tokenizer';
 import { isMemoryEnabled } from '~/memory';
 
@@ -74,6 +84,37 @@ export interface MemoryConfig {
   instructions?: string;
   llmConfig?: Partial<LLMConfig>;
   tokenLimit?: number;
+}
+
+/**
+ * Extracts the resolved custom instructions for a memory agent after `initializeAgent`.
+ * Instructions with temporal special variables are moved out of `agent.instructions` into
+ * `dynamicToolContextMap` (with `stableContext`) or `contextParts.temporal` (without it),
+ * so reading only those sources recovers the custom prompt without pulling unrelated
+ * `additional_instructions` parts into memory runs.
+ */
+export function getMemoryAgentInstructions(
+  agent:
+    | Pick<ContextAgent, 'instructions' | 'contextParts' | 'dynamicToolContextMap'>
+    | null
+    | undefined,
+): string | undefined {
+  if (!agent) {
+    return undefined;
+  }
+  const instructions =
+    typeof agent.instructions === 'string' && agent.instructions !== ''
+      ? agent.instructions
+      : undefined;
+  const temporalPart = agent.contextParts?.[ContextPartKeys.temporal];
+  const temporal =
+    getTemporalAgentInstructions(agent.dynamicToolContextMap) ??
+    (typeof temporalPart === 'string' && temporalPart !== '' ? temporalPart : undefined);
+
+  if (temporal && instructions) {
+    return `${temporal}\n\n${instructions}`;
+  }
+  return instructions ?? temporal;
 }
 
 const SAMPLING_PARAM_KEYS = ['temperature', 'topP', 'topK', 'top_p', 'top_k'] as const;
@@ -328,6 +369,8 @@ const SET_MEMORY_VALUE_DESCRIPTION =
   'One complete sentence with the new fact. With replace, the full new value for the key.';
 const SET_MEMORY_REPLACE_DESCRIPTION =
   'Only when a saved fact under this key is no longer true (a new job, a corrected name). The value then replaces the whole key, so include everything still true.';
+const SET_MEMORY_KEY_DESCRIPTION =
+  'The key identifier for this memory. To update an existing memory, use its key exactly as it is stored. A new key must only contain lowercase letters, numbers, and underscores.';
 const DELETE_MEMORY_DESCRIPTION =
   'Deletes specific memory data about the user using the provided key. For updating existing memories, use the `set_memory` tool instead';
 
@@ -365,14 +408,21 @@ When in doubt, and the user hasn't asked to remember or forget anything, END THE
 type MemoryArtifactRecord = Record<Tools.memory, MemoryArtifact>;
 
 /**
- * Running view of a user's saved memories, shared by the set and delete tools
+ * Running view of one memory partition, shared by the set and delete tools
  * and compaction so every write measures limits against current values.
  */
 export interface MemoryLedger {
   totalTokens: number;
   tokensByKey: Map<string, number>;
   valuesByKey: Map<string, string>;
+  /** Runs changes one at a time, in call order. */
+  queue<T>(change: () => Promise<T>): Promise<T>;
 }
+
+type StoredMemories = Pick<
+  FormattedMemoriesResult,
+  'totalTokens' | 'tokenCountsByKey' | 'valuesByKey'
+>;
 
 export function createMemoryLedger({
   totalTokens = 0,
@@ -382,12 +432,31 @@ export function createMemoryLedger({
   totalTokens?: number;
   tokenCountsByKey?: ReadonlyMap<string, number>;
   valuesByKey?: ReadonlyMap<string, string>;
-}): MemoryLedger {
+} = {}): MemoryLedger {
+  let chain: Promise<unknown> = Promise.resolve();
   return {
     totalTokens,
     tokensByKey: new Map(tokenCountsByKey),
     valuesByKey: new Map(valuesByKey),
+    queue(change) {
+      const result = chain.then(change, change);
+      /** Keep the chain alive so the next change runs even if this one threw. */
+      chain = result.catch(() => undefined);
+      return result;
+    },
   };
+}
+
+/** Brings a ledger in line with the store. A key deleted earlier stays known, holding nothing. */
+function refreshLedger(ledger: MemoryLedger, stored: StoredMemories): void {
+  ledger.totalTokens = stored.totalTokens ?? 0;
+  for (const known of ledger.tokensByKey.keys()) {
+    ledger.tokensByKey.set(known, 0);
+  }
+  for (const [key, count] of stored.tokenCountsByKey ?? []) {
+    ledger.tokensByKey.set(key, count);
+  }
+  ledger.valuesByKey = new Map(stored.valuesByKey);
 }
 
 const normalizeFact = (text: string): string =>
@@ -452,10 +521,11 @@ export const createMemoryTool = ({
   totalTokens = 0,
   tokenCountsByKey,
   valuesByKey,
-  ledger: sharedLedger,
   compact,
+  readStored,
   filters,
   onWrite,
+  ledger = createMemoryLedger({ totalTokens, tokenCountsByKey, valuesByKey }),
 }: {
   userId: string | ObjectId;
   /** Agent partition to write to; omit for the shared personal pool */
@@ -467,20 +537,17 @@ export const createMemoryTool = ({
   totalTokens?: number;
   tokenCountsByKey?: ReadonlyMap<string, number>;
   valuesByKey?: ReadonlyMap<string, string>;
-  /** Shared with the delete tool and compaction; built from the seeds above when omitted */
-  ledger?: MemoryLedger;
   compact?: () => Promise<boolean>;
+  /** Reads the stored memories again before each write, for tools whose `ledger` does not
+   *  see every change to the partition. */
+  readStored?: () => Promise<StoredMemories>;
   filters?: FiltersConfig;
   onWrite?: () => void;
+  /** Writes are queued here so calls run in parallel can't each pass the limit
+   *  check against the same total and collectively exceed `tokenLimit`. Shared with
+   *  the delete tool and compaction; built from the seeds above when omitted. */
+  ledger?: MemoryLedger;
 }): DynamicStructuredTool => {
-  /** Token counts and values are seeded from persisted memory and advanced
-   *  after each successful write, so a write to a saved key is measured as a
-   *  replacement of that key's value rather than an addition. */
-  const ledger = sharedLedger ?? createMemoryLedger({ totalTokens, tokenCountsByKey, valuesByKey });
-  /** Writes are serialized so parallel `set_memory` calls in one batch can't
-   *  each pass the limit check against the same stale total. */
-  let writeChain: Promise<unknown> = Promise.resolve();
-
   const write = async (
     key: string,
     value: string,
@@ -586,7 +653,17 @@ export const createMemoryTool = ({
                 undefined,
               ];
             }
-          } else if (!isValidMemoryKey(trimmedKey)) {
+          }
+          if (readStored) {
+            refreshLedger(ledger, await readStored());
+          }
+          if (
+            /** The format only binds new keys: a memory stored before the rule keeps its key,
+             *  as it does on the REST routes. */
+            !validKeys?.length &&
+            !isValidMemoryKey(trimmedKey) &&
+            !ledger.tokensByKey.has(trimmedKey)
+          ) {
             logger.warn('Memory Agent rejected an invalid memory key format', {
               keyLength: trimmedKey.length,
             });
@@ -600,11 +677,7 @@ export const createMemoryTool = ({
         }
       };
 
-      const resultPromise = writeChain.then(run, run);
-      /** Keep the chain alive (and non-rejecting) so the next queued call still
-       *  runs even if a prior one threw; `run` already resolves on every path. */
-      writeChain = resultPromise.catch(() => undefined);
-      return resultPromise;
+      return ledger.queue(run);
     },
     {
       name: SET_MEMORY_TOOL_NAME,
@@ -616,7 +689,7 @@ export const createMemoryTool = ({
           .describe(
             validKeys && validKeys.length > 0
               ? `The key of the memory value. Must be one of: ${validKeys.join(', ')}`
-              : 'The key identifier for this memory. Must only contain lowercase letters, numbers, and underscores.',
+              : SET_MEMORY_KEY_DESCRIPTION,
           ),
         value: z.string().describe(SET_MEMORY_VALUE_DESCRIPTION),
         replace: z.boolean().optional().describe(SET_MEMORY_REPLACE_DESCRIPTION),
@@ -633,55 +706,64 @@ export const createDeleteMemoryTool = ({
   agentId,
   deleteMemory,
   validKeys,
-  ledger,
   onWrite,
+  ledger = createMemoryLedger(),
 }: {
   userId: string | ObjectId;
   /** Agent partition to delete from; omit for the shared personal pool */
   agentId?: string;
   deleteMemory: MemoryMethods['deleteMemory'];
   validKeys?: string[];
+  onWrite?: () => void;
   /** Shared with the set tool, so a delete frees its tokens for later writes */
   ledger?: MemoryLedger;
-  onWrite?: () => void;
 }): DynamicStructuredTool => {
   return tool(
     async ({ key }) => {
-      try {
-        if (validKeys && validKeys.length > 0 && !validKeys.includes(key)) {
-          logger.warn(
-            `Memory Agent failed to delete memory: Invalid key "${key}". Must be one of: ${validKeys.join(
-              ', ',
-            )}`,
-          );
-          return [`Invalid key "${key}". Must be one of: ${validKeys.join(', ')}`, undefined];
-        }
-
-        const artifact: Record<Tools.memory, MemoryArtifact> = {
-          [Tools.memory]: {
-            key,
-            type: 'delete',
-            ...(agentId ? { agentId } : {}),
-          },
-        };
-
-        const result = await deleteMemory({ userId, key, agentId });
-        if (result.ok) {
-          if (ledger) {
-            ledger.totalTokens -= ledger.tokensByKey.get(key) ?? 0;
-            ledger.tokensByKey.delete(key);
-            ledger.valuesByKey.delete(key);
+      const trimmedKey = key.trim();
+      const run = async (): Promise<[string, Record<Tools.memory, MemoryArtifact>?]> => {
+        try {
+          if (validKeys && validKeys.length > 0 && !validKeys.includes(trimmedKey)) {
+            logger.warn(
+              `Memory Agent failed to delete memory: Invalid key "${trimmedKey}". Must be one of: ${validKeys.join(
+                ', ',
+              )}`,
+            );
+            return [
+              `Invalid key "${trimmedKey}". Must be one of: ${validKeys.join(', ')}`,
+              undefined,
+            ];
           }
-          onWrite?.();
-          logger.debug(`Memory deleted for key "${key}" for user "${userId}"`);
-          return [`Memory deleted for key "${key}"`, artifact];
+
+          const artifact: Record<Tools.memory, MemoryArtifact> = {
+            [Tools.memory]: {
+              key: trimmedKey,
+              type: 'delete',
+              ...(agentId ? { agentId } : {}),
+            },
+          };
+
+          const result = await deleteMemory({ userId, key: trimmedKey, agentId });
+          if (result.ok) {
+            const freed = ledger.tokensByKey.get(trimmedKey);
+            if (freed != null) {
+              ledger.totalTokens -= freed;
+              /** The key stays known, so it can be written again under its stored name. */
+              ledger.tokensByKey.set(trimmedKey, 0);
+            }
+            ledger.valuesByKey.delete(trimmedKey);
+            onWrite?.();
+            logger.debug(`Memory deleted for key "${trimmedKey}" for user "${userId}"`);
+            return [`Memory deleted for key "${trimmedKey}"`, artifact];
+          }
+          logger.warn(`Failed to delete memory for key "${trimmedKey}" for user "${userId}"`);
+          return [`Failed to delete memory for key "${trimmedKey}"`, undefined];
+        } catch (error) {
+          logger.error('Memory Agent failed to delete memory', getSafeErrorMetadata(error));
+          return [`Error deleting memory for key "${trimmedKey}"`, undefined];
         }
-        logger.warn(`Failed to delete memory for key "${key}" for user "${userId}"`);
-        return [`Failed to delete memory for key "${key}"`, undefined];
-      } catch (error) {
-        logger.error('Memory Agent failed to delete memory', getSafeErrorMetadata(error));
-        return [`Error deleting memory for key "${key}"`, undefined];
-      }
+      };
+      return ledger.queue(run);
     },
     {
       name: DELETE_MEMORY_TOOL_NAME,
@@ -728,7 +810,7 @@ export function getMemoryToolDefinitions(validKeys?: string[]): LCTool[] {
             type: 'string',
             description: hasValidKeys
               ? `The key of the memory value. Must be one of: ${validKeys!.join(', ')}`
-              : 'The key identifier for this memory. Must only contain lowercase letters, numbers, and underscores.',
+              : SET_MEMORY_KEY_DESCRIPTION,
           },
           value: {
             type: 'string',
@@ -806,7 +888,13 @@ type GetRoleByName = (
 ) => Promise<IRole | null>;
 
 type InlineMemoryAgent =
-  | { id?: string; tools?: unknown[]; memoryToolsRegistered?: boolean; memory_scope?: MemoryScope }
+  | {
+      id?: string;
+      tools?: unknown[];
+      memoryToolsRegistered?: boolean;
+      memory_scope?: MemoryScope;
+      memory_access?: MemoryAccess | null;
+    }
   | null
   | undefined;
 
@@ -834,7 +922,7 @@ export function getMemoryAgentId(agent: InlineMemoryAgent): string | undefined {
  * name (that name only collides at the tool level, not the capability marker).
  */
 export function agentHasInlineMemoryTools(agent: InlineMemoryAgent): boolean {
-  if (!agent) {
+  if (!agent || agent.memory_access === MemoryAccess.none) {
     return false;
   }
   /** An initialized config carries an explicit boolean: honor it so an agent
@@ -850,35 +938,29 @@ export function agentHasInlineMemoryTools(agent: InlineMemoryAgent): boolean {
   );
 }
 
-/** Builds the memory system context for an inline-memory agent. */
-export async function buildInlineMemoryContext({
-  agent,
-  req,
-  userId,
-  memoryAvailable,
-  getFormattedMemories,
-}: {
-  agent: InlineMemoryAgent;
-  req: ServerRequest;
-  userId: string | ObjectId;
-  memoryAvailable: boolean;
-  getFormattedMemories: MemoryMethods['getFormattedMemories'];
-}): Promise<string> {
-  if (!memoryAvailable || !agentHasInlineMemoryTools(agent)) {
-    return '';
-  }
-  try {
-    const memories = await getRequestMemories({
-      req,
-      userId,
-      agentId: getMemoryAgentId(agent),
-      getFormattedMemories,
-    });
-    return formatMemoryContext(memories.withKeys) ?? '';
-  } catch (error) {
-    logger.error('[memory] Error loading inline agent memory context', error);
-    return '';
-  }
+/** What the first agent of a run may do when its owner has chosen nothing. */
+const UNSET_ACCESS: Record<MemoryReader, 'read' | 'none'> = { person: 'read', key: 'none' };
+
+export interface MemoryRun {
+  /** Whether the agent is the first one of the run. */
+  first?: boolean;
+  /** Whether the automatic memory step is on (`isMemoryAgentEnabled`): every agent then reads. */
+  extracts?: boolean;
+  reader: MemoryReader;
+}
+
+/**
+ * What an agent may do with the person's memories in this run. Asked after the person's opt-out,
+ * their role, the deployment and the request, which it cannot overrule. `edit` also shows the keys of memories.
+ */
+export function getMemoryAccess(
+  agent: InlineMemoryAgent,
+  { first = false, extracts = false, reader }: MemoryRun,
+): 'edit' | 'read' | 'none' {
+  if (agent?.memory_access === MemoryAccess.none) return 'none';
+  if (agentHasInlineMemoryTools(agent)) return 'edit';
+  if (agent?.memory_access === MemoryAccess.read) return 'read';
+  return first || extracts ? UNSET_ACCESS[reader] : 'none';
 }
 
 /**
@@ -906,12 +988,61 @@ export function getRequestMemories({
     requestMemoriesCache.set(req, partitions);
   }
   const partitionKey = agentId ?? '';
-  let cached = partitions.get(partitionKey);
-  if (!cached) {
-    cached = getFormattedMemories({ userId, agentId });
-    partitions.set(partitionKey, cached);
+  const cached = partitions.get(partitionKey);
+  if (cached) {
+    return cached;
   }
-  return cached;
+  const read = getFormattedMemories({ userId, agentId });
+  partitions.set(partitionKey, read);
+  /** A failed read is shared by the callers already waiting on it, never kept for later ones. */
+  const forget = () => {
+    if (partitions.get(partitionKey) === read) {
+      partitions.delete(partitionKey);
+    }
+  };
+  read.then((result) => {
+    if (result.readFailed) {
+      forget();
+    }
+  }, forget);
+  return read;
+}
+
+/** What a turn may read from memory, or `undefined` when it cannot be loaded, which is logged. */
+export async function loadRequestMemories(
+  params: Parameters<typeof getRequestMemories>[0],
+): Promise<Pick<FormattedMemoriesResult, 'withKeys' | 'withoutKeys' | 'valuesByKey'> | undefined> {
+  try {
+    const { withKeys, withoutKeys, valuesByKey } = await getRequestMemories(params);
+    return { withKeys, withoutKeys, valuesByKey };
+  } catch (error) {
+    logger.error('[memory] Error loading memories', getSafeErrorMetadata(error));
+    return undefined;
+  }
+}
+
+/**
+ * The memory agent once `initializing` settles. When its endpoint's stored address is refused the
+ * agent records nothing, and the turn still reads what is stored.
+ */
+export async function resolveMemoryAgent<T>(
+  initializing: Promise<T>,
+  params: Parameters<typeof getRequestMemories>[0],
+): Promise<{ agent: T } | { memories: Awaited<ReturnType<typeof loadRequestMemories>> }> {
+  const agent = await skipBlockedEndpoint(initializing);
+  return agent == null ? { memories: await loadRequestMemories(params) } : { agent };
+}
+
+/** One queue per request partition, so the inline memory tools of a turn change it in turn
+ *  even though each tool round builds its own instances. */
+const requestMemoryLedgers = new WeakMap<object, Map<string, MemoryLedger>>();
+
+function getRequestMemoryLedger(req: object, agentId = ''): MemoryLedger {
+  const partitions = requestMemoryLedgers.get(req) ?? new Map<string, MemoryLedger>();
+  requestMemoryLedgers.set(req, partitions);
+  const ledger = partitions.get(agentId) ?? createMemoryLedger();
+  partitions.set(agentId, ledger);
+  return ledger;
 }
 
 /**
@@ -923,6 +1054,9 @@ export function getRequestMemories({
 export function invalidateRequestMemories(req: object, agentId?: string): void {
   requestMemoriesCache.get(req)?.delete(agentId ?? '');
 }
+
+/** Memory tools check whether the turn is temporary, which reads the conversation and the body. */
+type MemoryCaller = TurnCaller & TurnConversationRequest;
 
 /**
  * Re-checks the run-level memory gate at tool-execution time: the agents
@@ -936,7 +1070,7 @@ export async function isMemoryToolAllowed({
   writePermissions = [],
   getRoleByName,
 }: {
-  req: ServerRequest;
+  req: MemoryCaller;
   writePermissions?: Permissions[];
   getRoleByName: GetRoleByName;
 }): Promise<boolean> {
@@ -985,7 +1119,7 @@ export async function buildInlineMemoryTool({
   getRoleByName,
 }: {
   toolName: string;
-  req: ServerRequest;
+  req: MemoryCaller;
   agent: InlineMemoryAgent;
   userId: string | ObjectId;
   memoryMethods: Pick<MemoryMethods, 'setMemory' | 'deleteMemory' | 'getFormattedMemories'>;
@@ -1014,6 +1148,7 @@ export async function buildInlineMemoryTool({
       deleteMemory: memoryMethods.deleteMemory,
       validKeys,
       onWrite: () => invalidateRequestMemories(req, memoryAgentId),
+      ledger: getRequestMemoryLedger(req, memoryAgentId),
     });
   }
 
@@ -1028,32 +1163,43 @@ export async function buildInlineMemoryTool({
 
   const charLimit = memoryConfig?.charLimit as number | undefined;
   const tokenLimit = memoryConfig?.tokenLimit as number | undefined;
-  let totalTokens = 0;
-  let tokenCountsByKey: ReadonlyMap<string, number> | undefined;
-  let valuesByKey: ReadonlyMap<string, string> | undefined;
-  try {
-    const formatted = await getRequestMemories({
+  const load = () =>
+    getRequestMemories({
       req,
       userId,
       agentId: memoryAgentId,
       getFormattedMemories: memoryMethods.getFormattedMemories,
     });
-    /** A formatted read failure has no trustworthy usage total or saved values:
-     *  a write would replace a key instead of adding to it. */
-    if (formatted?.readFailed) {
-      return null;
+  /** Reported as a failed write: "invalid key" would have the model save a second entry, a new
+   *  fact would replace what is saved, and without the usage total the limit cannot be checked. */
+  const readStored = async () => {
+    const formatted = await load();
+    if (formatted.readFailed) {
+      throw new Error('Stored memories could not be read');
     }
-    totalTokens = formatted?.totalTokens ?? 0;
-    tokenCountsByKey = formatted?.tokenCountsByKey;
-    valuesByKey = formatted?.valuesByKey;
-  } catch (error) {
-    logger.error(
-      '[memory] Failed to load saved memories for set_memory',
-      getSafeErrorMetadata(error),
-    );
-    /** Fail closed: without the current usage total a configured tokenLimit
-     *  could be silently bypassed. */
-    if (tokenLimit) {
+    return formatted;
+  };
+  const ledger = getRequestMemoryLedger(req, memoryAgentId);
+  if (tokenLimit) {
+    try {
+      const formatted = await load();
+      /** A formatted read failure has no trustworthy usage total. */
+      if (formatted.readFailed) {
+        return null;
+      }
+      /** A key deleted later in the turn stays known under its stored name. */
+      for (const [key, count] of formatted.tokenCountsByKey ?? []) {
+        if (!ledger.tokensByKey.has(key)) {
+          ledger.tokensByKey.set(key, count);
+        }
+      }
+    } catch (error) {
+      logger.error(
+        '[memory] Failed to load memory token count for set_memory',
+        getSafeErrorMetadata(error),
+      );
+      /** Fail closed: without the current usage total a configured tokenLimit
+       *  could be silently bypassed. */
       return null;
     }
   }
@@ -1065,9 +1211,8 @@ export async function buildInlineMemoryTool({
     validKeys,
     charLimit,
     tokenLimit,
-    totalTokens,
-    tokenCountsByKey,
-    valuesByKey,
+    ledger,
+    readStored,
     filters: req.config?.filters,
     onWrite: () => invalidateRequestMemories(req, memoryAgentId),
   });
@@ -1424,6 +1569,7 @@ export async function processMemory({
   appConfig,
   isTemporary,
   traceContext,
+  approval = { policy: appConfig?.endpoints?.[EModelEndpoint.agents]?.toolApproval },
 }: {
   res: ServerResponse;
   setMemory: MemoryMethods['setMemory'];
@@ -1463,6 +1609,8 @@ export async function processMemory({
   appConfig?: AppConfig;
   isTemporary?: boolean;
   traceContext?: LangfuseTraceContext;
+  /** The chat turn's tool-approval rules; defaults to the endpoint policy. */
+  approval?: TurnToolApproval;
 }): Promise<(TAttachment | null)[] | undefined> {
   try {
     signal?.throwIfAborted();
@@ -1498,6 +1646,7 @@ export async function processMemory({
       ...buildLangfuseConfig({
         appConfig,
         runId: messageId,
+        agentId: primaryAgent?.id,
         tenantId: tenantId ?? user?.tenantId,
         isTemporary,
         user,
@@ -1522,39 +1671,60 @@ export async function processMemory({
           }
         : {};
     const ledger = createMemoryLedger({ totalTokens, tokenCountsByKey, valuesByKey });
-    const compact = tokenLimit
-      ? () =>
-          compactMemories({
-            ledger,
-            userId,
-            agentId,
-            setMemory,
-            tokenLimit,
-            conversationId,
-            llmConfig: finalLLMConfig,
-            provider: llmConfig?.provider,
-            customHandlers: usageHandlersFor(randomUUID()),
-            langfuse,
-            signal,
-          })
-      : undefined;
+    /** Compaction rewrites memories, so it needs the same leave as `set_memory`. */
+    const canCompact = canRunUnattended(approval.policy, SET_MEMORY_TOOL_NAME);
+    const compact =
+      tokenLimit && canCompact
+        ? () =>
+            compactMemories({
+              ledger,
+              userId,
+              agentId,
+              setMemory,
+              tokenLimit,
+              conversationId,
+              llmConfig: finalLLMConfig,
+              provider: llmConfig?.provider,
+              customHandlers: usageHandlersFor(randomUUID()),
+              langfuse,
+              signal,
+            })
+        : undefined;
 
-    const memoryTool = createMemoryTool({
-      userId,
-      agentId,
-      tokenLimit,
-      setMemory,
-      validKeys,
-      ledger,
-      compact,
-      filters,
-    });
-    const deleteMemoryTool = createDeleteMemoryTool({
-      userId,
-      agentId,
-      validKeys,
-      deleteMemory,
-      ledger,
+    /** Nobody can be asked here, so a change that needs approval is left to the chat agent. */
+    const tools = [
+      createMemoryTool({
+        userId,
+        agentId,
+        tokenLimit,
+        setMemory,
+        validKeys,
+        ledger,
+        compact,
+        filters,
+      }),
+      createDeleteMemoryTool({
+        userId,
+        agentId,
+        validKeys,
+        deleteMemory,
+        ledger,
+      }),
+    ].filter(({ name }) => canRunUnattended(approval.policy, name));
+    if (tools.length === 0) {
+      logger.debug('[MemoryAgent] Skipped: tool approval covers every memory tool');
+      return [];
+    }
+    const hooks = buildUnattendedApprovalHooks({
+      approval,
+      context: {
+        userId: user?.id ?? String(userId),
+        conversationId,
+        tenantId: tenantId ?? user?.tenantId,
+        appConfig,
+      },
+      agentId: primaryAgent?.id,
+      toolNames: tools.map(({ name }) => name),
     });
 
     const currentMemoryTokens = totalTokens;
@@ -1628,12 +1798,13 @@ ${memory ?? 'No existing memories'}`;
       graphConfig: {
         type: 'standard',
         llmConfig: finalLLMConfig,
-        tools: [memoryTool, deleteMemoryTool],
+        tools,
         instructions: graphInstructions,
         additional_instructions: graphAdditionalInstructions,
         toolEnd: true,
       },
       customHandlers,
+      hooks,
       returnContent: true,
       langfuse,
     });
@@ -1733,6 +1904,7 @@ export async function createMemoryProcessor({
         inspectionMessages?: BaseMessage[],
         privateTextTokens?: ReadonlySet<string>,
         signal?: AbortSignal,
+        approval?: TurnToolApproval,
         collectedUsage?: UsageMetadata[],
       ) => Promise<(TAttachment | null)[] | undefined>,
     ]
@@ -1774,6 +1946,7 @@ export async function createMemoryProcessor({
       inspectionMessages?: BaseMessage[],
       privateTextTokens?: ReadonlySet<string>,
       signal?: AbortSignal,
+      approval?: TurnToolApproval,
       /** Receives the token usage of each model call in the memory run, for the usage log */
       collectedUsage?: UsageMetadata[],
     ): Promise<(TAttachment | null)[] | undefined> {
@@ -1809,6 +1982,7 @@ export async function createMemoryProcessor({
           appConfig,
           isTemporary,
           traceContext,
+          approval,
         });
       } catch (error) {
         logger.error('Memory Agent failed to process memory', getSafeErrorMetadata(error));

@@ -1,26 +1,21 @@
 import React, { useContext, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { loginPage } from 'librechat-data-provider';
+import { Lock, Mail } from 'lucide-react';
 import { Turnstile } from '@marsidev/react-turnstile';
 import { useNavigate, useOutletContext, useLocation } from 'react-router-dom';
 import { useRegisterUserMutation } from 'librechat-data-provider/react-query';
-import {
-  ThemeContext,
-  FieldMessage,
-  SecretInput,
-  Spinner,
-  Button,
-  Input,
-  isDark,
-  floatingLabel,
-} from '@librechat/client';
-import type { TRegisterUser } from 'librechat-data-provider';
+import { ThemeContext, FieldMessage, Spinner, Button, isDark } from '@librechat/client';
+import { loginPage, resolveAppUrl, REGISTRATION_NOT_READY_CODE } from 'librechat-data-provider';
+import type { TRegisterUser, TError } from 'librechat-data-provider';
 import type { TLoginLayoutContext } from '~/common';
 import { getErrorInfo, getErrorMessage } from '~/utils/errors';
 import { useLocalize, TranslationKeys } from '~/hooks';
+import SocialLoginRender from './SocialLoginRender';
 import { AUTH_EMAIL_MAX_LENGTH } from '~/utils';
+import AuthStatus, { AuthLink } from './Status';
 import { ErrorMessage } from './ErrorMessage';
 import LegalConsent from './LegalConsent';
+import AuthField from './AuthField';
 
 /** The handle is chosen on this form, not recalled, so it must not advertise itself as the
  *  credential identifier: `autocomplete="username"` is what makes password managers drop the
@@ -40,6 +35,9 @@ export function getRegistrationError(
   error: unknown,
   localize: (key: TranslationKeys) => string,
 ): string {
+  if ((error as TError)?.response?.data?.code === REGISTRATION_NOT_READY_CODE) {
+    return localize('com_auth_error_register_not_ready');
+  }
   const { status } = getErrorInfo(error);
   const key = status != null ? REGISTRATION_ERROR_KEYS[status] : undefined;
   return key ? localize(key) : getErrorMessage(error, localize, 'com_auth_error_create');
@@ -75,7 +73,6 @@ const Registration: React.FC = () => {
   /** Why the invitation link itself is unusable, known before any submission is attempted. */
   const [inviteError, setInviteError] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [countdown, setCountdown] = useState<number>(3);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
 
   const location = useLocation();
@@ -91,7 +88,7 @@ const Registration: React.FC = () => {
       return;
     }
     let cancelled = false;
-    fetch(`/api/auth/invite/${encodeURIComponent(token)}`)
+    fetch(resolveAppUrl(`/api/auth/invite/${encodeURIComponent(token)}`))
       .then(async (response) => ({
         ok: response.ok,
         invite: await response.json().catch(() => null),
@@ -136,18 +133,10 @@ const Registration: React.FC = () => {
     },
     onSuccess: () => {
       setIsSubmitting(false);
-      setCountdown(3);
-      const timer = setInterval(() => {
-        setCountdown((prevCountdown) => {
-          if (prevCountdown <= 1) {
-            clearInterval(timer);
-            navigate('/c/new', { replace: true });
-            return 0;
-          } else {
-            return prevCountdown - 1;
-          }
-        });
-      }, 1000);
+      /** Without email verification, or through an invitation, the new account is usable already. */
+      if (!startupConfig?.emailEnabled || token) {
+        navigate('/c/new', { replace: true });
+      }
     },
     onError: (error: unknown) => {
       setIsSubmitting(false);
@@ -158,7 +147,7 @@ const Registration: React.FC = () => {
   const renderInput = (
     id: 'name' | 'email' | 'username' | 'password' | 'confirm_password',
     label: TranslationKeys,
-    type: string,
+    type: 'text' | 'email' | 'password',
     validation: object,
     readOnly = false,
   ) => {
@@ -168,195 +157,182 @@ const Registration: React.FC = () => {
     const fieldError = errors[id]?.message ? String(errors[id]?.message) : undefined;
 
     return (
-      <div className="mb-2">
-        <div className="relative">
-          {type === 'password' ? (
-            <SecretInput
-              colorTransition
-              id={id}
-              autoComplete={AUTOCOMPLETE_BY_FIELD[id] ?? id}
-              aria-label={fieldLabel}
-              {...field}
-              aria-invalid={!!errors[id]}
-              aria-describedby={fieldError ? errorId : undefined}
-              variant="floating"
-              placeholder=" "
-              data-testid={id}
-              label={fieldLabel}
-            />
-          ) : (
-            <>
-              <Input
-                colorTransition
-                id={id}
-                type={type}
-                autoComplete={AUTOCOMPLETE_BY_FIELD[id] ?? id}
-                aria-label={fieldLabel}
-                {...field}
-                readOnly={readOnly}
-                aria-readonly={readOnly || undefined}
-                aria-invalid={!!errors[id]}
-                aria-describedby={fieldError ? errorId : undefined}
-                variant="floating"
-                className={readOnly ? 'cursor-not-allowed' : undefined}
-                placeholder=" "
-                data-testid={id}
-              />
-              <label htmlFor={id} className={floatingLabel}>
-                {fieldLabel}
-              </label>
-            </>
-          )}
-        </div>
+      <div>
+        <AuthField
+          id={id}
+          type={type}
+          label={fieldLabel}
+          autoComplete={type === 'password' ? 'new-password' : (AUTOCOMPLETE_BY_FIELD[id] ?? id)}
+          {...field}
+          readOnly={readOnly}
+          aria-readonly={readOnly || undefined}
+          aria-invalid={!!errors[id]}
+          aria-describedby={fieldError ? errorId : undefined}
+          className={readOnly ? 'cursor-not-allowed' : undefined}
+          data-testid={id}
+        />
         <FieldMessage id={errorId} message={fieldError} className="mt-1" />
       </div>
     );
   };
 
-  return (
-    <>
-      {inviteError && <ErrorMessage>{inviteError}</ErrorMessage>}
-      {registerUser.isSuccess && countdown > 0 && (
-        <div
-          className="border-status-success-border bg-status-success-subtle text-text-secondary rounded-md border px-3 py-2 text-sm tabular-nums"
-          role="alert"
+  if (startupConfigError || startupConfig == null) {
+    return null;
+  }
+
+  const back = <AuthLink href={loginPage()}>{localize('com_auth_back_to_sign_in')}</AuthLink>;
+
+  /** An invitation link still creates an account while open sign-up is off. */
+  if (startupConfig.registrationEnabled === false && !token) {
+    return (
+      <AuthStatus
+        icon={Lock}
+        title={localize('com_auth_registration_closed')}
+        description={localize('com_auth_registration_closed_description')}
+      >
+        <Button
+          type="button"
+          variant="submit"
+          shape="soft"
+          size="auth"
+          className="w-full"
+          onClick={() => navigate('/login')}
         >
-          {localize(
-            startupConfig?.emailEnabled && !token
-              ? 'com_auth_registration_success_generic'
-              : 'com_auth_registration_success_insecure',
-          ) +
-            ' ' +
-            localize('com_auth_email_verification_redirecting', { 0: countdown.toString() })}
-        </div>
-      )}
-      {!startupConfigError && startupConfig != null && (
-        <>
-          <form
-            className="mt-6"
-            aria-label="Registration form"
-            method="POST"
-            onSubmit={handleSubmit((data: TRegisterUser) =>
-              registerUser.mutate({ ...data, token: token ?? undefined }),
-            )}
-          >
-            {renderInput('name', 'com_auth_full_name', 'text', {
-              required: localize('com_auth_name_required'),
-              minLength: {
-                value: 3,
-                message: localize('com_auth_name_min_length'),
-              },
-              maxLength: {
-                value: 80,
-                message: localize('com_auth_name_max_length'),
-              },
-            })}
-            {renderInput('username', 'com_auth_username', 'text', {
-              minLength: {
-                value: 2,
-                message: localize('com_auth_username_min_length'),
-              },
-              maxLength: {
-                value: 80,
-                message: localize('com_auth_username_max_length'),
-              },
-            })}
-            {renderInput(
-              'email',
-              'com_auth_email',
-              'email',
-              {
-                required: localize('com_auth_email_required'),
-                minLength: {
-                  value: 1,
-                  message: localize('com_auth_email_min_length'),
-                },
-                maxLength: {
-                  value: AUTH_EMAIL_MAX_LENGTH,
-                  message: localize('com_auth_email_max_length_limit', {
-                    0: AUTH_EMAIL_MAX_LENGTH,
-                  }),
-                },
-                pattern: {
-                  value: /\S+@\S+\.\S+/,
-                  message: localize('com_auth_email_pattern'),
-                },
-              },
-              invitedEmail != null,
-            )}
-            {renderInput('password', 'com_auth_password', 'password', {
-              required: localize('com_auth_password_required'),
-              minLength: {
-                value: startupConfig?.minPasswordLength || 8,
-                message: localize('com_auth_password_min_length'),
-              },
-              maxLength: {
-                value: 128,
-                message: localize('com_auth_password_max_length'),
-              },
-            })}
-            {renderInput('confirm_password', 'com_auth_password_confirm', 'password', {
-              validate: (value: string) =>
-                value === password || localize('com_auth_password_not_match'),
-            })}
+          {localize('com_auth_back_to_sign_in')}
+        </Button>
+      </AuthStatus>
+    );
+  }
 
-            {startupConfig?.turnstile?.siteKey && (
-              <div className="my-4 flex justify-center">
-                <Turnstile
-                  siteKey={startupConfig.turnstile.siteKey}
-                  options={{
-                    ...startupConfig.turnstile.options,
-                    theme: validTheme,
-                  }}
-                  onSuccess={(token) => setTurnstileToken(token)}
-                  onError={() => setTurnstileToken(null)}
-                  onExpire={() => setTurnstileToken(null)}
-                />
-              </div>
-            )}
+  if (registerUser.isSuccess && startupConfig.emailEnabled && !token) {
+    return (
+      <AuthStatus
+        icon={Mail}
+        announce
+        title={localize('com_auth_check_email')}
+        description={localize('com_auth_registration_link_sent', {
+          0: registerUser.variables?.email ?? '',
+        })}
+      >
+        {back}
+      </AuthStatus>
+    );
+  }
 
-            <div className="mt-6">
-              <Button
-                disabled={
-                  Object.keys(errors).length > 0 ||
-                  isSubmitting ||
-                  (requireCaptcha && !turnstileToken)
-                }
-                type="submit"
-                aria-label="Submit registration"
-                variant="submit"
-                shape="soft"
-                size="auth"
-                className="w-full"
-              >
-                {isSubmitting ? <Spinner /> : localize('com_auth_continue')}
-              </Button>
-            </div>
+  return (
+    <div className="flex w-full flex-col gap-5">
+      {inviteError && <ErrorMessage>{inviteError}</ErrorMessage>}
+      {errorMessage && <ErrorMessage data-testid="registration-error">{errorMessage}</ErrorMessage>}
+      <form
+        className="flex flex-col gap-3"
+        aria-label="Registration form"
+        method="POST"
+        onSubmit={handleSubmit((data: TRegisterUser) =>
+          registerUser.mutate({ ...data, token: token ?? undefined }),
+        )}
+      >
+        {renderInput('name', 'com_auth_full_name', 'text', {
+          required: localize('com_auth_name_required'),
+          minLength: {
+            value: 3,
+            message: localize('com_auth_name_min_length'),
+          },
+          maxLength: {
+            value: 80,
+            message: localize('com_auth_name_max_length'),
+          },
+        })}
+        {renderInput('username', 'com_auth_username', 'text', {
+          minLength: {
+            value: 2,
+            message: localize('com_auth_username_min_length'),
+          },
+          maxLength: {
+            value: 80,
+            message: localize('com_auth_username_max_length'),
+          },
+        })}
+        {renderInput(
+          'email',
+          'com_auth_email',
+          'email',
+          {
+            required: localize('com_auth_email_required'),
+            minLength: {
+              value: 1,
+              message: localize('com_auth_email_min_length'),
+            },
+            maxLength: {
+              value: AUTH_EMAIL_MAX_LENGTH,
+              message: localize('com_auth_email_max_length_limit', { 0: AUTH_EMAIL_MAX_LENGTH }),
+            },
+            pattern: {
+              value: /\S+@\S+\.\S+/,
+              message: localize('com_auth_email_pattern'),
+            },
+          },
+          invitedEmail != null,
+        )}
+        {renderInput('password', 'com_auth_password', 'password', {
+          required: localize('com_auth_password_required'),
+          minLength: {
+            value: startupConfig?.minPasswordLength || 8,
+            message: localize('com_auth_password_min_length'),
+          },
+          maxLength: {
+            value: 128,
+            message: localize('com_auth_password_max_length'),
+          },
+        })}
+        {renderInput('confirm_password', 'com_auth_password_confirm', 'password', {
+          validate: (value: string) =>
+            value === password || localize('com_auth_password_not_match'),
+        })}
 
-            {/* Under the button it is agreed to, and read before the account is
-                created; the auth layout drops its footer bar in exchange. */}
-            <LegalConsent startupConfig={startupConfig} />
-          </form>
+        {startupConfig?.turnstile?.siteKey && (
+          <div className="flex justify-center">
+            <Turnstile
+              siteKey={startupConfig.turnstile.siteKey}
+              options={{
+                ...startupConfig.turnstile.options,
+                theme: validTheme,
+              }}
+              onSuccess={(token) => setTurnstileToken(token)}
+              onError={() => setTurnstileToken(null)}
+              onExpire={() => setTurnstileToken(null)}
+            />
+          </div>
+        )}
 
-          {errorMessage && (
-            <ErrorMessage data-testid="registration-error" className="mt-4">
-              {errorMessage}
-            </ErrorMessage>
+        <Button
+          disabled={
+            Object.keys(errors).length > 0 || isSubmitting || (requireCaptcha && !turnstileToken)
+          }
+          type="submit"
+          aria-label="Submit registration"
+          variant="submit"
+          shape="soft"
+          size="auth"
+          className="mt-2 w-full"
+        >
+          {isSubmitting ? (
+            <Spinner aria-label={localize('com_ui_submitting')} />
+          ) : (
+            localize('com_auth_create_account_submit')
           )}
+        </Button>
 
-          <p className="text-text-secondary my-4 text-center text-sm font-light">
-            {localize('com_auth_already_have_account')}{' '}
-            <a
-              href={loginPage()}
-              aria-label="Login"
-              className="text-accent-primary hover:text-accent-primary-hover inline-flex p-1 text-sm font-medium transition-colors"
-            >
-              {localize('com_auth_login')}
-            </a>
-          </p>
-        </>
-      )}
-    </>
+        {/* Under the button it is agreed to, and read before the account is
+                created; the auth layout drops its footer bar in exchange. */}
+        <LegalConsent startupConfig={startupConfig} className="mt-0" />
+      </form>
+      <SocialLoginRender startupConfig={startupConfig} hasForm />
+
+      <p className="text-text-secondary mt-3 text-center text-sm">
+        {localize('com_auth_already_have_account')}{' '}
+        <AuthLink href={loginPage()}>{localize('com_auth_sign_in')}</AuthLink>
+      </p>
+    </div>
   );
 };
 

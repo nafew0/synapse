@@ -28,8 +28,30 @@ import {
   textMimeTypes,
   defaultTextMimeTypes,
 } from './file-config';
-import { resolveDefaultLLMDeliveryPath } from './resolve-llm-delivery-path';
+import { canToolResourceConsume, resolveDefaultLLMDeliveryPath } from './resolve-llm-delivery-path';
+import { EToolResources } from './types/tools';
 import { EModelEndpoint } from './schemas';
+
+describe('opt-in document containers', () => {
+  it.each([
+    ['.zfo', 'application/vnd.software602.filler.form-xml-zip'],
+    ['.asice', 'application/vnd.etsi.asic-e+zip'],
+    ['.asics', 'application/vnd.etsi.asic-s+zip'],
+  ])('recognizes %s but only allows it when configured', (ext, mimeType) => {
+    expect(inferMimeType(`document${ext}`, '')).toBe(mimeType);
+    expect(inferMimeType(`document${ext.toUpperCase()}`, 'application/octet-stream')).toBe(
+      mimeType,
+    );
+    expect(getDocumentFileExtension(mimeType)).toBe(ext);
+    expect(baseFileConfig.checkType(mimeType)).toBe(false);
+
+    const escaped = mimeType.replace(/[.+]/g, '\\$&');
+    const optedIn = convertStringsToRegex([`^${escaped}$`]);
+    expect(baseFileConfig.checkType(mimeType, optedIn)).toBe(true);
+    const accept = getConfiguredMimeAccept(optedIn, { categories: ['document'] });
+    expect(new Set(accept?.split(','))).toEqual(new Set([ext, mimeType]));
+  });
+});
 
 describe('inferMimeType', () => {
   it('should normalize text/x-python-script to text/x-python', () => {
@@ -140,6 +162,26 @@ describe('inferMimeType', () => {
       const inferred = inferMimeType('figure.typ', browserType);
       expect(inferred).toBe('text/plain');
       expect(baseFileConfig.checkType(inferred)).toBe(true);
+    },
+  );
+
+  it.each([
+    ['GeneralProfile_boot_modified.wprp', '', 'application/xml'],
+    ['GeneralProfile_boot_modified.wprp', 'application/octet-stream', 'application/xml'],
+    [
+      'GENERALPROFILE_BOOT_MODIFIED.WPRP',
+      'APPLICATION/OCTET-STREAM; charset=binary',
+      'application/xml',
+    ],
+    ['GeneralProfile_boot_modified.wprp', 'application/xml', 'application/xml'],
+    ['GeneralProfile_boot_modified.wprp', 'text/xml', 'text/xml'],
+  ])(
+    'should infer and accept %s reported as "%s" as %s for file search',
+    (fileName, browserType, expected) => {
+      const inferred = inferMimeType(fileName, browserType);
+      expect(inferred).toBe(expected);
+      expect(baseFileConfig.checkType(inferred)).toBe(true);
+      expect(canToolResourceConsume(EToolResources.file_search, inferred)).toBe(true);
     },
   );
 
@@ -431,6 +473,13 @@ describe('defaultOCRMimeTypes', () => {
     'application/vnd.oasis.opendocument.graphics',
     'application/vnd.openxmlformats-officedocument.presentationml.template',
   ])('matches configured OCR type: %s', (mimeType) => {
+    expect(checkOCRType(mimeType)).toBe(true);
+  });
+
+  it.each([
+    'application/msword', // legacy .doc
+    'application/vnd.ms-powerpoint', // legacy .ppt
+  ])('matches legacy Office type for OCR: %s', (mimeType) => {
     expect(checkOCRType(mimeType)).toBe(true);
   });
 });
@@ -2432,6 +2481,21 @@ describe('textFallbackWithoutTools config merging', () => {
         EModelEndpoint.openAI,
       ),
     ).toBe(false);
+  });
+});
+
+describe('text.allowWindows1252Fallback config merging', () => {
+  it('defaults to true and allows disabling through YAML config', () => {
+    expect(mergeFileConfig(undefined).text?.allowWindows1252Fallback).toBe(true);
+    expect(
+      mergeFileConfig({ text: { allowWindows1252Fallback: false } }).text?.allowWindows1252Fallback,
+    ).toBe(false);
+    expect(fileConfigSchema.safeParse({ text: { allowWindows1252Fallback: false } }).success).toBe(
+      true,
+    );
+    expect(fileConfigSchema.safeParse({ text: { allowWindows1252Fallback: 'no' } }).success).toBe(
+      false,
+    );
   });
 });
 
