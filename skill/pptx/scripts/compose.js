@@ -24,6 +24,7 @@ const { layoutCover } = require('./cover');
 const { chooseLook } = require('./look');
 const { ARROW_POINT, Ruler, dressPages, layoutPages, splitTitles, textsOf, withoutDesigns } = require('./flow');
 const { illustrate, onTopic } = require('./topics');
+const { echo, echoTones, lightGround, varyGrounds } = require('./ground');
 const { cite, isReferences, readReferences, referencePages, referenceTexts, uncited, usesBangla } = require('./references');
 
 const WIDTH = 40 / 3;
@@ -163,16 +164,18 @@ function runStyle(base, face, value) {
 }
 
 function renderPage(deck, slide, page, theme, base, frame) {
-  const { colors } = theme;
+  const background = page.background ?? 'paper';
+  const onDark = background === 'dark' || background === 'panel';
+  const tinted = background === 'paper' && !page.cover && theme.light;
+  const colors = tinted ? theme.light : theme.colors;
   const color = (name) => {
     if (!Object.hasOwn(colors, name)) throw new Error(`Unknown theme color "${name}".`);
     return colors[name];
   };
-  const background = page.background ?? 'paper';
-  const onDark = background === 'dark' || background === 'panel';
-  slide.background = { color: color(background) };
+  const ground = tinted ? colors.page : color(background);
+  slide.background = { color: ground };
   const chart = onDark ? { ...colors, ink: colors.white, muted: colors.secondary, rule: colors.muted, primary: colors.accent } : colors;
-  const tones = artTones(colors, onDark);
+  const tones = { ...artTones(colors, onDark), ...(page.cover || !theme.light ? {} : echoTones(colors, onDark)) };
   const panels = [];
 
   function readableColor(preferredName, role, box) {
@@ -180,7 +183,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
     const y = box.y + box.h / 2;
     const panel = panels.findLast((fill) => x >= fill.x && x <= fill.x + fill.w &&
       y >= fill.y && y <= fill.y + fill.h);
-    const baseColor = panel?.color ?? color(background);
+    const baseColor = panel?.color ?? (role === 'caption' && footTone ? footTone : ground);
     const minimum = largeRoles.has(role) ? 3 : 4.5;
     const fallbackName = role === 'hero' ? 'primary' : (contrast(colors.white, baseColor) > contrast(colors.ink, baseColor) ? 'white' : 'ink');
     const preferred = color(preferredName ?? fallbackName);
@@ -234,17 +237,21 @@ function renderPage(deck, slide, page, theme, base, frame) {
       seed: `${frame.seed}:${frame.number}`, onTopic: onTopic(infographics, `${page.title} ${frame.subject}`), font: theme.bodyFont,
       accents: theme.accents, ink: colors.ink, paper: colors.paper,
       colors: { ink: colors.ink, paper: colors.paper, dark: colors.dark, surface: colors.surface },
+      ...(tinted ? { ground } : {}),
     });
   }
 
-  /** One polygon of a cover's artwork, already clipped to its area. */
+  /** Artwork in one tone: polygons already clipped to their area, drawn as one shape. */
   function art(data) {
-    const [xs, ys] = [0, 1].map((axis) => data.points.map((point) => point[axis]));
+    const polygons = data.polygons ?? [data.points];
+    const [xs, ys] = [0, 1].map((axis) => polygons.flat().map((point) => point[axis]));
     const [x, y] = [Math.max(0, Math.min(...xs)), Math.max(0, Math.min(...ys))];
     const [w, h] = [Math.min(WIDTH, Math.max(...xs)) - x, Math.min(HEIGHT, Math.max(...ys)) - y];
     if (w < 0.01 || h < 0.01) return;
-    const points = data.points.map(([px, py], i) => ({ x: Math.min(w, Math.max(0, px - x)), y: Math.min(h, Math.max(0, py - y)), ...(i ? {} : { moveTo: true }) }));
-    slide.addShape(deck.ShapeType.custGeom, { x, y, w, h, points: [...points, { close: true }], fill: { color: tones[data.tone] }, line: { transparency: 100 }, objectName: 'Artwork' });
+    const points = polygons.flatMap((polygon) => [
+      ...polygon.map(([px, py], i) => ({ x: Math.min(w, Math.max(0, px - x)), y: Math.min(h, Math.max(0, py - y)), ...(i ? {} : { moveTo: true }) })), { close: true },
+    ]);
+    slide.addShape(deck.ShapeType.custGeom, { x, y, w, h, points, fill: { color: tones[data.tone] }, line: { transparency: 100 }, objectName: 'Artwork' });
   }
 
   function table(data) {
@@ -329,7 +336,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
   function marker(data, shape, options = {}) {
     const box = bounds(data.box);
     const wanted = color(data.color ?? 'primary');
-    const fill = contrast(wanted, color(background)) < 2 ? colors.secondary : wanted;
+    const fill = contrast(wanted, ground) < 2 ? colors.secondary : wanted;
     const common = { ...box, shape, fill: { color: fill }, line: { transparency: 100 } };
     if (!data.text) {
       slide.addShape(shape, common);
@@ -351,6 +358,11 @@ function renderPage(deck, slide, page, theme, base, frame) {
       sizing: { type: 'cover', w: box.w, h: box.h }, altText: textValue(data.alt),
     });
   }
+
+  const behind = frame.echo ?? [];
+  behind.forEach(art);
+  /** The deepest tone the source line and page number are set over, when the echo runs along the foot. */
+  const footTone = behind.some(({ polygons }) => polygons.flat().some(([x]) => x < 1)) ? tones.mid : null;
 
   for (const [i, item] of page.elements.entries()) {
     try {
@@ -450,10 +462,16 @@ async function writeWithTheme(deck, output, theme) {
       .replace(/<a:clrScheme [\s\S]*?<\/a:clrScheme>/, scheme)
       .replace(/(<a:font script="Beng" typeface=")[^"]*"/g, `$1${banglaFont}"`));
   }
-  const shade = `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:srgbClr val="${colors.dark}"/></a:gs><a:gs pos="100000"><a:srgbClr val="${shadeOf(colors)}"/></a:gs></a:gsLst><a:lin ang="2700000" scaled="0"/></a:gradFill>`;
+  const shade = (from, to) => `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:srgbClr val="${from}"/></a:gs><a:gs pos="100000"><a:srgbClr val="${to}"/></a:gs></a:gsLst><a:lin ang="2700000" scaled="0"/></a:gradFill>`;
+  const grounds = new Map([[colors.dark, shade(colors.dark, shadeOf(colors))], ...(theme.light ? [[theme.light.page, shade(theme.light.start, theme.light.page)]] : [])]);
+  // The master and layouts carry the tint too, so a slide the user adds matches the rest.
+  for (const name of theme.light ? Object.keys(zip.files).filter((file) => /^ppt\/slide(?:Master|Layout)s\/[^/]+\.xml$/.test(file)) : []) {
+    const xml = await zip.file(name).async('string');
+    zip.file(name, xml.replace(/<p:bg>[\s\S]*?<\/p:bg>/, '').replace(/<p:cSld[^>]*>/, (open) => `${open}<p:bg><p:bgPr>${grounds.get(theme.light.page)}<a:effectLst/></p:bgPr></p:bg>`));
+  }
   for (const name of Object.keys(zip.files).filter((file) => /^ppt\/slides\/slide\d+\.xml$/.test(file))) {
     const xml = await zip.file(name).async('string');
-    zip.file(name, xml.replace(new RegExp(`(<p:bg><p:bgPr>)<a:solidFill><a:srgbClr val="${colors.dark}"/></a:solidFill>`), `$1${shade}`).replace(/(<a:ext cx="\d+" cy="(\d+)"\/><\/a:xfrm><a:prstGeom prst="(?:homePlate|chevron)">)<a:avLst\/?>(?:<\/a:avLst>)?/g,
+    zip.file(name, xml.replace(/(<p:bg><p:bgPr>)(<a:solidFill><a:srgbClr val="([0-9A-F]{6})"\/><\/a:solidFill>)/, (_, head, solid, color) => `${head}${grounds.get(color) ?? solid}`).replace(/(<a:ext cx="\d+" cy="(\d+)"\/><\/a:xfrm><a:prstGeom prst="(?:homePlate|chevron)">)<a:avLst\/?>(?:<\/a:avLst>)?/g,
       (_, head, height) => `${head}<a:avLst><a:gd name="adj" fmla="val ${Math.round((ARROW_POINT * 914400 * 100000) / Number(height))}"/></a:avLst>`));
   }
   fs.writeFileSync(output, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
@@ -587,6 +605,7 @@ async function main() {
   if (look.note) theme.notes.unshift(look.note);
   if (asked !== undefined && asked !== outline.themeFamily) theme.notes.unshift(`themeFamily "${asked}" is not one of ${Object.keys(families).join(', ')}; used research-brief. The palette sets the look.`);
   theme.accents = accentRamp(theme.colors);
+  if (outline.pages !== 'plain') theme.light = lightGround(theme.colors, theme.custom && outline.style.colors?.surface ? theme.colors.surface : theme.colors.paper);
   const numbered = outline.pageNumbers !== false;
   const selected = pageNumber === undefined ? null : Number(pageNumber);
   if (selected !== null && (!Number.isInteger(selected) || selected < 1 || selected > outline.slides.length)) {
@@ -608,6 +627,7 @@ async function main() {
   illustrated.pages.forEach((page, i) => { pages[i].page = page; });
   theme.notes.push(...illustrated.notes);
   if (outline.designs !== false) dressPages(pages.map(({ page }) => page), hasDesign).forEach((page, i) => { pages[i].page = page; });
+  if (theme.light && selected === null) varyGrounds(pages.map(({ page }) => page), look.cover.endsWith('-dark')).forEach((page, i) => { pages[i].page = page; });
   const ruler = new Ruler(theme);
   ruler.load([...pages.flatMap(({ page }) => [...textsOf(page), ...splitTitles(page.title), 'X']), ...referenceTexts(cited.references)]);
   const sources = selected === null ? referencePages(cited.references, ruler, bn) : [];
@@ -646,7 +666,9 @@ async function main() {
           previous = layout?.names ?? [];
           const last = number === pages.at(-1).number && part === slides.at(-1).page;
           const shown = selected === null ? slideIndex : number;
-          renderPage(deck, deck.addSlide(), layout ? { ...part, background: layout.background ?? part.background, heading: layout.heading, elements: layout.elements } : part, theme, base, {
+          const drawn = layout ? { ...part, background: layout.background ?? part.background, heading: layout.heading, elements: layout.elements } : part;
+          renderPage(deck, deck.addSlide(), drawn, theme, base, {
+            echo: theme.light && !part.cover ? echo(look.cover, drawn, ruler) : [],
             pageNumber: numbered && shown > 1 && !last ? shown : null,
             placements, slideIndex, number, flow: Boolean(layout), seed, subject,
           });
@@ -659,7 +681,7 @@ async function main() {
     for (const { page, numbers } of sources) {
       slideIndex += 1;
       numbers.forEach((n) => { listed[n] = { slide: slideIndex, title: cited.references[n - 1].title }; });
-      renderPage(deck, deck.addSlide(), page, theme, base, { pageNumber: numbered ? slideIndex : null, placements, slideIndex, number: slideIndex, seed, subject: '' });
+      renderPage(deck, deck.addSlide(), page, theme, base, { echo: theme.light ? echo(look.cover, page, ruler) : [], pageNumber: numbered ? slideIndex : null, placements, slideIndex, number: slideIndex, seed, subject: '' });
     }
     await writeWithTheme(deck, output, theme);
     const unplaced = placeInfographics(output, placements);

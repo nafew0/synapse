@@ -364,13 +364,13 @@ def contrast(a, b):
 class Measure:
     """Measures text with check_layout's fonts and applies the deck's fonts to filled slots."""
 
-    def __init__(self, latin, accents, ink, paper, min_size=DEFAULT_MIN_SIZE, colors=None):
+    def __init__(self, latin, accents, ink, paper, min_size=DEFAULT_MIN_SIZE, colors=None, ground=None):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from check_layout import resolve_font, text_width_emu
 
         self.resolve_font, self.text_width_emu = resolve_font, text_width_emu
         self.latin, self.accents, self.ink, self.paper = latin, accents, ink, paper
-        self.min_size = min_size
+        self.min_size, self.ground = min_size, ground
         self.theme = colors and {**{slot: colors[role] for slot, role in THEME_ROLES.items()}, **{f"accent{i}": c for i, c in enumerate(accents, 1)}}
 
     def on_background(self, rpr, back, size, bold):
@@ -380,6 +380,8 @@ class Measure:
         slot, keep, add = back
         base = self.theme[slot]
         behind = "".join(f"{round(min(255, max(0, keep * int(base[i:i + 2], 16) + add))):02X}" for i in (0, 2, 4))
+        if behind == "FFFFFF" and self.ground:
+            behind = self.ground
         fill = rpr.find(qn("a:solidFill"))
         named = fill[0] if fill is not None and len(fill) else None
         alias = {"bg1": "lt1", "tx1": "dk1", "bg2": "lt2", "tx2": "dk2"}
@@ -484,7 +486,7 @@ def place_all(deck_path, placements):
             continue
         items = [item_fields(item) for item in spec["items"]]
         area = Area(spec["box"])
-        tools = Measure(spec["font"], spec["accents"], spec["ink"], spec["paper"], spec.get("minSize", DEFAULT_MIN_SIZE), spec.get("colors"))
+        tools = Measure(spec["font"], spec["accents"], spec["ink"], spec["paper"], spec.get("minSize", DEFAULT_MIN_SIZE), spec.get("colors"), spec.get("ground"))
         candidates = library.choose(spec["kind"], items, spec.get("centre"), area, spec["seed"], used, tolerance=spec.get("tolerance", SHAPE_TOLERANCE), also=spec.get("also", ()), on_topic=spec.get("onTopic", ()))
         reason = "no design with these fields: give every item a detail, or none"
         for design in candidates:

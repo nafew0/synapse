@@ -158,4 +158,4 @@ function layoutCover(page, ruler, look) {
   return { background: dark ? 'dark' : 'paper', heading, elements: [...shapes, ...(figure ? [{ type: 'figure', figure, box: FIGURE_BOX }] : []), ...lines] };
 }
 
-module.exports = { covers, layoutCover };
+module.exports = { clip, covers, layoutCover };

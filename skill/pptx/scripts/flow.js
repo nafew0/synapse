@@ -90,28 +90,40 @@ class Ruler {
 
   /** Height in inches of the wrapped text; Infinity when a word would have to break. */
   height(text, width, size, style) {
+    const lines = this.lines(text, width, size, style);
+    return lines ? lines.length * this.size(text, size) * this.faces.get(this.face(text, style)).line * POINT : Infinity;
+  }
+
+  /** Width in inches of the longest line of the wrapped text. The renderer may fit one word more on a line than SAFETY allows. */
+  widest(text, width, size, style) {
+    const lines = [width, width * SAFETY].map((room) => this.lines(text, room, size, style));
+    return lines.includes(null) ? width : Math.min(width, Math.max(...lines.flat()));
+  }
+
+  /** The width of each line of the wrapped text; null when a word would have to break. */
+  lines(text, width, size, style) {
     const face = this.faces.get(this.face(text, style));
-    const real = this.size(text, size);
-    const unit = (real / 100) * POINT * SAFETY;
-    let lines = 0;
+    const unit = (this.size(text, size) / 100) * POINT * SAFETY;
+    const lines = [];
     for (const paragraph of text.split('\n')) {
-      lines += 1;
       let used = 0;
       for (const word of paragraph.split(/\s+/).filter(Boolean)) {
         const w = face.widths.get(word) * unit;
         if (w > width) {
-          if (!link.test(word)) return Infinity;
-          lines += Math.ceil(w / width) - (used ? 0 : 1);
+          if (!link.test(word)) return null;
+          if (used) lines.push(used);
+          lines.push(...Array(Math.ceil(w / width) - 1).fill(width));
           used = w % width;
         } else if (used && used + w + face.space * unit > width) {
-          lines += 1;
+          lines.push(used);
           used = w + face.space * unit;
         } else {
           used += w + face.space * unit;
         }
       }
+      lines.push(used);
     }
-    return lines * real * face.line * POINT;
+    return lines;
   }
 }
 
