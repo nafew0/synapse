@@ -45,5 +45,8 @@ export function sanitizeJobMetadata(metadata: Partial<GenerationJobMetadata>): J
   if (metadata.activityPhaseSnapshot) {
     patch.activityPhaseSnapshot = metadata.activityPhaseSnapshot;
   }
+  if (metadata.codeSessions) {
+    patch.codeSessions = metadata.codeSessions;
+  }
   return patch;
 }

@@ -335,6 +335,89 @@ describe('AgentClient - interrupt discovery persistence', () => {
     expect(paused?.status).toBe('requires_action');
     expect(paused?.metadata.discoveredTools).toEqual(['save_issue_mcp_linear']);
   });
+
+  it('gives the resumed run the sandbox files made before the question', async () => {
+    const streamId = 'conversation-sandbox-files';
+    const job = await GenerationJobManager.createJob(streamId, 'user-123', streamId);
+    const upload = {
+      id: 'upload-1',
+      resource_id: 'user-123',
+      storage_session_id: 'store-upload',
+      name: 'bills.pdf',
+      kind: 'user',
+    };
+    const made = {
+      id: 'made-1',
+      resource_id: 'user-123',
+      storage_session_id: 'store-made',
+      name: 'qa/x.json',
+      kind: 'user',
+    };
+    const buildClient = () => {
+      const client = new AgentClient({
+        req: {
+          user: { id: 'user-123' },
+          body: { endpoint: EModelEndpoint.agents, agent_id: 'agent-123' },
+          config: { endpoints: { [EModelEndpoint.agents]: {} } },
+        },
+        res: {},
+        agent: {
+          id: 'agent-123',
+          endpoint: EModelEndpoint.openAI,
+          provider: EModelEndpoint.openAI,
+          model_parameters: { model: 'gpt-4' },
+          primedCodeFiles: [upload],
+        },
+        contentParts: [],
+        collectedUsage: [],
+        artifactPromises: [],
+        eventHandlers: {},
+      });
+      client.conversationId = streamId;
+      client.responseMessageId = 'response-sandbox-files';
+      client.jobCreatedAt = job.createdAt;
+      return client;
+    };
+
+    await buildClient().handleRunInterrupt(
+      {
+        Graph: {
+          sessions: new Map([
+            [
+              'execute_code',
+              { session_id: 'exec-1', files: [upload, made], lastUpdated: Date.now() },
+            ],
+          ]),
+        },
+        getInterrupt: () => ({
+          interruptId: 'ask-interrupt',
+          threadId: streamId,
+          payload: { type: 'ask_user_question', question: { question: 'Proceed?' } },
+        }),
+        getDiscoveredTools: () => [],
+        getRunMessages: () => [],
+      },
+      streamId,
+    );
+    const paused = await GenerationJobManager.getJob(streamId);
+
+    mockCreateRun.mockReset();
+    mockCreateRun.mockRejectedValueOnce(new Error('stop after createRun'));
+    await buildClient()
+      .resumeCompletion({
+        resumeValue: { answer: 'yes' },
+        codeSessions: paused?.metadata.codeSessions,
+      })
+      .catch(() => {});
+
+    const { initialSessions } = mockCreateRun.mock.calls[0][0];
+    expect(
+      initialSessions
+        .get('execute_code')
+        .files.map((file) => file.name)
+        .sort(),
+    ).toEqual(['bills.pdf', 'qa/x.json']);
+  });
 });
 
 jest.mock('~/server/services/Config', () => ({

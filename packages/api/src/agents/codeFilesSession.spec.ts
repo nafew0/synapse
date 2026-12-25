@@ -3,7 +3,9 @@ import type { CodeEnvFile, CodeSessionContext, ToolSessionMap } from '@librechat
 import {
   buildAgentInitialToolSessions,
   buildInitialToolSessions,
+  captureCodeSessions,
   collectCodeExecutionProfileRoutes,
+  restoreCodeSessions,
   seedCodeFilesIntoSessions,
   type CodeFilesAgent,
 } from './codeFilesSession';
@@ -149,7 +151,10 @@ describe('seedCodeFilesIntoSessions', () => {
   });
 
   it('does not let a later agent claim a filename an earlier one already primed', () => {
-    const first = seedCodeFilesIntoSessions([file('master-object', 'sess-A', 'order.pdf')], undefined);
+    const first = seedCodeFilesIntoSessions(
+      [file('master-object', 'sess-A', 'order.pdf')],
+      undefined,
+    );
     const merged = seedCodeFilesIntoSessions(
       [file('specialist-object', 'sess-B', 'order.pdf')],
       first,
@@ -616,5 +621,85 @@ describe('collectCodeExecutionProfileRoutes', () => {
       expect.stringMatching(/^execute_code:stateful:v2:agent-user:/),
     ]);
     delete process.env.LIBRECHAT_CODE_BASEURL_STATEFUL;
+  });
+});
+
+describe('code sessions across a pause', () => {
+  const HOUR = 60 * 60 * 1000;
+  const now = 1_800_000_000_000;
+  const upload = file('upload', 'store-upload', 'bills.pdf');
+  const made = file('made', 'store-made', 'qa/x.json');
+  const agents: CodeFilesAgent[] = [{ id: 'office', primedCodeFiles: [upload] }];
+  const sessions = (files: CodeEnvFile[], key: string = Constants.EXECUTE_CODE): ToolSessionMap =>
+    new Map([[key, { session_id: 'exec', files, lastUpdated: now }]]);
+  const names = (map: ToolSessionMap | undefined, key: string = Constants.EXECUTE_CODE) =>
+    (map?.get(key) as CodeSessionContext | undefined)?.files?.map((f) => f.name);
+
+  it('keeps only the files the run made', () => {
+    expect(captureCodeSessions({ sessions: sessions([upload, made]), agents, now })).toEqual([
+      { key: Constants.EXECUTE_CODE, session_id: 'exec', files: [{ ...made, savedAt: now }] },
+    ]);
+  });
+
+  it('keeps nothing when the run made no files', () => {
+    expect(captureCodeSessions({ sessions: sessions([upload]), agents, now })).toBeUndefined();
+    expect(captureCodeSessions({ sessions: undefined, agents, now })).toBeUndefined();
+  });
+
+  it('mounts the made file beside the upload after the pause', () => {
+    const saved = captureCodeSessions({ sessions: sessions([upload, made]), agents, now });
+    const restored = restoreCodeSessions({
+      saved: JSON.parse(JSON.stringify(saved)),
+      sessions: buildInitialToolSessions({ agents }),
+      now,
+    });
+    expect(names(restored)).toEqual(['bills.pdf', 'qa/x.json']);
+    expect((restored?.get(Constants.EXECUTE_CODE) as CodeSessionContext).files?.[1]).toEqual(made);
+  });
+
+  it('mounts the edited copy of an upload, not the original', () => {
+    const edited = file('edited', 'store-edited', 'bills.pdf');
+    const saved = captureCodeSessions({ sessions: sessions([edited]), agents, now });
+    const restored = restoreCodeSessions({
+      saved,
+      sessions: buildInitialToolSessions({ agents }),
+      now,
+    });
+    const agent = buildAgentInitialToolSessions(agents[0], restored);
+    expect((agent?.get(Constants.EXECUTE_CODE) as CodeSessionContext).files).toEqual([edited]);
+  });
+
+  it('works when nothing was primed, and keeps partitions apart', () => {
+    const saved = captureCodeSessions({
+      sessions: new Map([...sessions([made]), ...sessions([upload], 'stateful:a')]),
+      agents: [],
+      now,
+    });
+    const restored = restoreCodeSessions({ saved, sessions: undefined, now });
+    expect(names(restored)).toEqual(['qa/x.json']);
+    expect(names(restored, 'stateful:a')).toEqual(['bills.pdf']);
+  });
+
+  it('carries files over a second pause without renewing their age', () => {
+    const first = captureCodeSessions({ sessions: sessions([made]), agents, now });
+    const later = file('later', 'store-later', 'qa/y.json');
+    const second = captureCodeSessions({
+      sessions: sessions([upload, made, later]),
+      agents,
+      saved: first,
+      now: now + 2 * HOUR,
+    });
+    expect(second?.[0].files.map((f) => [f.name, f.savedAt])).toEqual([
+      ['qa/x.json', now],
+      ['qa/y.json', now + 2 * HOUR],
+    ]);
+  });
+
+  it('leaves out files the sandbox may already have expired', () => {
+    const saved = captureCodeSessions({ sessions: sessions([made]), agents, now });
+    const base = buildInitialToolSessions({ agents });
+    expect(names(restoreCodeSessions({ saved, sessions: base, now: now + 23 * HOUR }))).toEqual([
+      'bills.pdf',
+    ]);
   });
 });

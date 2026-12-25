@@ -2,6 +2,7 @@ import { logger } from '@librechat/data-schemas';
 import type { Agents } from 'librechat-data-provider';
 import type { IJobStoreV2, JobMetadataPatch, SteerQueueItem } from '~/stream/interfaces/IJobStore';
 import type { ActivityPhaseSnapshot } from '~/agents/activityPhases/runtime';
+import type { SavedCodeSession } from '~/agents/codeFilesSession';
 import {
   isPendingActionExpired,
   isPendingActionStale,
@@ -24,6 +25,7 @@ export interface ApprovalLifecycleCallbacks {
 export interface ApprovalPauseOptions {
   discoveredTools?: string[];
   activityPhaseSnapshot?: ActivityPhaseSnapshot;
+  codeSessions?: SavedCodeSession[];
   /** Generation identity observed by the interrupted run. */
   expectedCreatedAt?: number;
   /** Hold Stop/resume until the paused assistant row is durably unfinished. */
@@ -91,6 +93,7 @@ export class ApprovalLifecycle {
     const expectedCreatedAt = options.expectedCreatedAt ?? job.createdAt;
     const discoveredTools = options.discoveredTools;
     const activityPhaseSnapshot = options.activityPhaseSnapshot;
+    const codeSessions = options.codeSessions;
     /** The normal receipt TTL matches a running job, but a review pause can
      * live for 24h or an explicit later expiry. The store extends every
      * receipt in the SAME CAS that closes running enqueues: a separate pass
@@ -120,6 +123,7 @@ export class ApprovalLifecycle {
           ? { discoveredTools: [...discoveredTools] }
           : {}),
         ...(activityPhaseSnapshot != null ? { activityPhaseSnapshot } : {}),
+        ...(codeSessions != null ? { codeSessions } : {}),
       },
       expectCreatedAt: expectedCreatedAt,
       steerReceiptTtlSeconds: pauseReceiptTtl,

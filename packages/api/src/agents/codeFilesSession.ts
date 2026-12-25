@@ -24,6 +24,16 @@ export interface CodeFilesAgent {
   subagentGraphConfigs?: Array<{ memberConfigs: CodeFilesAgent[] }>;
 }
 
+/** One code-session partition's refs, saved while a run waits for the user. */
+export interface SavedCodeSession {
+  key: string;
+  session_id: string;
+  files: Array<CodeEnvFile & { savedAt: number }>;
+}
+
+/** The sandbox drops stored files after about a day; `primeFiles` re-uploads at the same age. */
+const MAX_FILE_AGE_MS = 23 * 60 * 60 * 1000;
+
 export interface CodeExecutionProfileRoute {
   codeExecutionContext: CodeExecutionContext;
   codeSessionKeys: string[];
@@ -280,4 +290,84 @@ export function buildInitialToolSessions(params: {
     enqueueCodeFilesChildren(agent, queue, visited);
   }
   return sessions;
+}
+
+/**
+ * Collects the sandbox files a pausing run holds beyond the ones its agents primed: outputs,
+ * edited copies of uploads and skill files. They exist only in the interrupted graph, and the
+ * resumed run's file lookup starts at the user message's parent, so it cannot find them again.
+ *
+ * Primed files are left out because the resume primes them again, re-uploading any that expired.
+ * `saved` is what this run itself was resumed with, so a file keeps its age over a second pause.
+ */
+export function captureCodeSessions(params: {
+  sessions: ToolSessionMap | undefined;
+  agents: Iterable<CodeFilesAgent | undefined | null>;
+  saved?: SavedCodeSession[];
+  now?: number;
+}): SavedCodeSession[] | undefined {
+  const { sessions, agents, saved, now = Date.now() } = params;
+  if (!sessions || sessions.size === 0) {
+    return undefined;
+  }
+  const primed = buildInitialToolSessions({ agents });
+  const captured: SavedCodeSession[] = [];
+  for (const [key, value] of sessions) {
+    const context = value as CodeSessionContext;
+    if (!context.session_id || !context.files?.length) {
+      continue;
+    }
+    const known = new Set(
+      (primed?.get(key) as CodeSessionContext | undefined)?.files?.map((file) => file.id),
+    );
+    const ages = new Map(
+      saved?.find((entry) => entry.key === key)?.files.map((file) => [file.id, file.savedAt]),
+    );
+    const files: SavedCodeSession['files'] = [];
+    for (const file of context.files) {
+      if (!known.has(file.id)) {
+        files.push({ ...(file as CodeEnvFile), savedAt: ages.get(file.id) ?? now });
+      }
+    }
+    if (files.length > 0) {
+      captured.push({ key, session_id: context.session_id, files });
+    }
+  }
+  return captured.length > 0 ? captured : undefined;
+}
+
+/**
+ * Lays the files saved by {@link captureCodeSessions} over a resumed run's fresh seed. A saved
+ * file takes its path from a primed one, because it is the later copy. Files old enough for the
+ * sandbox to have dropped are skipped.
+ */
+export function restoreCodeSessions(params: {
+  saved: SavedCodeSession[] | undefined;
+  sessions: ToolSessionMap | undefined;
+  now?: number;
+}): ToolSessionMap | undefined {
+  const { saved, sessions, now = Date.now() } = params;
+  if (!saved || saved.length === 0) {
+    return sessions;
+  }
+  const restored: ToolSessionMap = new Map(sessions);
+  for (const entry of saved) {
+    const files: CodeEnvFile[] = [];
+    for (const { savedAt, ...file } of entry.files) {
+      if (now - savedAt < MAX_FILE_AGE_MS) {
+        files.push(file as CodeEnvFile);
+      }
+    }
+    if (files.length === 0) {
+      continue;
+    }
+    const names = new Set(files.map((file) => file.name));
+    const seeded = (restored.get(entry.key) as CodeSessionContext | undefined)?.files ?? [];
+    restored.set(entry.key, {
+      session_id: entry.session_id,
+      files: [...seeded.filter((file) => !names.has(file.name)), ...files],
+      lastUpdated: now,
+    } satisfies CodeSessionContext);
+  }
+  return restored.size > 0 ? restored : undefined;
 }

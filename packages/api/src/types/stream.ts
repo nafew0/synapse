@@ -1,6 +1,7 @@
 import type { Agents } from 'librechat-data-provider';
 import type { EventEmitter } from 'events';
 import type { ActivityPhaseSnapshot } from '~/agents/activityPhases/runtime';
+import type { SavedCodeSession } from '~/agents/codeFilesSession';
 import type { ResolvedAskUserQuestion } from '../agents/hitl/resume';
 import type { ServerSentEvent } from './events';
 
@@ -39,6 +40,8 @@ export interface GenerationJobMetadata {
   discoveredTools?: string[];
   /** Bounded collector state for continuing a phase across HITL resume. */
   activityPhaseSnapshot?: ActivityPhaseSnapshot;
+  /** Sandbox files the paused run held; the resume cannot look them up again. */
+  codeSessions?: SavedCodeSession[];
   /** See `SerializableJobData.preemptCapable`. */
   preemptCapable?: boolean;
   /** Exact provider segment whose completion gates destructive user cleanup. */
