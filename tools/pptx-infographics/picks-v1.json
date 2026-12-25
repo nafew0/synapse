@@ -450,5 +450,460 @@
  {
   "id": "a-numbers-numbers-infographics-002",
   "kind": "stats"
+ },
+ {
+  "id": "a-cycle-cycle-infographics-012",
+  "kind": "cycle"
+ },
+ {
+  "id": "a-cycle-cycle-infographics-002",
+  "kind": "cycle"
+ },
+ {
+  "id": "a-cycle-cycle-infographics-005",
+  "kind": "cycle"
+ },
+ {
+  "id": "a-cycle-cycle-infographics-016",
+  "kind": "cycle"
+ },
+ {
+  "id": "a-cycle-cycle-infographics-017",
+  "kind": "cycle"
+ },
+ {
+  "id": "a-product-life-cycle-product-life-cycle-010",
+  "kind": "process"
+ },
+ {
+  "id": "a-product-life-cycle-product-life-cycle-011",
+  "kind": "cycle"
+ },
+ {
+  "id": "a-product-life-cycle-product-life-cycle-012",
+  "kind": "cycle"
+ },
+ {
+  "id": "a-product-life-cycle-product-life-cycle-015",
+  "kind": "cycle"
+ },
+ {
+  "id": "a-product-life-cycle-product-life-cycle-016",
+  "kind": "process"
+ },
+ {
+  "id": "a-funnel-funnel-infographics-006",
+  "kind": "funnel"
+ },
+ {
+  "id": "a-funnel-funnel-infographics-014",
+  "kind": "funnel"
+ },
+ {
+  "id": "a-funnel-funnel-infographics-003",
+  "kind": "funnel"
+ },
+ {
+  "id": "a-funnel-funnel-infographics-007",
+  "kind": "funnel",
+  "about": "money finance funding budget revenue income investment donor savings bank fund profit sales price"
+ },
+ {
+  "id": "a-framework-framework-infographics-020",
+  "kind": "list"
+ },
+ {
+  "id": "a-goals-goals-infographics-001",
+  "kind": "list"
+ },
+ {
+  "id": "a-goals-goals-infographics-002",
+  "kind": "list"
+ },
+ {
+  "id": "a-goals-goals-infographics-008",
+  "kind": "list"
+ },
+ {
+  "id": "a-goals-goals-infographics-015",
+  "kind": "list"
+ },
+ {
+  "id": "a-goals-goals-infographics-016",
+  "kind": "list"
+ },
+ {
+  "id": "a-objective-objective-slides-006",
+  "kind": "list"
+ },
+ {
+  "id": "a-objective-objective-slides-018",
+  "kind": "list"
+ },
+ {
+  "id": "a-summary-summary-slides-019",
+  "kind": "list"
+ },
+ {
+  "id": "a-vision-vision-slides-008",
+  "kind": "list"
+ },
+ {
+  "id": "a-framework-framework-infographics-001",
+  "kind": "list"
+ },
+ {
+  "id": "a-framework-framework-infographics-002",
+  "kind": "list"
+ },
+ {
+  "id": "a-framework-framework-infographics-004",
+  "kind": "list"
+ },
+ {
+  "id": "a-framework-framework-infographics-009",
+  "kind": "list"
+ },
+ {
+  "id": "a-framework-framework-infographics-018",
+  "kind": "list"
+ },
+ {
+  "id": "a-framework-framework-infographics-019",
+  "kind": "list"
+ },
+ {
+  "id": "a-goals-goals-infographics-004",
+  "kind": "process"
+ },
+ {
+  "id": "a-goals-goals-infographics-007",
+  "kind": "list"
+ },
+ {
+  "id": "a-goals-goals-infographics-010",
+  "kind": "list"
+ },
+ {
+  "id": "a-goals-goals-infographics-012",
+  "kind": "process"
+ },
+ {
+  "id": "a-goals-goals-infographics-014",
+  "kind": "list"
+ },
+ {
+  "id": "a-goals-goals-infographics-019",
+  "kind": "list"
+ },
+ {
+  "id": "a-objective-objective-slides-001",
+  "kind": "list"
+ },
+ {
+  "id": "a-objective-objective-slides-002",
+  "kind": "process"
+ },
+ {
+  "id": "a-objective-objective-slides-013",
+  "kind": "list"
+ },
+ {
+  "id": "a-objective-objective-slides-017",
+  "kind": "process"
+ },
+ {
+  "id": "a-objective-objective-slides-020",
+  "kind": "process"
+ },
+ {
+  "id": "a-pillar-pillar-infographics-003",
+  "kind": "list"
+ },
+ {
+  "id": "a-pillar-pillar-infographics-006",
+  "kind": "cycle",
+  "about": "institution governance government university bank policy law court ministry"
+ },
+ {
+  "id": "a-summary-summary-slides-010",
+  "kind": "list"
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-002",
+  "kind": "list"
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-003",
+  "kind": "list"
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-008",
+  "kind": "list"
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-009",
+  "kind": "list"
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-010",
+  "kind": "process"
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-012",
+  "kind": "list"
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-013",
+  "kind": "list"
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-015",
+  "kind": "list"
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-017",
+  "kind": "list"
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-018",
+  "kind": "list"
+ },
+ {
+  "id": "a-tables-of-content-tables-of-content-020",
+  "kind": "list"
+ },
+ {
+  "id": "a-framework-framework-infographics-007",
+  "kind": "process"
+ },
+ {
+  "id": "a-objective-objective-slides-008",
+  "kind": "list"
+ },
+ {
+  "id": "a-objective-objective-slides-010",
+  "kind": "list"
+ },
+ {
+  "id": "a-objective-objective-slides-011",
+  "kind": "list"
+ },
+ {
+  "id": "a-objective-objective-slides-016",
+  "kind": "list"
+ },
+ {
+  "id": "a-objective-objective-slides-019",
+  "kind": "list"
+ },
+ {
+  "id": "a-pillar-pillar-infographics-020",
+  "kind": "list"
+ },
+ {
+  "id": "a-matrix-diagram-matrix-diagram-templates-009",
+  "kind": "matrix"
+ },
+ {
+  "id": "a-matrix-diagram-matrix-diagram-templates-011",
+  "kind": "matrix"
+ },
+ {
+  "id": "a-swot-swot-infographics-009",
+  "kind": "list"
+ },
+ {
+  "id": "a-swot-swot-infographics-011",
+  "kind": "list"
+ },
+ {
+  "id": "a-swot-swot-infographics-014",
+  "kind": "list"
+ },
+ {
+  "id": "a-matrix-diagram-matrix-diagram-templates-006",
+  "kind": "list"
+ },
+ {
+  "id": "a-arrow-arrow-infographics-001",
+  "kind": "process"
+ },
+ {
+  "id": "a-arrow-arrow-infographics-012",
+  "kind": "timeline"
+ },
+ {
+  "id": "a-arrow-arrow-infographics-016",
+  "kind": "process"
+ },
+ {
+  "id": "a-arrow-arrow-infographics-017",
+  "kind": "timeline"
+ },
+ {
+  "id": "a-arrow-arrow-infographics-018",
+  "kind": "process"
+ },
+ {
+  "id": "a-process-process-infographics-002",
+  "kind": "process"
+ },
+ {
+  "id": "a-process-process-infographics-004",
+  "kind": "process"
+ },
+ {
+  "id": "a-arrow-arrow-infographics-002",
+  "kind": "process"
+ },
+ {
+  "id": "a-arrow-arrow-infographics-013",
+  "kind": "process"
+ },
+ {
+  "id": "a-arrow-arrow-infographics-019",
+  "kind": "process"
+ },
+ {
+  "id": "a-arrow-arrow-infographics-020",
+  "kind": "process"
+ },
+ {
+  "id": "a-process-process-infographics-001",
+  "kind": "process"
+ },
+ {
+  "id": "a-process-process-infographics-006",
+  "kind": "process"
+ },
+ {
+  "id": "a-process-process-infographics-011",
+  "kind": "process"
+ },
+ {
+  "id": "a-process-process-infographics-017",
+  "kind": "process"
+ },
+ {
+  "id": "a-pyramid-pyramid-infographics-013",
+  "kind": "list"
+ },
+ {
+  "id": "a-growth-growth-infographics-003",
+  "kind": "process",
+  "about": "agriculture farm crop plant tree seed growth forest garden environment green nature sustainability"
+ },
+ {
+  "id": "a-growth-growth-infographics-016",
+  "kind": "process",
+  "about": "agriculture farm crop plant tree seed growth forest garden environment green nature sustainability"
+ },
+ {
+  "id": "a-big-data-big-data-infographics-003",
+  "kind": "list"
+ },
+ {
+  "id": "a-growth-growth-infographics-008",
+  "kind": "process",
+  "about": "agriculture farm crop plant tree seed growth forest garden environment green nature sustainability"
+ },
+ {
+  "id": "a-growth-growth-infographics-012",
+  "kind": "process",
+  "about": "agriculture farm crop plant tree seed growth forest garden environment green nature sustainability"
+ },
+ {
+  "id": "a-growth-growth-infographics-014",
+  "kind": "process",
+  "about": "money finance funding budget revenue income investment donor savings bank fund profit sales price"
+ },
+ {
+  "id": "a-growth-growth-infographics-018",
+  "kind": "list",
+  "about": "money finance funding budget revenue income investment donor savings bank fund profit sales price"
+ },
+ {
+  "id": "a-growth-growth-infographics-020",
+  "kind": "process"
+ },
+ {
+  "id": "a-growth-growth-infographics-001",
+  "kind": "process",
+  "about": "money finance funding budget revenue income investment donor savings bank fund profit sales price"
+ },
+ {
+  "id": "a-growth-growth-infographics-002",
+  "kind": "process",
+  "about": "money finance funding budget revenue income investment donor savings bank fund profit sales price"
+ },
+ {
+  "id": "a-growth-growth-infographics-004",
+  "kind": "process"
+ },
+ {
+  "id": "a-growth-growth-infographics-017",
+  "kind": "list",
+  "about": "science laboratory chemistry medical test sample research biology drug"
+ },
+ {
+  "id": "a-30-60-90-day-plan-30-60-90-day-plan-004",
+  "kind": "timeline"
+ },
+ {
+  "id": "a-milestones-milestones-infographics-011",
+  "kind": "timeline"
+ },
+ {
+  "id": "a-roadmap-roadmap-infographics-006",
+  "kind": "timeline"
+ },
+ {
+  "id": "a-roadmap-roadmap-infographics-011",
+  "kind": "timeline"
+ },
+ {
+  "id": "a-roadmap-roadmap-infographics-014",
+  "kind": "timeline"
+ },
+ {
+  "id": "a-milestones-milestones-infographics-005",
+  "kind": "timeline"
+ },
+ {
+  "id": "a-milestones-milestones-infographics-007",
+  "kind": "timeline"
+ },
+ {
+  "id": "a-milestones-milestones-infographics-008",
+  "kind": "timeline"
+ },
+ {
+  "id": "a-milestones-milestones-infographics-012",
+  "kind": "timeline"
+ },
+ {
+  "id": "a-milestones-milestones-infographics-014",
+  "kind": "timeline"
+ },
+ {
+  "id": "a-roadmap-roadmap-infographics-016",
+  "kind": "timeline"
+ },
+ {
+  "id": "a-timeline-timeline-infographics-007",
+  "kind": "timeline"
+ },
+ {
+  "id": "a-timeline-timeline-infographics-018",
+  "kind": "timeline"
+ },
+ {
+  "id": "a-roadmap-roadmap-infographics-001",
+  "kind": "timeline"
+ },
+ {
+  "id": "a-roadmap-roadmap-infographics-005",
+  "kind": "timeline"
  }
 ]

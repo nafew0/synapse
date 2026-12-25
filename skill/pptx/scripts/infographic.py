@@ -9,7 +9,7 @@ compose.js writes the deck, then runs this file with the infographics its pages 
 
     python3 infographic.py deck.pptx placements.json
 
-Each placement names the slide, the box in inches, the kind, the items and the fonts. The first
+A placement with a "figure" gets that drawing from figures/. Every other one names the slide, the box in inches, the kind, the items and the fonts. The first
 design of that kind and item count that fits the box and the text is copied in, preferring
 designs this deck has not used yet; when none fits, the deck is left unchanged, one line per
 problem is printed, and the exit code is 2.
@@ -28,6 +28,7 @@ from pptx.oxml.ns import qn
 from pptx.util import Inches, Pt
 
 LIBRARY = Path(__file__).resolve().parent.parent / "infographics"
+FIGURES = Path(__file__).resolve().parent.parent / "figures"
 SCALED = {
     "off": ("x", "y"), "chOff": ("x", "y"), "ext": ("cx", "cy"), "chExt": ("cx", "cy"),
     "ln": ("w",), "bodyPr": ("lIns", "tIns", "rIns", "bIns"), "spcPts": ("val",),
@@ -61,14 +62,17 @@ class Library:
             counts.setdefault(design["kind"], set()).add(design["items"])
         return {kind: sorted(numbers) for kind, numbers in sorted(counts.items())}
 
-    def choose(self, kind, items, centre, area, seed, used, pinned=None, empty_heads=False, tolerance=SHAPE_TOLERANCE, also=()):
-        """Designs that fit the content, best first: right count and fields, then shape, then a seeded order."""
+    def choose(self, kind, items, centre, area, seed, used, pinned=None, empty_heads=False, tolerance=SHAPE_TOLERANCE, also=(), on_topic=()):
+        """Designs that fit the content, best first: right count and fields, then shape, then a design drawn for
+        this subject, then a seeded order. A design drawn for one subject is left out of every other."""
         fields = {field for item in items for field in item if item.get(field)}
         if pinned:
             return [d for d in self.designs if d["id"] == pinned]
         matches = []
         for design in self.designs:
             roles = set(design["roles"])
+            if design.get("about") and design["id"] not in on_topic:
+                continue
             if design["kind"] not in (kind, *also) or design["items"] != len(items) or design["id"] in used:
                 continue
             if "body" in fields and not roles & {"body", "text"}:
@@ -87,8 +91,8 @@ class Library:
             shape = abs((w / h) - (area.w / area.h))
             order = hashlib.sha256(f"{seed}:{design['id']}".encode()).hexdigest()
             # Shapes within the tolerance fit about as well once scaled, so the seed decides among them.
-            matches.append((0 if shape <= tolerance else round(shape, 1), order, design))
-        return [design for _, _, design in sorted(matches, key=lambda m: (m[0], m[1]))]
+            matches.append((0 if shape <= tolerance else round(shape, 1), design["id"] not in on_topic, order, design))
+        return [design for *_, design in sorted(matches, key=lambda m: m[:3])]
 
     def elements(self, design):
         path = self.folder / design["file"]
@@ -176,6 +180,41 @@ def place(slide, library, design, area):
         tree.append(element)
         added.append(element)
     return added, factor
+
+
+class Figures:
+    """The drawings compose.js picks by subject: one group of shapes per slide of figures/<set>.pptx."""
+
+    def __init__(self, folder=FIGURES):
+        self.folder, self.decks = Path(folder), {}
+        self.entries = {entry["id"]: entry for entry in json.loads((self.folder / "manifest.json").read_text(encoding="utf8"))}
+
+    def place(self, slide, name, alt, area):
+        """Copy the figure into area as large as it fits, centred, as one group with a description."""
+        entry = self.entries[name]
+        if entry["file"] not in self.decks:
+            self.decks[entry["file"]] = Presentation(self.folder / entry["file"])
+        source = self.decks[entry["file"]].slides[entry["slide"] - 1].shapes._spTree
+        group = copy.deepcopy(source.find(qn("p:grpSp")))
+        w, h = (Inches(v) for v in entry["size"])
+        factor = min(area.w / w, area.h / h)
+        xfrm = own_xfrm(group)
+        off, ext = xfrm.find(qn("a:off")), xfrm.find(qn("a:ext"))
+        ext.set("cx", str(round(w * factor)))
+        ext.set("cy", str(round(h * factor)))
+        off.set("x", str(round(area.x + (area.w - w * factor) / 2)))
+        off.set("y", str(round(area.y + (area.h - h * factor) / 2)))
+        for line in group.iter(qn("a:ln")):
+            if line.get("w"):
+                line.set("w", str(max(1, round(int(line.get("w")) * factor))))
+        tree = slide.shapes._spTree
+        first = 1 + max(int(shape.get("id")) for shape in tree.iter(qn("p:cNvPr")))
+        for number, shape in enumerate(group.iter(qn("p:cNvPr")), first):
+            shape.set("id", str(number))
+        named = group.find(qn("p:nvGrpSpPr") + "/" + qn("p:cNvPr"))
+        named.set("name", "Figure")
+        named.set("descr", alt)
+        tree.append(group)
 
 
 def slot_width(shape, elements):
@@ -436,13 +475,17 @@ def place_all(deck_path, placements):
     """Place every infographic; returns the problems, empty when all were placed."""
     deck = Presentation(deck_path)
     library = Library()
-    used, problems = set(), []
+    used, problems, figures = set(), [], None
     for spec in placements:
         slide = deck.slides[spec["slide"] - 1]
+        if "figure" in spec:
+            figures = figures or Figures()
+            figures.place(slide, spec["figure"], spec["alt"], Area(spec["box"]))
+            continue
         items = [item_fields(item) for item in spec["items"]]
         area = Area(spec["box"])
         tools = Measure(spec["font"], spec["accents"], spec["ink"], spec["paper"], spec.get("minSize", DEFAULT_MIN_SIZE), spec.get("colors"))
-        candidates = library.choose(spec["kind"], items, spec.get("centre"), area, spec["seed"], used, tolerance=spec.get("tolerance", SHAPE_TOLERANCE), also=spec.get("also", ()))
+        candidates = library.choose(spec["kind"], items, spec.get("centre"), area, spec["seed"], used, tolerance=spec.get("tolerance", SHAPE_TOLERANCE), also=spec.get("also", ()), on_topic=spec.get("onTopic", ()))
         reason = "no design with these fields: give every item a detail, or none"
         for design in candidates:
             elements, factor = place(slide, library, design, area)

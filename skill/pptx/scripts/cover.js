@@ -14,6 +14,7 @@ const TITLE_LINES = 4;
 /** Where each kind of artwork may draw, and where the text goes beside it. */
 const areas = {
   side: { art: [8.75, 0, WIDTH, HEIGHT], text: { x: 0.8, y: 0.9, w: 7.45, h: 5.7 } },
+  figure: { art: [7.75, 0, WIDTH, HEIGHT], text: { x: 0.8, y: 0.9, w: 6.45, h: 5.7 } },
   foot: { art: [0, 5.35, WIDTH, HEIGHT], text: { x: 0.8, y: 0.7, w: 11.4, h: 4.3 } },
 };
 
@@ -91,6 +92,10 @@ const artworks = {
     [[[0, 7.5], [0, 7], [3.4, 6.2], [5.6, 7], [8.2, 6.3], [10.4, 7], [13.34, 6.1], [13.34, 7.5]], 'soft'],
     [[[0, 7.5], [2, 6.95], [5, 7.3], [9.4, 6.75], [13.34, 7.2], [13.34, 7.5]], 'primary'], [circle(11.9, 5.95, 0.33, 48), 'accent']] },
 };
+/** What a figure stands on: a pale disc on white, or a white panel beside the dark title. */
+const backdrop = { light: [[circle(10.55, 3.75, 2.75), 'faint']], dark: [[box(7.75, 0, WIDTH - 7.75, HEIGHT), 'paper']] };
+const FIGURE_BOX = [8.05, 1.1, 5, 5.3];
+
 /** Cover designs: every artwork on the dark surface and on white. */
 const covers = Object.keys(artworks).flatMap((name) => [`${name}-dark`, `${name}-light`]);
 
@@ -128,7 +133,8 @@ function layoutCover(page, ruler, look) {
   const [drawn, ground] = look.split('-');
   // A source line sits at the foot of the slide, where a foot artwork would run under it.
   const name = page.source && artworks[drawn].area === 'foot' ? 'rings' : drawn;
-  const { area, draw } = artworks[name];
+  const figure = given.figure ?? null;
+  const { area, draw } = figure ? { area: 'figure', draw: () => backdrop[ground] } : artworks[name];
   const { art, text } = areas[area];
   const dark = ground === 'dark';
   const parts = [['subtitle', given.subtitle, SUBTITLE_SIZES, 'body', 0.28], ['detail', given.detail, DETAIL_SIZES, 'body', 0.35]].filter(([, value]) => value);
@@ -149,7 +155,7 @@ function layoutCover(page, ruler, look) {
     return element;
   });
   const shapes = draw().map(([polygon, tone]) => ({ type: 'art', points: clip(polygon, art), tone })).filter(({ points }) => points.length > 2);
-  return { background: dark ? 'dark' : 'paper', heading, elements: [...shapes, ...lines] };
+  return { background: dark ? 'dark' : 'paper', heading, elements: [...shapes, ...(figure ? [{ type: 'figure', figure, box: FIGURE_BOX }] : []), ...lines] };
 }
 
 module.exports = { covers, layoutCover };

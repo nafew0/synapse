@@ -12,7 +12,9 @@ license: Proprietary. LICENSE.txt has complete terms
 ## Compose and review new overview decks
 
 1. Research the brief. For a short prompt, infer the audience and use roughly 6–9 slides. Give each slide one purpose and a focal element. Example `qa/outline.json`:
-   `{"slides":[{"title":"A national campus network","purpose":"Introduce the network","focus":"The institutions it connects"}]}`
+   `{"slides":[{"title":"A national campus network","purpose":"Introduce the network","focus":"The institutions it connects","subject":"engineers monitoring a campus network"},{"title":"Every campus gets the same speed","purpose":"Show the benefit","focus":"One standard link","subject":"students using laptops in a library"}]}`
+
+   **Give every slide a `subject`:** two to eight plain English words for what a photo on it would show, in English even for a Bangla deck. Name the people, the place and what they do ("farmers harvesting rice", "doctor vaccinating a child"), not an idea ("innovation", "next steps"). compose.js has 228 drawings of people at work, recoloured to the palette, and puts a matching one beside the text on the slides that have room. `"figures": false` in the outline turns them off when the user wants no pictures.
 
    **Leave the look to compose.js.** Every new deck draws one of 60 tested colour sets, with its fonts, and one of 24 cover designs at random, so decks do not repeat from one user or request to the next. Rebuilding or editing a deck keeps its look. Do not choose colours because of the topic. Only when the user asks, add to the outline:
    - a colour, such as "make it green": `"palette":"green"`. Takes `blue`, `teal`, `green`, `yellow`, `orange`, `brown`, `red`, `pink`, `purple` or `grey`.
@@ -35,7 +37,7 @@ license: Proprietary. LICENSE.txt has complete terms
 }
 ```
 
-Give no positions, sizes or colours. A page of only `text` and `note` looks empty: fold it into a neighbouring slide. `flow` takes 1–4 blocks, top to bottom; one or two is usual. For two columns use `"columns": [{"width": 5, "flow": [...]}, {"width": 7, "flow": [...]}]` in place of `flow`, for example a figure and its explanation beside a chart.
+Give no positions, sizes or colours. A page of only `text` and `note` looks empty: fold it into a neighbouring slide. `flow` takes 1–4 blocks, top to bottom; one or two is usual. For two columns use `"columns": [{"width": 5, "flow": [...]}, {"width": 7, "flow": [...]}]` in place of `flow`, for example a number and its explanation beside a chart.
 
 | Block | Content | Use for |
 |---|---|---|
@@ -53,10 +55,13 @@ Give no positions, sizes or colours. A page of only `text` and `note` looks empt
 | `text` | `text`; `"lead": true` for larger | a short paragraph beside or above another block |
 | `note` | `text` | the one-line takeaway, on a dark band; at most two slides in three |
 | `image` | `path`, `width`, `height` (pixels), `alt`, `url` | a verified photo |
+| `figure` | `about` | a drawing of the subject beside the other blocks, see below |
 
 An item is `["Heading", "Detail"]`, a plain sentence, or `{"label", "head", "detail"}`. Headings take 1–4 words and details up to about 25; write the detail the audience needs, not a fragment. `"highlight": 2` on `cards` or `metrics`, or `"left"`/`"right"` on `compare`, puts one item on the dark surface. If the build says the content does not fit, shorten it or move part of it to another slide.
 
-**Infographics** are drawn diagrams from the skill's library, recoloured to the palette: `{"type":"infographic","kind":"cycle","items":[["Plan","Agree the questions"],["Collect","Record at the shed"],["Review","Check with the co-op"]]}`. Kinds: `process` (4–6 steps), `cycle` (3–6 stages that repeat), `timeline` (3–6 dates), `funnel` (4–5, widest first), `pyramid` (4–6, top first), `matrix` (4), `swot` (4, in S, W, O, T order), `list` (3–6). Details stay under about 12 words, and every item has one or none does. Use one where the content has that shape, on a `paper` page without columns. The first `steps` page and the first `timeline` page with nothing else but a `note` become a `process` or `timeline` design by themselves when one fits; when none does, they are drawn plainly.
+**Infographics** are drawn diagrams from the skill's library, recoloured to the palette: `{"type":"infographic","kind":"cycle","items":[["Plan","Agree the questions"],["Collect","Record at the shed"],["Review","Check with the co-op"]]}`. Kinds: `process` (3–6 steps), `cycle` (3–6 stages that repeat), `timeline` (3–6 dates), `funnel` (4–5, widest first), `pyramid` (4–6, top first), `matrix` (4), `swot` (4, in S, W, O, T order), `list` (3–6). Details stay under about 12 words, and every item has one or none does. Use one where the content has that shape, on a `paper` page without columns. The first `steps` page and the first `timeline` page with nothing else but a `note` become a `process` or `timeline` design by themselves when one fits; when none does, they are drawn plainly.
+
+**Figures** come from each slide's `subject` by themselves, so most decks need no `figure` block. Add `{"type":"figure","about":"farmers harvesting rice"}` to the `flow` of a `paper` page when a certain slide must have one: it takes half the slide, beside one to three short blocks, so not with a chart, a table or an infographic. The library covers agriculture, education, online learning, libraries, science, health, energy and environment, construction, transport, AI, security, meetings, offices and remote work. A deck never repeats a figure. When nothing matches, or the text needs the room, the page is built without it and a `note:` says so: leave it at that, or describe it once more in other words.
 
 `series` is shown above a chart, so put what it measures, the units and the period there ("Mean time to restore, hours, 2026"). Speaker notes go in `notes`, full source URLs in `urls`. Drop optional claims you cannot verify. Page numbers are added to every slide but the first and last; `"pageNumbers": false` in the outline drops them.
 
@@ -67,6 +72,8 @@ An item is `["Heading", "Detail"]`, a plain sentence, or `{"label", "head", "det
 ```json
 {"title": "A national campus network", "cover": {"subtitle": "What it connects, and what comes next", "detail": "IT Services, December 2026"}}
 ```
+
+The artwork is abstract, or a drawing of the first slide's `subject`; `"figure": "engineers monitoring a network"` in the cover asks for a drawing.
 
 `subtitle` and `detail` are optional. compose.js sizes and places the text and draws the artwork beside it. Use it for the first slide, and for a closing slide that only says thank you or gives one contact line.
 

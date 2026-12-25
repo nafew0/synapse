@@ -18,6 +18,8 @@ const COLUMN_GAP = 0.55;
 /** Type scales tried, largest first. The last one is the smallest that still reads from a seat. */
 const SCALES = [1.4, 1.3, 1.2, 1.1, 1, 0.93, 0.86, 0.8];
 const POINT = 1 / 72;
+/** A figure gives way when the text beside it would have to be set smaller than this. */
+const WITH_FIGURE = 0.86;
 /** Depth in inches of the point on a step arrow. */
 const ARROW_POINT = 0.2;
 const PARAGRAPH_GAP = 6 * POINT;
@@ -340,6 +342,7 @@ const blocks = {
   bars: (block, _ruler, _width, t) => [captioned(block, block.series, 0.55 * (block.items?.length ?? 2) + 0.6, 2.4, t)],
   line: (block, _ruler, _width, t) => [captioned(block, block.series?.length === 1 ? block.series[0].name : null, 3, 3, t)],
   image: (block) => [stretchy(block, 2, 2)],
+  figure: (block) => [stretchy(block, 2.4, 2.4)],
   infographic: (block, _ruler, width) => {
     if (width < 8) fail('An infographic needs the full page width: put it on a page without columns.');
     return [stretchy(nativeKinds[block.kind] ? { ...block, minSize: 12, tolerance: 1.5 } : block, 4, 4)];
@@ -624,10 +627,12 @@ function layoutFlow(page, ruler, previous = [], largest = Infinity) {
   if (!best) throw new TooMuch('The content does not fit one slide even at the smallest readable size: shorten it, or move part to another slide.');
 
   const settled = best.plans.map((plan) => stretch(plan.chosen, height - plan.natural));
-  const offset = Math.min(...settled.map((column) => column.spare)) * 0.4;
+  const isFigure = (column) => column.flow.length === 1 && column.flow[0].type === 'figure';
+  const beside = columns.some(isFigure);
+  const least = Math.min(...settled.map((column) => column.spare)) * 0.4;
   let x = PAGE.x;
   const elements = settled.flatMap(({ heights }, c) => {
-    let y = top + offset;
+    let y = top + (beside ? settled[c].spare * 0.5 : least);
     const left = x;
     x += widths[c] + COLUMN_GAP;
     return best.plans[c].chosen.flatMap((choice, i) => {
@@ -684,6 +689,16 @@ function splitTitles(title) {
  * Sources stay on both slides; speaker notes stay with the first.
  */
 function layoutPages(page, ruler, previous, splittable) {
+  if (page.plain) {
+    const { plain, ...drawn } = page;
+    try {
+      const layout = layoutFlow(drawn, ruler, previous);
+      if (layout.scale >= WITH_FIGURE) return [{ page: drawn, layout }];
+    } catch (error) {
+      if (!(error instanceof TooMuch)) throw error;
+    }
+    return layoutPages(plain, ruler, previous, splittable);
+  }
   try {
     return [{ page, layout: layoutFlow(page, ruler, previous) }];
   } catch (error) {
