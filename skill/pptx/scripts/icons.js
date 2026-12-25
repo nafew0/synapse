@@ -1,7 +1,8 @@
 /**
- * Icons for cards, lists and steps: an item's own `icon` word, or else the words of its heading,
- * matched against what each icon stands for. Items that match nothing get none, because a wrong
- * picture is worse than a number.
+ * Icons for cards, lists and steps: an item's own `icon` word, matched against what each icon stands
+ * for, or the words of its heading when that word matches nothing. A heading alone is not enough:
+ * "Cut road dust" would get scissors. Items without a match get none, because a wrong picture is
+ * worse than a number.
  */
 const icons = require('./icons.json');
 const { stemsOf } = require('./topics');
@@ -24,6 +25,7 @@ function iconsFor(items, used = new Set()) {
   const taken = new Set(used);
   const names = items.map(({ icon, head, label }) => {
     const asked = typeof icon === 'string' ? icon.trim().toLowerCase() : '';
+    if (!asked) return null;
     const found = Object.hasOwn(icons, asked) && !taken.has(asked) ? { name: asked } : best(asked, 3, taken) ?? best(`${head ?? ''} ${label ?? ''}`, 2, taken);
     if (found) taken.add(found.name);
     return found?.name ?? null;

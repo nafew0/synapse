@@ -102,14 +102,13 @@ function paintGround(scene, design, ground) {
   const { main, next, third, night, accent, name } = design;
   const all = [0, 0, WIDTH, HEIGHT];
   if (ground === 'dark') {
-    scene.fill(all, night, mix(night, main, design.grey ? 0.12 : 0.3), 30);
-    scene.glow(12.6, 0.2, 6, next, 0.42);
-    scene.glow(0.4, 7.8, 5.2, main, 0.4);
-    if (name === 'midnight' || name === 'glow') scene.glow(9.8, 8.4, 4, third, 0.26);
+    scene.fill(all, night, shift(night, 0.035), 30);
+    scene.glow(12.6, 0.2, 7, shift(night, 0.17), 0.6);
+    scene.glow(0.4, 7.8, 5.6, shift(night, 0.1), 0.5);
   } else if (ground === 'bold') {
     scene.fill(all, main, name === 'editorial' ? main : next, 25);
     if (name !== 'editorial') {
-      scene.glow(12.4, 0.4, 6.4, shift(next, 0.1, 14), 0.36);
+      scene.glow(12.4, 0.4, 6.4, shift(next, 0.09), 0.36);
       scene.glow(0.6, 7.6, 5.5, night, 0.36);
     }
   } else {
@@ -119,7 +118,7 @@ function paintGround(scene, design, ground) {
       const pastel = (color, chroma) => fromLch([0.9, design.grey ? 0.03 : chroma, lch(color)[2]]);
       scene.glow(0.8, 0.4, 6.8, pastel(main, 0.06), 0.95);
       scene.glow(12.9, 1.2, 6.4, pastel(third, 0.055), 0.8);
-      scene.glow(10.6, 8, 6, pastel(accent, 0.06), 0.8);
+      scene.glow(10.6, 8, 6, pastel(accent, 0.05), 0.45);
       scene.glow(2.6, 8.2, 5, pastel(next, 0.06), 0.7);
     }
   }
@@ -129,18 +128,23 @@ function paintGround(scene, design, ground) {
 function paintPanel(scene, design, { at: [x, w], kind, room = 3.6 }, cover) {
   const box = [x, 0, w, HEIGHT];
   if (kind === 'pale') {
-    const [first, , last] = design.sets.light.tints;
-    scene.fill(box, first, design.name === 'editorial' ? first : last, 70);
+    const { pale: tint, stage } = design.sets.light;
+    const middle = [x + w / 2, HEIGHT / 2];
+    scene.fill(box, tint, design.name === 'editorial' ? tint : mix(tint, stage, 0.6), 70);
+    scene.shape(clip(Array.from({ length: 96 }, (_, i) => [middle[0] + w * 0.46 * Math.cos((Math.PI * i) / 48), middle[1] + w * 0.46 * Math.sin((Math.PI * i) / 48)]), [x, 0, x + w, HEIGHT]), mix(stage, 'FFFFFF', 0.25), stage, { angle: 90 });
     return;
   }
   const { main, next, night } = design;
   scene.fill(box, main, design.name === 'editorial' ? main : next, 65);
   if (design.name !== 'editorial') {
-    scene.glow(x + w, 0, 4.6, shift(next, 0.1, 14), 0.4, box);
+    scene.glow(x + w, 0, 4.6, shift(next, 0.09), 0.4, box);
     scene.glow(x, HEIGHT, 4.4, night, 0.4, box);
   }
   if (room > 1.2) motif(scene, cover.split('-')[0], box, Math.min(3.5, w * 0.85, room), 'br', artPairs(design, true, main), 0.75);
 }
+
+/** Area of a polygon in square inches. */
+const areaOf = (points) => Math.abs(points.reduce((total, [x, y], i) => { const [nx, ny] = points[(i + 1) % points.length]; return total + x * ny - nx * y; }, 0)) / 2;
 
 /** The picture for a page: { ground, panel: { at: [x, w], kind, room }, art: cover shapes, echo }. */
 function paint(design, cover, { ground, panel, art, echo }) {
@@ -150,7 +154,11 @@ function paint(design, cover, { ground, panel, art, echo }) {
   const deep = ground === 'dark' || ground === 'bold';
   const base = design.sets[ground].page;
   const pairs = artPairs(design, deep, base);
-  for (const { points, tone } of art ?? []) scene.shape(points, pairs[tone].from, pairs[tone].to, { opacity: pairs[tone].opacity, shadow: !['faint', 'soft'].includes(tone) });
+  // The accent is a spark: a shape that covers much of the slide takes the deck's own colour.
+  for (const { points, tone: given } of art ?? []) {
+    const tone = given === 'accent' && areaOf(points) > 5 ? 'secondary' : given;
+    scene.shape(points, pairs[tone].from, pairs[tone].to, { opacity: pairs[tone].opacity, shadow: !['faint', 'soft'].includes(tone) });
+  }
   for (const { polygons, tone } of echo ?? []) {
     const { from, to, opacity = [1, 1] } = pairs[tone];
     polygons.forEach((points) => scene.shape(points, from, to, { opacity: opacity.map((o) => o * (deep ? 0.7 : 0.55)) }));

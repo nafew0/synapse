@@ -1,12 +1,17 @@
+const { isPeriods } = require('./overview-chart');
+
 /**
  * The arrangements used by decks with a design style: coloured cards with icons, joined steps,
  * large numbers, facing panels and notes. Each block returns options in the same form as flow.js,
  * which measures and chooses between them.
  */
 module.exports = function styledBlocks(kit) {
-  const { GUTTER, PARAGRAPH_GAP, blocks, clamp, fail, numeral, option, readItems, spread, UNIT, valueSize } = kit;
-  /** Details are set larger than in a plain deck: the cards leave room for it. */
-  const sizesAt = (t) => ({ ...kit.sizesAt(t), detail: clamp(16.5 * t, 13, 22) });
+  const { GUTTER, PARAGRAPH_GAP, blocks, clamp, fail, numeral, option, readItems, spread, UNIT } = kit;
+  /** Headings stay well under the page title and details under the headings, so that a slide has one loudest thing. */
+  const sizesAt = (t) => ({ ...kit.sizesAt(t), heading: clamp(19 * t, 15, 23), detail: clamp(16 * t, 13, 18), body: clamp(17 * t, 14, 20) });
+  /** A detail that wraps to more lines than this is in too narrow a column. */
+  const LINES = 4;
+  const cramped = (ruler, items, widths, size) => 0.09 * Math.max(0, ...items.map((item, i) => (item.detail ? (ruler.lines(item.detail, widths[i], size, 'body')?.length ?? 9) - LINES : 0)));
   /** The largest share by which a card may outgrow its text. */
   const ROOM = 1.22;
   const boxedIn = (ruler) => ruler.design.card !== 'none';
@@ -36,14 +41,17 @@ module.exports = function styledBlocks(kit) {
   function tiles(name, ruler, items, counts, width, t, { marked = true, start: count = 0, pref = 0, highlight = 0 }) {
     const sizes = sizesAt(t);
     const boxed = boxedIn(ruler);
-    const pad = boxed ? 0.3 * Math.min(1.2, t) : 0.08;
+    const pad = boxed ? 0.3 * Math.min(1.2, t) : 0;
+    const lead = boxed ? pad : 0.24;
     const mark = marked ? 0.62 * Math.min(1.2, t) : 0;
     const places = counts.flatMap((across, row) => Array.from({ length: across }, (_, col) => ({ row, col, w: spread(width, across, GUTTER) })));
     const rows = counts.length;
+    // Rows of different counts all use the narrow form, so that their cards match.
+    const mixed = new Set(counts).size > 1;
     const cells = items.map((item, i) => {
       const inner = places[i].w - 2 * pad;
       if (!mark) return { text: copy(ruler, item, inner, sizes), at: [0, 0], h: copy(ruler, item, inner, sizes).h };
-      if (places[i].w >= 4.4) {
+      if (places[i].w >= 4.4 && !mixed) {
         const text = copy(ruler, item, inner - mark - 0.25, sizes);
         return { text, at: [mark + 0.25, 0], h: Math.max(mark, text.h), beside: true };
       }
@@ -58,20 +66,34 @@ module.exports = function styledBlocks(kit) {
       const text = copy(ruler, item, inner, sizes);
       return { text, at: [0, mark + 0.24], h: text.h + mark + 0.24 };
     });
-    // In a row, the details start level with each other under the longest heading.
-    const tallest = rows === 1 ? Math.max(...cells.map(({ text }) => text?.head ?? 0)) : 0;
-    const level = tallest && cells.every(({ beside }) => !beside);
-    if (level) cells.forEach((cell) => { cell.h += tallest - cell.text.head; });
-    const need = Math.max(...cells.map(({ h }) => h)) + 2 * pad;
+    // In each row, the details start level with each other under the longest heading.
+    counts.forEach((_, row) => {
+      const beside = cells.filter((_cell, i) => places[i].row === row && !cells[i].beside);
+      const [line, head] = ['line', 'head'].map((part) => Math.max(0, ...beside.map((cell) => (cell.inline ? cell.inline[part] : part === 'head' ? cell.text.head : 0))));
+      beside.forEach((cell) => {
+        if (cell.inline) {
+          cell.h += line - cell.inline.line;
+          cell.inline.line = line;
+        } else if (cell.text.head && rows === 1) {
+          cell.h += head - cell.text.head;
+          cell.room = head;
+        }
+      });
+    });
+    const need = Math.max(...cells.map(({ h }) => h)) + pad + lead;
+    // Rows of different widths take the height each needs; rows that match stay equal.
+    const needs = counts.map((_, row) => (mixed ? Math.max(...cells.filter((_cell, i) => places[i].row === row).map(({ h }) => h)) + pad + lead : need));
+    const total = needs.reduce((a, b) => a + b, 0);
     const between = GUTTER * (rows - 1);
-    return option(name, need * rows + between, (x, y, _w, h) => {
-      const each = spread(h, rows, GUTTER);
+    return option(name, total + between, (x, y, _w, h) => {
+      const extra = (h - total - between) / rows;
       return items.flatMap((item, i) => {
         const { row, col, w } = places[i];
-        const { beside, inline, text, at, h: tall } = cells[i];
-        const [left, top] = [x + col * (w + GUTTER), y + row * (each + GUTTER)];
+        const { beside, inline, text, at, room, h: tall } = cells[i];
+        const each = needs[row] + extra;
+        const [left, top] = [x + col * (w + GUTTER), y + needs.slice(0, row).reduce((a, b) => a + b + extra + GUTTER, 0)];
         const ground = boxed ? { type: 'card', box: [left, top, w, each], ...(highlight === i + 1 ? { filled: true } : { tone: i % 3 }) } : { type: 'rule', box: [left, top, w, 0], color: 'rule', width: 1.25 };
-        const start = top + (beside ? (each - tall) / 2 : pad + Math.max(0, each - need) * 0.4);
+        const start = top + (beside ? (each - tall) / 2 + (boxed ? 0 : 0.06) : lead + (boxed ? Math.max(0, extra) * 0.4 : 0));
         if (inline) {
           const { small, head, detail, line, inner } = inline;
           return [
@@ -82,18 +104,43 @@ module.exports = function styledBlocks(kit) {
         }
         return [
           ground, ...(mark ? [badge(item, i, [left + pad, beside ? start + (tall - mark) / 2 : start, mark, mark], count)] : []),
-          ...text.draw(left + pad + at[0], start + at[1] + (beside ? (tall - text.h) / 2 : 0), ...(level ? [tallest] : [])),
+          ...text.draw(left + pad + at[0], start + at[1] + (beside ? (tall - text.h) / 2 : 0), ...(room ? [room] : [])),
         ];
       });
-    }, { pref, max: need * rows * ROOM + between });
+    }, { pref: pref - cramped(ruler, items, places.map(({ w }, i) => w - 2 * pad - (cells[i].beside ? mark + 0.25 : 0)), sizes.detail), max: total * (boxed ? ROOM : columnsOf(counts) === 1 ? 1.6 : 1.3) + between });
   }
 
+  /** One item large on a solid card, the others stacked beside it. */
+  function feature(name, ruler, items, key, width, t, pref) {
+    const sizes = { ...sizesAt(t), heading: clamp(27 * t, 21, 32), detail: clamp(18 * t, 15, 21) };
+    const w = width * 0.42;
+    const pad = 0.4;
+    const item = items[key];
+    const others = items.filter((_, i) => i !== key);
+    const mark = item.icon ? 0.95 : 0;
+    const text = copy(ruler, item, w - 2 * pad, sizes);
+    const need = text.h + (mark ? mark + 0.35 : 0) + 2 * pad;
+    const side = tiles(name, ruler, others, perRow(others.length, 1), width - w - GUTTER, t, { marked: items[0].icon !== null });
+    return option(name, Math.max(need, side.h), (x, y, _w, h) => {
+      const start = y + (h - need) / 2 + pad;
+      return [
+        { type: 'card', box: [x, y, w, h], filled: true },
+        ...(mark ? [{ type: 'badge', bare: true, icon: item.icon, box: [x + pad - 0.05, start, mark, mark] }] : []),
+        ...text.draw(x + pad, start + (mark ? mark + 0.35 : 0)).map((part) => (part.role ? { ...part, color: 'onFilled' } : part)),
+        ...side.draw(x + w + GUTTER, y, width - w - GUTTER, h),
+      ];
+    }, { pref: pref + side.pref, max: Math.max(need * 1.3, side.max) });
+  }
+
+  const columnsOf = (counts) => Math.max(...counts);
   const perRow = (count, columns) => Array.from({ length: Math.ceil(count / columns) }, (_, row) => Math.min(columns, count - row * columns));
   const even = (n) => [Math.ceil(n / 2), Math.floor(n / 2)];
 
   function cardOptions(ruler, items, width, t, options) {
     const n = items.length;
     const out = [];
+    const key = options.highlight - 1;
+    if (n >= 3 && n <= 5 && items[key]?.detail && width >= 7) out.push(feature('feature', ruler, items, key, width, t, 0.16));
     if (n <= 4 && spread(width, n, GUTTER) >= 2.2) out.push(tiles('tiles-row', ruler, items, [n], width, t, { ...options, pref: options.row ?? 0 }));
     if (n >= 4 && spread(width, even(n)[0], GUTTER) >= 2.4) out.push(tiles('tiles-grid', ruler, items, even(n), width, t, { ...options, pref: options.grid ?? 0 }));
     if (n >= 5 && n % 2 === 0 && width >= 7) out.push(tiles('tiles-pairs', ruler, items, perRow(n, 2), width, t, { ...options, pref: -0.06 }));
@@ -153,24 +200,27 @@ module.exports = function styledBlocks(kit) {
     return number ? { number, unit } : { number: value };
   }
 
+  /** Width in inches at 100 points of a number and its unit. */
+  const widthOf = (ruler) => ({ number, unit }) => ruler.width(number, 100, 'number') + (unit ? ruler.width(unit, 100 * UNIT, 'number') + 0.12 : 0);
+
   /** Large numbers, one to a card, or divided by rules where the style has no cards. */
   function numbers(name, ruler, items, columns, width, t, pref, highlight) {
-    const key = highlight ? highlight - 1 : ruler.design.card === 'tint' ? 0 : -1;
-    const sizes = sizesAt(t);
+    const key = highlight ? highlight - 1 : -1;
     const boxed = boxedIn(ruler);
-    const pad = boxed ? 0.32 : columns > 1 ? 0.25 : 0.05;
+    const pad = boxed ? 0.32 : 0;
+    const gutter = boxed ? GUTTER : 0.7;
     const rows = Math.ceil(items.length / columns);
-    const w = spread(width, columns, GUTTER);
+    const w = spread(width, columns, gutter);
     const values = items.map(({ head }) => measure(head));
-    const wide = Math.max(...values.map(({ number, unit }) => ruler.width(number, 100, 'title') + (unit ? ruler.width(unit, 100 * UNIT, 'title') + 0.12 : 0)));
+    const wide = Math.max(...values.map(widthOf(ruler)));
     // Stacked cards set the number beside its label.
     const beside = boxed && columns === 1 && items.every(({ detail }) => detail);
     const size = Math.min(clamp((beside ? 56 : 66) * t, 40, 88), Math.floor((100 * (beside ? 0.5 : 1) * (w - 2 * pad)) / wide));
     if (size < 26) return option(name, Infinity, () => []);
-    const label = clamp(17 * t, 14, 24);
+    const label = clamp(17 * t, 14, 20);
     const valueW = beside ? (wide * size) / 100 + 0.1 : w - 2 * pad;
     const labelW = beside ? w - 2 * pad - valueW - 0.3 : valueW;
-    const valueH = ruler.height('0', w, size, 'title');
+    const valueH = ruler.height('0', w, size, 'number');
     const labelH = Math.max(...items.map(({ detail }) => (detail ? ruler.height(detail, labelW, label, 'body') + 0.08 : 0)));
     const inner = beside ? Math.max(valueH, labelH) : valueH + labelH;
     const each = inner + 2 * Math.max(beside ? pad * 0.8 : pad, 0.12);
@@ -178,18 +228,46 @@ module.exports = function styledBlocks(kit) {
       const tall = spread(h, rows, GUTTER);
       return items.flatMap((item, i) => {
         const [col, row] = [i % columns, Math.floor(i / columns)];
-        const [left, top] = [x + col * (w + GUTTER), y + row * (tall + GUTTER)];
+        const [left, top] = [x + col * (w + gutter), y + row * (tall + GUTTER)];
         const start = top + (tall - inner) / 2;
         const labelBox = beside ? [left + pad + valueW + 0.3, start + (inner - labelH) / 2, labelW, labelH] : [left + pad, start + valueH + 0.05, labelW, labelH];
         return [
           ...(boxed ? [{ type: 'card', box: [left, top, w, tall], ...(key === i ? { filled: true } : { tone: i % 3 }) }] : []),
-          ...(!boxed && col ? [{ type: 'rule', box: [left - GUTTER / 2, top, 0, tall], color: 'rule', width: 1.25 }] : []),
+          ...(!boxed && col ? [{ type: 'rule', box: [left - gutter / 2, top, 0, tall], color: 'rule', width: 1.25 }] : []),
           ...(!boxed && columns === 1 && row ? [{ type: 'rule', box: [left, top - GUTTER / 2, w, 0], color: 'rule', width: 1.25 }] : []),
-          { type: 'text', role: 'metric', face: 'title', text: values[i].number, ...(values[i].unit ? { unit: values[i].unit } : {}), size, ...(key === i ? { color: 'white' } : { word: i % 3 }), box: [left + pad, start + (beside ? (inner - valueH) / 2 : 0), valueW, valueH] },
-          ...(item.detail ? [{ type: 'text', text: item.detail, size: label, valign: beside ? 'mid' : 'top', ...(key === i ? { color: 'white' } : {}), box: labelBox }] : []),
+          { type: 'text', role: 'metric', face: 'number', text: values[i].number, ...(values[i].unit ? { unit: values[i].unit } : {}), size, ...(key === i && boxed ? { color: 'onFilled' } : { word: i % 3 }), box: [left + pad, start + (beside ? (inner - valueH) / 2 : 0), valueW, valueH] },
+          ...(item.detail ? [{ type: 'text', text: item.detail, size: label, valign: beside ? 'mid' : 'top', box: labelBox }] : []),
         ];
       });
-    }, { pref: pref - (size < 40 ? 0.15 : 0), max: (boxed ? each * 1.3 : each * 1.1) * rows + GUTTER * (rows - 1) });
+    }, { pref: pref - (size < 40 ? 0.15 : size < 54 ? 0.08 : 0), max: (boxed ? each * 1.3 : each * 1.1) * rows + GUTTER * (rows - 1) });
+  }
+
+  /** One number very large, the others stacked beside it: for a set where one figure is the story. */
+  function leadNumber(ruler, items, key, width, t, pref) {
+    const boxed = boxedIn(ruler);
+    const item = items[key];
+    const others = items.filter((_, i) => i !== key);
+    const w = width * 0.46;
+    const gutter = boxed ? GUTTER : 0.7;
+    const pad = boxed ? 0.42 : 0;
+    const value = measure(item.head);
+    const size = Math.min(clamp(104 * t, 66, 138), Math.floor((100 * (w - 2 * pad)) / widthOf(ruler)(value)));
+    if (size < 54) return option('lead-number', Infinity, () => []);
+    const label = clamp(20 * t, 16, 23);
+    const valueH = ruler.height('0', w, size, 'number');
+    const labelH = item.detail ? ruler.height(item.detail, w - 2 * pad, label, 'body') + 0.08 : 0;
+    const need = valueH + labelH + 2 * pad;
+    const side = numbers('lead-number', ruler, others, 1, width - w - gutter, t, 0, 0);
+    return option('lead-number', Math.max(need, side.h), (x, y, _w, h) => {
+      const start = y + (h - valueH - labelH) / 2;
+      const color = boxed ? { color: 'onFilled' } : {};
+      return [
+        ...(boxed ? [{ type: 'card', box: [x, y, w, h], filled: true }] : [{ type: 'rule', box: [x + w + gutter / 2, y, 0, h], color: 'rule', width: 1.25 }]),
+        { type: 'text', role: 'metric', face: 'number', text: value.number, ...(value.unit ? { unit: value.unit } : {}), size, ...(boxed ? color : { word: 0 }), box: [x + pad, start, w - 2 * pad, valueH] },
+        ...(item.detail ? [{ type: 'text', text: item.detail, size: label, valign: 'top', box: [x + pad, start + valueH + 0.05, w - 2 * pad, labelH] }] : []),
+        ...side.draw(x + w + gutter, y, width - w - gutter, h),
+      ];
+    }, { pref, max: Math.max(need * 1.8, side.max) });
   }
 
   return {
@@ -220,6 +298,8 @@ module.exports = function styledBlocks(kit) {
       if (items.some((item) => !item.head)) fail('Each metrics item is ["Value", "What it measures"].');
       if (items.length === 1) return blocks.metrics(block, ruler, width, t);
       const options = [numbers('numbers-row', ruler, items, items.length, width, t, spread(width, items.length, GUTTER) < 2.4 ? -0.3 : 0, block.highlight)];
+      const key = items[block.highlight - 1] ? block.highlight - 1 : 0;
+      if (items.length === 3 && width >= 7) options.push(leadNumber(ruler, items, key, width, t, block.highlight ? 0.35 : 0.12));
       if (width < 9 && items.length < 4) options.push(numbers('numbers-stack', ruler, items, 1, width, t, 0.1, block.highlight));
       if (items.length === 4) options.push(numbers('numbers-grid', ruler, items, 2, width, t, width < 9 ? 0.05 : -0.05, block.highlight));
       return options;
@@ -237,8 +317,8 @@ module.exports = function styledBlocks(kit) {
               const [x, y, w] = item.box;
               return boxed || side ? [{ ...item, color: undefined, ...(side ? { filled: true } : { tone: 0 }) }] : [{ type: 'rule', box: [x, y, w, 0], color: 'rule', width: 1.25 }];
             }
-            if (item.role === 'subhead') return [{ ...item, color: undefined, ...(side ? { color: 'white' } : { word: 0 }) }];
-            return [item.type === 'dot' ? { ...item, color: side ? 'white' : 'accent' } : item];
+            if (item.role === 'subhead') return [{ ...item, color: undefined, ...(side ? { color: 'onFilled' } : { word: 0 }) }];
+            return [item.type === 'dot' ? { ...item, color: side ? 'onFilled' : 'primary' } : item];
           });
         },
       }];
@@ -257,8 +337,15 @@ module.exports = function styledBlocks(kit) {
       ] : [
         { type: 'card', box: [x, y, w, tall], filled: true },
         { type: 'badge', bare: true, icon: 'lightbulb', box: [x + pad, y + (tall - mark) / 2, mark, mark] },
-        { type: 'text', role: 'label', text: block.text, size, color: 'white', box: [x + pad + mark + 0.22, y, inner, tall] },
+        { type: 'text', role: 'label', text: block.text, size, color: 'onFilled', box: [x + pad + mark + 0.22, y, inner, tall] },
       ]), { max: h * 1.1 })];
+    },
+
+    text(block, ruler, width, t) {
+      const sizes = sizesAt(t);
+      const size = block.lead ? sizes.heading : sizes.body;
+      const h = ruler.height(block.text, width, size, 'body');
+      return [option('text', h, (x, y, w) => [{ type: 'text', text: block.text, size, valign: 'top', box: [x, y, w, h * 1.02] }], { max: h })];
     },
 
     quote(block, ruler, width, t) {
@@ -268,7 +355,7 @@ module.exports = function styledBlocks(kit) {
 
     ...Object.fromEntries(['bars', 'line'].map((type) => [type, (block, ruler, width, t) => {
       const [plain] = blocks[type](block, ruler, width, t);
-      const most = type === 'bars' ? 0.95 * (block.items?.length ?? 8) + 1 : 99;
+      const most = type === 'bars' && !isPeriods(block.items) ? 1.2 * (block.items?.length ?? 8) + 1.2 : 99;
       if (!boxedIn(ruler)) return [{ ...plain, max: Math.max(plain.h, most) }];
       const pad = 0.26;
       const [inner] = blocks[type](block, ruler, width - 2 * pad, t);

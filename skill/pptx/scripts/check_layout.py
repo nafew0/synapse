@@ -107,12 +107,28 @@ def resolve_font(name, bold, italic):
     return font
 
 
+_real_widths = json.loads((Path(__file__).resolve().parent / 'widths.json').read_text(encoding='utf-8'))
+
+
+def _real_width(text, font):
+    """Width at 100pt in the font PowerPoint has, for a stand-in whose letters are narrower; else None.
+
+    Caladea stands in for Cambria here, but its digits are up to a third narrower: a number that
+    fits in Caladea breaks over two lines in PowerPoint.
+    """
+    path = Path(str(getattr(font, 'path', '')))
+    if not path.name.startswith('Caladea'):
+        return None
+    widths = _real_widths['Cambria']['bold' if 'Bold' in path.name else 'regular']
+    return sum(widths[char] / 10 if char in widths else font.getlength(char) for char in text)
+
+
 def text_width_emu(text, font, size_pt):
     """Width of `text` at `size_pt`, measured at 100pt and scaled."""
     if not text:
         return 0
     try:
-        width = font.getlength(text)
+        width = _real_width(text, font) or font.getlength(text)
     except AttributeError:
         width = font.getsize(text)[0]
     return int(width / 100 * size_pt * EMU_PER_POINT)

@@ -180,7 +180,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
   };
   const ground = set || tinted ? colors.page : color(background);
   slide.background = frame.picture ? { data: frame.picture } : { color: ground };
-  const chart = onDark ? { ...colors, ink: colors.white, muted: colors.secondary, rule: colors.muted, primary: colors.accent } : colors;
+  const chart = onDark ? { ...colors, ink: colors.white, muted: colors.secondary, rule: colors.muted, primary: set ? colors.primary : colors.accent, ...(set ? { secondary: colors.quiet } : {}) } : colors;
   const tones = { ...artTones(colors, onDark), ...(page.cover || !(theme.light || design) ? {} : echoTones(colors, onDark)) };
   const panels = [];
 
@@ -215,9 +215,9 @@ function renderPage(deck, slide, page, theme, base, frame) {
     }
     const box = bounds(data.box);
     const value = textValue(data.text);
-    const titled = titleRoles.has(role) || data.face === 'title';
-    const style = { ...roleStyles[role], ...(data.size ? { fontSize: data.size } : {}), ...(titled && design ? { bold: design.titleBold } : {}) };
-    const face = titled ? theme.titleFont : theme.bodyFont;
+    const titled = titleRoles.has(role) || ['title', 'number'].includes(data.face);
+    const style = { ...roleStyles[role], ...(data.size ? { fontSize: data.size } : {}), ...(titled && design ? { bold: design.titleBold || bangla.test(value) } : {}) };
+    const face = data.face === 'number' ? theme.numberFont : titled ? theme.titleFont : theme.bodyFont;
     const address = data.address && {
       text: textValue(data.address.text),
       options: { hyperlink: { url: data.address.url }, fontSize: data.address.size, color: readableColor('primary', role, box) },
@@ -226,7 +226,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
     slide.addText(unit ? [{ text: value }, unit] : address ? [{ text: value, options: { breakLine: true } }, address] : value, {
       ...box, ...runStyle(style, face, value),
       color: data.word !== undefined && set ? readableHex(set.words[data.word], role, box) : readableColor(data.color, role, box),
-      align: data.align ?? 'left', margin: 0, valign: data.valign ?? 'mid',
+      align: data.align ?? 'left', margin: 0, valign: data.valign ?? 'mid', ...(data.face === 'number' ? { wrap: false } : {}),
     });
   }
 
@@ -287,7 +287,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
         text,
         options: {
           fontFace, fontSize, bold, ...(lang ? { lang } : {}),
-          color: head || set?.glass ? colors.white : colors.ink, fill: { color: head ? set?.filled ?? colors.primary : stripe(row) },
+          color: head && set ? colors.onFilled : head || set?.glass ? colors.white : colors.ink, fill: { color: head ? set?.filled ?? colors.primary : stripe(row) },
           border: [{ type: 'none' }, { type: 'none' }, { type: 'solid', color: colors.rule, pt: 1 }, { type: 'none' }],
           margin: [4, 8, 4, 8], valign: 'middle', align: data.align?.[column] ?? 'left',
         },
@@ -341,7 +341,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
       return {
         text: value,
         options: {
-          ...runStyle({ ...cardRoles[part], ...(design && part === 'heading' ? { bold: design.titleBold } : {}), ...(data.sizes?.[part] ? { fontSize: data.sizes[part] } : {}) }, part === 'heading' ? theme.titleFont : theme.bodyFont, value),
+          ...runStyle({ ...cardRoles[part], ...(design && part === 'heading' ? { bold: design.titleBold || bangla.test(value) } : {}), ...(data.sizes?.[part] ? { fontSize: data.sizes[part] } : {}) }, part === 'heading' ? theme.titleFont : theme.bodyFont, value),
           color: readableColor(part === 'label' ? 'primary' : undefined, role, box),
           breakLine: i < parts.length - 1, paraSpaceAfter: i < parts.length - 1 ? 6 : 0,
         },
@@ -354,7 +354,9 @@ function renderPage(deck, slide, page, theme, base, frame) {
   function marker(data, shape, options = {}) {
     const box = bounds(data.box);
     const wanted = color(data.color ?? 'primary');
-    const fill = contrast(wanted, ground) < 2 ? colors.secondary : wanted;
+    const [midX, midY] = [box.x + box.w / 2, box.y + box.h / 2];
+    const under = design ? panels.findLast((one) => midX >= one.x && midX <= one.x + one.w && midY >= one.y && midY <= one.y + one.h)?.color ?? ground : ground;
+    const fill = contrast(wanted, under) < 2 ? colors.secondary : wanted;
     const common = { ...box, shape, fill: { color: fill }, line: { transparency: 100 } };
     if (!data.text) {
       slide.addShape(shape, common);
@@ -371,7 +373,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
     const box = bounds(data.box);
     const outlined = design.card === 'none';
     const fill = set.strong[data.tone ?? 0];
-    const front = data.bare ? colors.white : outlined ? set.words[0] : contrast(colors.white, fill) >= 2.6 ? colors.white : design.night;
+    const front = data.bare ? colors.onFilled : outlined ? set.words[0] : contrast(colors.white, fill) >= 2.6 ? colors.white : design.night;
     if (!data.bare) {
       const shape = data.round || outlined ? deck.ShapeType.ellipse : deck.ShapeType.roundRect;
       const common = { ...box, shape, fill: outlined ? { color: ground } : { color: fill }, line: outlined ? { color: set.words[0], width: 1.5 } : { transparency: 100 }, ...(shape === deck.ShapeType.roundRect ? { rectRadius: 0.15 } : {}) };
@@ -389,7 +391,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
   /** The colour panel painted in the background picture, or drawn as a shape where there is no picture. */
   function panel(data) {
     const box = bounds(data.box);
-    const fill = data.kind === 'pale' ? design.sets.light.tints[0] : design.sets.panel.page;
+    const fill = data.kind === 'pale' ? design.sets.light.pale : design.sets.panel.page;
     panels.push({ ...box, color: fill });
     if (!frame.picture) slide.addShape(deck.ShapeType.rect, { ...box, fill: { color: fill }, line: { transparency: 100 }, objectName: 'Panel' });
   }
@@ -468,7 +470,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
           const series = textValue(item.series);
           const labels = Array.isArray(item.items) ? item.items.map(({ label }) => String(label)).join(' ') : '';
           const fontFace = bangla.test(`${series} ${labels}`) ? banglaFont : theme.bodyFont;
-          addBars(deck, slide, { items: item.items, series, box: item.box, theme: chart, fontFace, clean: Boolean(design) });
+          addBars(deck, slide, { items: item.items, series, box: item.box, theme: chart, fontFace, clean: Boolean(design), highlight: item.highlight });
           break;
         }
         default:
@@ -618,7 +620,7 @@ function fitCard(item, ruler, name) {
 }
 
 /** Puts a design style in charge of the theme's cards and type. What the user asked for by name still wins. */
-function applyDesign(theme, plain, asked = {}) {
+function applyDesign(theme, plain, asked = {}, bn = false) {
   const { surface, border } = asked?.colors ?? {};
   // Card colours the user gave hold on every light page.
   const given = (set) => ({ ...set, ...(surface ? { surface, fills: set.fills.map(() => surface), tints: set.tints.map(() => surface), words: set.strong.map((color) => legible(color, surface)) } : {}), ...(border ? { border } : {}) });
@@ -628,8 +630,12 @@ function applyDesign(theme, plain, asked = {}) {
   theme.border = asked?.cardBorder !== undefined ? theme.border : Boolean(border) || design.card === 'glass';
   theme.shadow = design.shadow;
   if (design.serif && !asked?.titleFont && !['Georgia', 'Cambria'].includes(theme.titleFont)) theme.titleFont = 'Georgia';
+  if (theme.titleFont === 'Times New Roman' && !asked?.titleFont) theme.titleFont = 'Georgia';
   // Georgia carries a title in its regular weight, and its stand-in here has no true bold.
-  if (theme.titleFont === 'Georgia') theme.design = { ...design, titleBold: false };
+  if (theme.titleFont === 'Georgia' && (!bn || design.serif)) theme.design = { ...design, titleBold: false };
+  // Georgia's figures rise and fall like letters, which looks uneven when they are large.
+  // Bangla titles are always Nikosh, so a serif chosen for Latin titles would stand alone in the numbers.
+  theme.numberFont = bn && !design.serif ? theme.bodyFont : theme.titleFont === 'Georgia' ? 'Cambria' : theme.titleFont;
 }
 
 /** Pages of a styled deck with their final ground: deep pages take turns between the two deep colours, and library drawings get a light page. */
@@ -706,8 +712,8 @@ async function main() {
   const theme = resolveTheme(families[outline.themeFamily], outline.style, palettes[look.palette]);
   if (look.note) theme.notes.unshift(look.note);
   if (asked !== undefined && asked !== outline.themeFamily) theme.notes.unshift(`themeFamily "${asked}" is not one of ${Object.keys(families).join(', ')}; used research-brief. The palette sets the look.`);
-  if (look.style && outline.pages !== 'plain') applyDesign(theme, dress(look.style, theme.colors, theme.custom), outline.style);
-  theme.accents = theme.design ? accentRamp({ ...theme.colors, ...theme.design.sets.light, accent: theme.design.accent }) : accentRamp(theme.colors);
+  if (look.style && outline.pages !== 'plain') applyDesign(theme, dress(look.style, theme.colors, theme.custom), outline.style, bn);
+  theme.accents = theme.design?.accents ?? accentRamp(theme.colors);
   if (outline.pages !== 'plain' && !theme.design) theme.light = lightGround(theme.colors, theme.custom && outline.style.colors?.surface ? theme.colors.surface : theme.colors.paper);
   const numbered = outline.pageNumbers !== false;
   const selected = pageNumber === undefined ? null : Number(pageNumber);

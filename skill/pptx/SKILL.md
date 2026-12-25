@@ -53,7 +53,7 @@ Give no positions, sizes or colours. A page of only `text` and `note` looks empt
 | `metrics` | `items`, 1–4, each `["94%", "What it measures"]` | figures; one alone is set very large |
 | `compare` | `left` and `right`, each `{"title", "points": [1–6]}` | before and after, two options |
 | `table` | `header`, `rows` (1–12) | rows and columns of facts |
-| `bars` | `series`, `items` of `{"label", "value"}`, 2–8 | comparing categories |
+| `bars` | `series`, `items` of `{"label", "value"}`, 2–8 | comparing categories, or years, which stand as columns |
 | `line` | `labels` (3–16), `series` of `{"name", "values"}`, 1–3 | a trend over time |
 | `infographic` | `kind`, `items` | a drawn diagram, see below |
 | `quote` | `text`, `by` | someone's words |
@@ -62,7 +62,7 @@ Give no positions, sizes or colours. A page of only `text` and `note` looks empt
 | `image` | `path`, `width`, `height` (pixels), `alt`, `url` | a verified photo |
 | `figure` | `about` | a drawing of the subject beside the other blocks, see below |
 
-An item is `["Heading", "Detail"]`, a plain sentence, or `{"label", "head", "detail"}`. Headings take 1–4 words and details up to about 25; write the detail the audience needs, not a fragment. `"highlight": 2` on `cards` or `metrics`, or `"left"`/`"right"` on `compare`, puts one item on a solid colour: use it for the item the slide is about. **Give each item of `cards` and `list` an `icon`:** `{"head":"Campus Wi-Fi","detail":"Sign in once at any campus","icon":"wifi"}`, one or two plain English words for a thing you could draw (`school`, `money`, `phone`, `rice`, `calendar`), in English even for a Bangla deck. Icons are drawn only when every item of the block has one that matches. If the build says the content does not fit, shorten it or move part of it to another slide.
+An item is `["Heading", "Detail"]`, a plain sentence, or `{"label", "head", "detail"}`. Headings take 1–4 words and details up to about 25; write the detail the audience needs, not a fragment. `"highlight": 2` on `cards` or `metrics`, or `"left"`/`"right"` on `compare`, makes one item the largest or puts it on a solid colour: use it for the item the slide is about. On `bars`, `"highlight": 4` colours the fourth bar; without it the largest is coloured, so give it whenever the title is about another one. **Give each item of `cards` and `list` an `icon`:** `{"head":"Campus Wi-Fi","detail":"Sign in once at any campus","icon":"wifi"}`, one or two plain English words for a thing you could draw (`school`, `money`, `phone`, `rice`, `calendar`), in English even for a Bangla deck. Icons are drawn only when every item of the block has an `icon` that matches. If the build says the content does not fit, shorten it or move part of it to another slide.
 
 **Infographics** are drawn diagrams from the skill's library, recoloured to the palette: `{"type":"infographic","kind":"cycle","items":[["Plan","Agree the questions"],["Collect","Record at the shed"],["Review","Check with the co-op"]]}`. Kinds: `process` (3–6 steps), `cycle` (3–6 stages that repeat), `timeline` (3–6 dates), `funnel` (4–5, widest first), `pyramid` (4–6, top first), `matrix` (4), `swot` (4, in S, W, O, T order), `list` (3–6). Details stay under about 12 words, and every item has one or none does. Use one where the content has that shape, on a `paper` page without columns. The first `steps` page and the first `timeline` page with nothing else but a `note` become a `process` or `timeline` design by themselves when one fits; when none does, they are drawn plainly.
 
@@ -80,7 +80,7 @@ An item is `["Heading", "Detail"]`, a plain sentence, or `{"label", "head", "det
 
 The artwork is abstract, or a drawing of the first slide's `subject`; `"figure": "engineers monitoring a network"` in the cover asks for a drawing.
 
-`subtitle` and `detail` are optional. compose.js sizes and places the text and draws the artwork beside it. Use it for the first slide, and for a closing slide that only says thank you or gives one contact line.
+`subtitle` and `detail` are optional: leave out a date, name or venue you were not given instead of writing `[Meeting date]`. compose.js sizes and places the text and draws the artwork beside it. Use it for the first slide, and for a closing slide that only says thank you or gives one contact line.
 
 ### Single-idea slides: placed elements
 
@@ -99,7 +99,7 @@ Only a slide built around one statement or photo uses `elements`, with a box for
 
 Text is set smaller when its box is a little too small. The build stops and names the element when text would have to be tiny, or hangs over the edge of a shape.
 
-A closing slide with more than one point, such as next steps or decisions, is a flow page, not hand-placed text.
+A closing slide with more than one point, such as next steps or decisions, is a flow page, not hand-placed text. End on what the audience should do or decide. Leave out a closing slide that only sends them to a website: the references already link it.
 
 Element types: `text`, `rect` (`color`), `card`, `rule` (`[x, y, width, 0]`), `image`, and the charts and tables above. Text roles: `hero` (88 pt), `display` (48), `title`, `subhead`, `body`, `label`, `metric`, `caption`; `align` is left, center or right. Colours: `dark`, `paper`, `ink`, `muted`, `primary`, `secondary`, `accent`, `rule`, `surface`, `border`, `white`. A page's `background` is `paper` or `dark`; flow pages take it too.
 
