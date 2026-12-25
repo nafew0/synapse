@@ -24,6 +24,7 @@ const { layoutCover } = require('./cover');
 const { chooseLook } = require('./look');
 const { ARROW_POINT, Ruler, dressPages, layoutPages, splitTitles, textsOf, withoutDesigns } = require('./flow');
 const { illustrate, onTopic } = require('./topics');
+const { cite, isReferences, readReferences, referencePages, referenceTexts, uncited, usesBangla } = require('./references');
 
 const WIDTH = 40 / 3;
 const HEIGHT = 7.5;
@@ -200,7 +201,11 @@ function renderPage(deck, slide, page, theme, base, frame) {
     const value = textValue(data.text);
     const style = data.size ? { ...roleStyles[role], fontSize: data.size } : roleStyles[role];
     const face = titleRoles.has(role) || data.face === 'title' ? theme.titleFont : theme.bodyFont;
-    slide.addText(value, {
+    const address = data.address && {
+      text: textValue(data.address.text),
+      options: { hyperlink: { url: data.address.url }, fontSize: data.address.size, color: readableColor('primary', role, box) },
+    };
+    slide.addText(address ? [{ text: value, options: { breakLine: true } }, address] : value, {
       ...box, ...runStyle(style, face, value),
       color: readableColor(data.color, role, box),
       align: data.align ?? 'left', margin: 0, valign: data.valign ?? 'mid',
@@ -454,13 +459,27 @@ async function writeWithTheme(deck, output, theme) {
   fs.writeFileSync(output, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
 }
 
+/** Runs one of the scripts that finish the written deck, with its instructions in a file beside it. */
+function finish(script, output, instructions) {
+  const list = `${output}.${script}.json`;
+  fs.writeFileSync(list, JSON.stringify(instructions));
+  const result = spawnSync('python3', [path.join(__dirname, script), output, list], { encoding: 'utf8' });
+  fs.rmSync(list, { force: true });
+  return result;
+}
+
+/** Links the citation numbers to the References slides; returns the notes to show. */
+function linkCitations(output, listed) {
+  if (!Object.keys(listed).length) return [];
+  const result = finish('references.py', output, listed);
+  if (result.status !== 0) throw new Error(`The citations could not be linked: ${(result.stdout + result.stderr).trim().slice(-300)}`);
+  return result.stdout.split('\n').filter(Boolean);
+}
+
 /** Hands the pages' infographics to infographic.py; returns why any could not be placed, else null. */
 function placeInfographics(output, placements) {
   if (!placements.length) return null;
-  const list = `${output}.infographics.json`;
-  fs.writeFileSync(list, JSON.stringify(placements));
-  const result = spawnSync('python3', [path.join(__dirname, 'infographic.py'), output, list], { encoding: 'utf8' });
-  fs.rmSync(list, { force: true });
+  const result = finish('infographic.py', output, placements);
   if (result.status === 0) return null;
   fs.rmSync(output, { force: true });
   return (result.stdout + result.stderr).trim() || 'Infographics could not be placed.';
@@ -528,13 +547,13 @@ function fitCard(item, ruler, name) {
 function readPages(outline, base, selected) {
   return outline.slides.flatMap((entry, index) => {
     const number = index + 1;
-    if (selected !== null && number !== selected) return [];
+    if ((selected !== null && number !== selected) || entry.dropped) return [];
     const file = `pages/${String(number).padStart(2, '0')}.json`;
     try {
       if (typeof entry.title !== 'string' || !entry.title.trim()) throw new Error('The outline entry needs a "title".');
       textValue(entry.title);
       const page = readJson(path.join(base, file));
-      if (page.title !== entry.title) throw new Error('Title differs from the outline.');
+      if (uncited(page.title) !== uncited(entry.title)) throw new Error('Title differs from the outline.');
       if (isFlow(page) && page.elements) throw new Error('Give the page either flow or elements, not both.');
       // A closing page given both: its content matters more than the artwork.
       if (page.cover && (isFlow(page) || page.elements)) {
@@ -559,6 +578,10 @@ async function main() {
   const asked = outline.themeFamily;
   outline.themeFamily = Object.hasOwn(families, asked ?? '') ? asked : 'research-brief';
   if (!Array.isArray(outline.slides) || !outline.slides.length) throw new Error('Outline needs at least one slide.');
+  const given = readReferences(outline.references);
+  const bn = usesBangla(String(outline.slides[0].title));
+  const own = outline.slides.filter((entry, i) => i > 0 && isReferences(entry.title));
+  own.forEach((entry) => { entry.dropped = true; });
   const look = chooseLook(outline, base);
   const theme = resolveTheme(families[outline.themeFamily], outline.style, palettes[look.palette]);
   if (look.note) theme.notes.unshift(look.note);
@@ -570,18 +593,29 @@ async function main() {
     throw new Error('Use a page number in the outline.');
   }
 
+  if (selected !== null && outline.slides[selected - 1].dropped) throw new Error('compose.js makes the References slide itself: build the whole deck to see it.');
+
   const pages = readPages(outline, base, selected);
+  const cited = cite(pages, given, { complete: selected === null, bn });
+  cited.pages.forEach((page, i) => { pages[i].page = page; });
+  outline.slides[0].title = uncited(outline.slides[0].title);
+  if (own.length && selected === null) {
+    if (!cited.references.length) throw new Error(`Page ${outline.slides.indexOf(own[0]) + 1}: compose.js makes the References slide itself. Take this page out, list the sources in the outline's "references", and cite each one on the slides as [@id].`);
+    theme.notes.push(`compose.js made the References slide from "references"; page ${outline.slides.indexOf(own[0]) + 1} of the outline was left out.`);
+  }
   const seed = `${outline.slides[0].title}:${look.palette}:${look.cover}`;
   const illustrated = illustrate(pages, outline.slides[0].title, seed, outline.figures !== false && selected === null);
   illustrated.pages.forEach((page, i) => { pages[i].page = page; });
   theme.notes.push(...illustrated.notes);
   if (outline.designs !== false) dressPages(pages.map(({ page }) => page), hasDesign).forEach((page, i) => { pages[i].page = page; });
   const ruler = new Ruler(theme);
-  ruler.load(pages.flatMap(({ page }) => [...textsOf(page), ...splitTitles(page.title), 'X']));
+  ruler.load([...pages.flatMap(({ page }) => [...textsOf(page), ...splitTitles(page.title), 'X']), ...referenceTexts(cited.references)]);
+  const sources = selected === null ? referencePages(cited.references, ruler, bn) : [];
 
   // A design that turns out not to fit its text is drawn natively on a second pass.
   const native = new Set();
   let splits = [];
+  let links = [];
   let problems = await buildDeck();
   if (problems) {
     const failed = [...problems.matchAll(/^Page (\d+):/gm)].map((match) => pages.find(({ number }) => number === Number(match[1])));
@@ -610,7 +644,7 @@ async function main() {
         for (const { page: part, layout } of slides) {
           slideIndex += 1;
           previous = layout?.names ?? [];
-          const last = number === outline.slides.length && part === slides.at(-1).page;
+          const last = number === pages.at(-1).number && part === slides.at(-1).page;
           const shown = selected === null ? slideIndex : number;
           renderPage(deck, deck.addSlide(), layout ? { ...part, background: layout.background ?? part.background, heading: layout.heading, elements: layout.elements } : part, theme, base, {
             pageNumber: numbered && shown > 1 && !last ? shown : null,
@@ -621,13 +655,22 @@ async function main() {
         throw new Error(`Page ${number} (${file}): ${error.message}`, { cause: error });
       }
     }
+    const listed = {};
+    for (const { page, numbers } of sources) {
+      slideIndex += 1;
+      numbers.forEach((n) => { listed[n] = { slide: slideIndex, title: cited.references[n - 1].title }; });
+      renderPage(deck, deck.addSlide(), page, theme, base, { pageNumber: numbered ? slideIndex : null, placements, slideIndex, number: slideIndex, seed, subject: '' });
+    }
     await writeWithTheme(deck, output, theme);
-    return placeInfographics(output, placements);
+    const unplaced = placeInfographics(output, placements);
+    if (!unplaced) links = linkCitations(output, listed);
+    return unplaced;
   }
 
   const summary = `${outline.themeFamily}, palette ${look.palette} (${look.how})${theme.custom ? ' with the deck\'s own style' : ''}`;
-  console.log(`Composed ${pages.length + splits.length} slide(s) with ${summary}.`);
-  [...theme.notes, ...splits].forEach((note) => console.log(`note: ${note}`));
+  const counted = cited.references.length;
+  console.log(`Composed ${pages.length + splits.length + sources.length} slide(s) with ${summary}.${sources.length ? ` ${counted} reference${counted > 1 ? 's' : ''} cited and listed on the last slide${sources.length > 1 ? 's' : ''}.` : ''}`);
+  [...theme.notes, ...splits, ...links].forEach((note) => console.log(`note: ${note}`));
 }
 
 main().catch((error) => {

@@ -12,7 +12,9 @@ license: Proprietary. LICENSE.txt has complete terms
 ## Compose and review new overview decks
 
 1. Research the brief. For a short prompt, infer the audience and use roughly 6–9 slides. Give each slide one purpose and a focal element. Example `qa/outline.json`:
-   `{"slides":[{"title":"A national campus network","purpose":"Introduce the network","focus":"The institutions it connects","subject":"engineers monitoring a campus network"},{"title":"Every campus gets the same speed","purpose":"Show the benefit","focus":"One standard link","subject":"students using laptops in a library"}]}`
+   `{"slides":[{"title":"A national campus network","purpose":"Introduce the network","focus":"The institutions it connects","subject":"engineers monitoring a campus network"},{"title":"Every campus gets the same speed","purpose":"Show the benefit","focus":"One standard link","subject":"students using laptops in a library"}],"references":[{"id":"annual","title":"Annual report 2025","publisher":"Campus Network Office","date":"2025","url":"https://example.org/annual-report-2025"},{"id":"survey","title":"Student internet survey","publisher":"Planning Unit","date":"March 2026","url":"https://example.org/survey"}]}`
+
+   **List every source once in `references`, and cite it where it is used:** put `[@annual]` in the page text right after each figure, quote or claim that comes from it, `[@annual; @survey]` for two. compose.js numbers the citations, turns each into a small link, and adds the References slide at the end, so never write that slide, the numbers or a list of links yourself. This covers web pages, the user's files (no `url`) and photos. Copy the title, publisher and publication date from the source; when it gives no publisher or date, leave that field out. The build stops when a slide cites a source that is not listed, or a listed source is cited nowhere. Leave `references` out only when the deck uses nothing but what the user wrote in the request. When the user asks for an exact number of slides, count the References slide as one of them and say so.
 
    **Give every slide a `subject`:** two to eight plain English words for what a photo on it would show, in English even for a Bangla deck. Name the people, the place and what they do ("farmers harvesting rice", "doctor vaccinating a child"), not an idea ("innovation", "next steps"). compose.js has 228 drawings of people at work, recoloured to the palette, and puts a matching one beside the text on the slides that have room. `"figures": false` in the outline turns them off when the user wants no pictures.
 
@@ -29,11 +31,9 @@ license: Proprietary. LICENSE.txt has complete terms
 {
   "title": "Three staff run the whole service",
   "flow": [
-    {"type": "cards", "items": [["Lead", "Runs the service and meets departments"], ["Curator", "Checks and describes datasets"], ["Engineer", "Keeps storage running"]]},
-    {"type": "note", "text": "All three sit on the second floor of the library."}
-  ],
-  "source": "Source: service plan, 2026",
-  "urls": ["https://example.org/plan"]
+    {"type": "cards", "items": [["Lead", "Runs the service and meets departments [@annual]"], ["Curator", "Checks and describes datasets [@annual]"], ["Engineer", "Keeps storage running [@annual]"]]},
+    {"type": "note", "text": "Two in three students asked for longer opening hours [@survey]."}
+  ]
 }
 ```
 
@@ -63,7 +63,7 @@ An item is `["Heading", "Detail"]`, a plain sentence, or `{"label", "head", "det
 
 **Figures** come from each slide's `subject` by themselves, so most decks need no `figure` block. Add `{"type":"figure","about":"farmers harvesting rice"}` to the `flow` of a `paper` page when a certain slide must have one: it takes half the slide, beside one to three short blocks, so not with a chart, a table or an infographic. The library covers agriculture, education, online learning, libraries, science, health, energy and environment, construction, transport, AI, security, meetings, offices and remote work. A deck never repeats a figure. When nothing matches, or the text needs the room, the page is built without it and a `note:` says so: leave it at that, or describe it once more in other words.
 
-`series` is shown above a chart, so put what it measures, the units and the period there ("Mean time to restore, hours, 2026"). Speaker notes go in `notes`, full source URLs in `urls`. Drop optional claims you cannot verify. Page numbers are added to every slide but the first and last; `"pageNumbers": false` in the outline drops them.
+`series` is shown above a chart, so put what it measures, the units and the period there ("Mean time to restore, hours, 2026"). Cite a chart's source at the end of its `series`, a table's in the cell or a `note`, and never in a slide title. Speaker notes go in `notes`; the cited URLs are added to them. `source` is for a short line at the foot of a slide that is not a citation, such as "Illustrative figures". Drop optional claims you cannot verify. Page numbers are added to every slide but the first and last; `"pageNumbers": false` in the outline drops them.
 
 **Bangla decks** work the same way: write the text in Bangla and compose.js sets it in Nikosh, 10% larger. Do not choose a Bangla font.
 

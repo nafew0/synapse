@@ -409,7 +409,7 @@ class Measure:
             bare, word_width = (self.text_width_emu(text, font, real) for text in (word, word + " "))
             if bare * SAFETY > width:
                 return 10_000
-            if current and (current + bare) * SAFETY > width:
+            if current and max((current + bare) * SAFETY, current + word_width) > width:
                 count, current = count + 1, word_width
             else:
                 current += word_width

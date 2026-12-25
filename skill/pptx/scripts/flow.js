@@ -32,6 +32,7 @@ const bangla = /[\u0980-\u09FF]/;
 const banglaFont = 'Nikosh';
 const banglaScale = 1.1;
 const numeric = /^[\s৳$€£+\-−~≈]*[\d\u09E6-\u09EF][\d\u09E6-\u09EF.,\s]*(%|[a-zA-Z\u0980-\u09FF/.]{0,9})$/;
+const citation = /\[[\d\u09E6-\u09EF]{1,3}(?:,[\d\u09E6-\u09EF]{1,3})*\]/g;
 const link = /@|https?:|www\.|\.[a-z]{2,}\//i;
 
 const clamp = (value, low, high) => Math.round(Math.min(high, Math.max(low, value)));
@@ -339,8 +340,8 @@ const blocks = {
     ], { max: h + by })];
   },
 
-  bars: (block, _ruler, _width, t) => [captioned(block, block.series, 0.55 * (block.items?.length ?? 2) + 0.6, 2.4, t)],
-  line: (block, _ruler, _width, t) => [captioned(block, block.series?.length === 1 ? block.series[0].name : null, 3, 3, t)],
+  bars: (block, ruler, width, t) => [captioned(ruler, width, block, block.series, 0.55 * (block.items?.length ?? 2) + 0.6, 2.4, t)],
+  line: (block, ruler, width, t) => [captioned(ruler, width, block, block.series?.length === 1 ? block.series[0].name : null, 3, 3, t)],
   image: (block) => [stretchy(block, 2, 2)],
   figure: (block) => [stretchy(block, 2.4, 2.4)],
   infographic: (block, _ruler, width) => {
@@ -355,13 +356,14 @@ function stretchy(block, wanted, least) {
 }
 
 /** A chart under a line naming what it measures, which the chart itself does not show. */
-function captioned(block, caption, wanted, least, t) {
+function captioned(ruler, width, block, caption, wanted, least, t) {
   const chart = stretchy(block, wanted, least);
   if (typeof caption !== 'string') return chart;
   const size = sizesAt(t).label + 1;
-  const line = 0.36;
+  const words = `${caption}${block.cites ?? ''}`;
+  const line = ruler.height(words, width, size, 'strong') + 0.1;
   return option(block.type, chart.h + line, (x, y, w, h) => [
-    { type: 'text', role: 'label', text: caption, size, color: 'muted', valign: 'top', box: [x, y, w, line] },
+    { type: 'text', role: 'label', text: words, size, color: 'muted', valign: 'top', box: [x, y, w, line] },
     ...chart.draw(x, y + line, w, h - line),
   ], { max: chart.max });
 }
@@ -493,7 +495,7 @@ function dataTable(ruler, header, rows, width, t) {
     const cells = rows.map((row) => row[c]);
     const longest = Math.max(ruler.width(head, size, 'strong'), ...cells.map((cell) => ruler.width(cell, size, 'body')));
     const word = Math.max(...[head, ...cells].flatMap((cell) => cell.split(/\s+/).map((part) => part && ruler.width(part, size, 'strong')).filter(Boolean)));
-    return { least: word + 2 * margin, want: longest + 2 * margin + 0.1, right: c > 0 && cells.every((cell) => numeric.test(cell)) };
+    return { least: word + 2 * margin, want: longest + 2 * margin + 0.1, right: c > 0 && cells.every((cell) => numeric.test(cell.replace(citation, ''))) };
   });
   const least = sum(columns.map((column) => column.least));
   const want = sum(columns.map((column) => column.want));

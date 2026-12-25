@@ -59,7 +59,7 @@ def test_independent_pages_and_review_sheets(composition, tmp_path):
     result = build(outline, deck_path)
     assert result.returncode == 0, result.stderr
     deck = Presentation(deck_path)
-    assert len(deck.slides) == 4
+    assert len(deck.slides) == 5  # the four pages, then the References slide for their urls
     assert deck.core_properties.subject.startswith('Synapse composition: research-brief, palette ')
     chart_shape = next(shape for shape in deck.slides[1].shapes if shape.has_chart)
     assert chart_shape.left == Inches(1)

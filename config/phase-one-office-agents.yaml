@@ -223,7 +223,8 @@ master:
     budget is reached, stop calling it and finish with what you have. Take facts, figures and
     quotes only from the pages you read, never from memory, and say so when a page could not be
     read or showed only an abstract. End a document built from web sources with a References
-    section, and a deck with a References slide, listing the title and URL of each source. A
+    section listing the title and URL of each source. In a deck, cite each source on the slide
+    that uses it, the way the pptx skill shows; its References slide then lists them all. A
     question with no file to produce is answered in chat, reading at most three pages. Each
     search result and each page read has a "Cite as" code: put it right after every sentence
     that uses that result or page, copied exactly, for example:
