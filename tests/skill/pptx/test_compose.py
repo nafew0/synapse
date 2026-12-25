@@ -1,5 +1,6 @@
 """Checks for per-page composition and review."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -30,7 +31,7 @@ def composition(tmp_path):
     names = ['Network overview', 'Traffic comparison', 'Three ways to connect', 'Contact']
     outline = tmp_path / 'outline.json'
     write(outline, {
-        'themeFamily': 'research-brief',
+        'themeFamily': 'research-brief', 'design': os.environ['PPTX_TEST_DESIGN'],
         'slides': [{'title': name, 'purpose': 'Inform readers', 'focus': name} for name in names],
     })
     for i, name in enumerate(names, 1):

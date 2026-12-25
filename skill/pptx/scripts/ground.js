@@ -1,7 +1,7 @@
 /**
  * What lies behind the content: the tinted ground of a light page, a small echo of the cover's
  * artwork in the corner or along the foot of every page, and which pages take the dark ground.
- * The echo keeps clear of text and pictures set straight on the page. Cards may cover part of it.
+ * The echo keeps clear of text and pictures set straight on the page. Cards may cover part of it, unless they are see-through.
  */
 const { contrast, mix } = require('./colors');
 const { clip } = require('./cover');
@@ -100,7 +100,8 @@ function echoTones({ primary, accent, white, page, dark }, onDark) {
 }
 
 /** What a page's echo must not touch: text on the page itself, pictures and charts. Boxes are [x, y, w, h]. */
-function occupied(page, ruler) {
+function occupied(page, ruler, seeThrough) {
+  const cards = page.elements.filter(({ type }) => type === 'card').map(({ box }) => box);
   const covers = page.elements.filter(({ type }) => ['card', 'rect', 'table'].includes(type)).map(({ box }) => box);
   const covered = ([x, y, w, h]) => covers.some(([cx, cy, cw, ch]) => x >= cx - 0.01 && y >= cy - 0.01 && x + w <= cx + cw + 0.01 && y + h <= cy + ch + 0.01);
   const extent = ({ box: [x, y, w, h], text, size, align }, style) => {
@@ -111,13 +112,13 @@ function occupied(page, ruler) {
     if (['figure', 'infographic', 'image', 'bars', 'line', 'dot', 'arrow'].includes(item.type)) return [item.box];
     return item.type === 'text' ? [extent(item, item.role === 'label' ? 'strong' : item.face === 'title' ? 'title' : 'body')] : [];
   });
-  return [extent({ size: 34, ...page.heading, text: page.title }, 'title'), ...parts.filter((box) => !covered(box))];
+  return [extent({ size: 34, ...page.heading, text: page.title }, 'title'), ...(seeThrough ? cards : []), ...parts.filter((box) => !covered(box))];
 }
 
 const touches = (polygon, [x, y, w, h]) => clip(polygon, [x - CLEARANCE, y - CLEARANCE, x + w + CLEARANCE, y + h + CLEARANCE]).length > 2;
 
 /** The echo for a page as [{ tone, polygons }], one entry per tone; empty when there is no room. */
-function echo(cover, page, ruler) {
+function echo(cover, page, ruler, { seeThrough = false, least = 0 } = {}) {
   const name = cover.split('-')[0];
   const place = (shapes) => {
     const tones = new Map();
@@ -128,9 +129,9 @@ function echo(cover, page, ruler) {
     return [...tones].map(([tone, polygons]) => ({ tone, polygons }));
   };
   if (feet[name]) return page.elements.some(({ box }) => box && box[1] + box[3] > FOOT) ? [] : place(feet[name]());
-  const taken = occupied(page, ruler);
+  const taken = occupied(page, ruler, seeThrough);
   const unit = corners[name]();
-  for (const size of ECHO_SIZES) {
+  for (const size of least ? ECHO_SIZES.filter((one) => one >= least) : ECHO_SIZES) {
     const shapes = unit.map(([polygon, tone]) => [polygon.map(([x, y]) => [WIDTH + x * size, y * size]), tone]);
     if (!shapes.some(([polygon]) => taken.some((box) => touches(polygon, box)))) return place(shapes);
   }
@@ -166,4 +167,19 @@ function varyGrounds(pages, coverIsDark) {
   return pages.map((page, i) => (chosen.has(i) ? { ...page, background: 'dark' } : page));
 }
 
-module.exports = { echo, echoTones, lightGround, varyGrounds };
+/** Blocks that sit well beside a title panel, with the most items each may have there. */
+const BESIDE = { cards: 6, list: 5, steps: 5, metrics: 4, bars: 8, timeline: 5, line: 16, quote: 1, compare: 1 };
+
+/** Gives about half the ordinary pages a colour panel with the title on it, never two in a row. */
+function frameSides(pages) {
+  let last = false;
+  return pages.map((page) => {
+    const main = page.flow?.filter(({ type }) => !['note', 'text'].includes(type)) ?? [];
+    const suits = !page.cover && !page.columns && !page.elements && (page.background ?? 'paper') === 'paper' && main.length === 1 && page.flow.length <= 2 &&
+      Object.hasOwn(BESIDE, main[0].type) && (main[0].items?.length ?? 1) <= BESIDE[main[0].type];
+    last = suits && !last;
+    return last ? { ...page, frame: 'side' } : page;
+  });
+}
+
+module.exports = { corners, echo, echoTones, feet, frameSides, lightGround, varyGrounds };

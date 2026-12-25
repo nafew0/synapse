@@ -1,5 +1,6 @@
 """Checks for in-text citations and the References slides they link to."""
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -30,7 +31,7 @@ def build(folder, pages, references=SOURCES, only=None, **outline):
     outline = {'palette': 'harbour', 'figures': False, 'slides': [{'title': title} for title in titles], **outline}
     if references is not None:
         outline['references'] = references
-    (folder / 'outline.json').write_text(json.dumps(outline))
+    (folder / 'outline.json').write_text(json.dumps({'design': os.environ['PPTX_TEST_DESIGN'], **outline}))
     for i, page in enumerate(pages, 1):
         (folder / 'pages' / f'{i:02}.json').write_text(json.dumps(page))
     command = ['node', str(SCRIPTS / 'compose.js'), str(folder / 'outline.json'), str(folder / 'deck.pptx'), *([str(only)] if only else [])]

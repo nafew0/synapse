@@ -1,5 +1,6 @@
 """Checks for the tinted ground, the artwork echo and the full-colour pages."""
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -33,7 +34,7 @@ def build(folder, pages, cover='rings-light', palette='harbour', extra=None):
     pages = [{'title': f'Slide {i}', **page} for i, page in enumerate(pages, 1)]
     titles = [page['title'] for page in pages]
     (folder / 'look.json').write_text(json.dumps([{'titles': titles, 'palette': palette, 'cover': cover}]))
-    (folder / 'outline.json').write_text(json.dumps({'figures': False, 'designs': False, 'slides': [{'title': title} for title in titles], **(extra or {})}))
+    (folder / 'outline.json').write_text(json.dumps({'design': os.environ['PPTX_TEST_DESIGN'], 'figures': False, 'designs': False, 'slides': [{'title': title} for title in titles], **(extra or {})}))
     for i, page in enumerate(pages, 1):
         (folder / 'pages' / f'{i:02}.json').write_text(json.dumps(page))
     result = subprocess.run(['node', str(SCRIPTS / 'compose.js'), str(folder / 'outline.json'), str(folder / 'deck.pptx')], capture_output=True, text=True)

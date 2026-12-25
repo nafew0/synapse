@@ -191,4 +191,4 @@ function onTopic(designs, text) {
   return designs.filter(({ about }) => about && [...stemsOf(about)].some((one) => stems.has(one))).map(({ id }) => id);
 }
 
-module.exports = { chooseFigure, figures, illustrate, onTopic };
+module.exports = { chooseFigure, figures, illustrate, onTopic, stemsOf };

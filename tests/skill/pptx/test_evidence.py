@@ -27,7 +27,7 @@ def build(folder, page, references=(SURVEY,), **fields):
     closing = {'title': 'Next', 'notes': NOTES, 'flow': [{'type': 'list', 'items': [['Open longer', 'Extend evening hours during examinations [@survey]' if references else 'Extend evening hours during examinations'], ['Ask again', 'Repeat the count next autumn']]}]}
     pages = [{'title': 'Cover', 'cover': {}}, page, closing]
     outline = {'palette': 'harbour', 'figures': False, 'slides': [{'title': one['title']} for one in pages], 'references': list(references)}
-    (folder / 'outline.json').write_text(json.dumps(outline))
+    (folder / 'outline.json').write_text(json.dumps({'design': os.environ['PPTX_TEST_DESIGN'], **outline}))
     for i, one in enumerate(pages, 1):
         (folder / 'pages' / f'{i:02}.json').write_text(json.dumps(one))
     command = ['node', str(SCRIPTS / 'compose.js'), str(folder / 'outline.json'), str(folder / 'deck.pptx')]
