@@ -13,6 +13,9 @@ const NOISE = ('a an and are as at be being beside between by for from has have 
 /** Settings and props. They steer the choice, but are no reason for a figure by themselves: a village is no picture of a flood. */
 const SETTINGS = 'village rural city urban town country national local community digital river desk table screen laptop computer phone read write plan';
 
+/** Things that make a picture about themselves: a robot at a dashboard is no picture of network engineers. Shown only when the words name them. */
+const TELLING = 'robot robotic ai dna drone guard brain chip astronaut plane soldier virus';
+
 /** Words people use for a subject, and the words the library files it under. */
 const SYNONYMS = {
   phishing: 'cyber security email', cybersecurity: 'cyber security', hacking: 'cyber security', password: 'login security', hacker: 'cyber security', firewall: 'cyber security network',
@@ -38,6 +41,7 @@ const wordsOf = (text) => String(text ?? '').toLowerCase().match(/[a-z]+/g) ?? [
 const noise = new Set(NOISE.map(stem));
 const stemsOf = (text) => new Set(wordsOf(text).filter((word) => word.length > 1).map(stem).filter((one) => !noise.has(one)));
 const settings = stemsOf(SETTINGS);
+const telling = stemsOf(TELLING);
 const synonyms = new Map(Object.entries(SYNONYMS).map(([word, others]) => [stem(word), stemsOf(others)]));
 
 const SYNONYM = 0.35;
@@ -56,7 +60,7 @@ function covered({ own, shared }, asked) {
   return asked.length > 0 && asked.filter((one) => shows(one) || [...(synonyms.get(one) ?? [])].some(shows)).length / asked.length;
 }
 
-const library = figures.map((figure) => ({ figure, own: new Set([...stemsOf(figure.title), ...stemsOf(figure.words)]), shared: stemsOf(figure.shared) }));
+const library = figures.map((figure) => ({ figure, titled: [...stemsOf(figure.title)], own: new Set([...stemsOf(figure.title), ...stemsOf(figure.words)]), shared: stemsOf(figure.shared) }));
 const uses = library.reduce((counts, { own, shared }) => {
   for (const one of new Set([...own, ...shared])) counts.set(one, (counts.get(one) ?? 0) + 1);
   return counts;
@@ -91,11 +95,12 @@ function rank(about, hint, state, least = COVER) {
   const wanted = meaning(about);
   const asked = [...stemsOf(about)].filter((one) => !settings.has(one));
   const near = meaning(hint);
+  const beside = ({ titled }) => titled.some((one) => telling.has(one) && !wanted.has(one) && !near.has(one));
   // English names who or what comes first: farmers with a phone is a picture of farmers.
   if (asked.length) for (const one of [asked[0], ...(synonyms.get(asked[0]) ?? [])]) wanted.set(one, FIRST * wanted.get(one));
   return library.filter(({ figure }) => !state.used.has(figure.id)).flatMap((entry) => {
     const { points, found } = score(entry, wanted);
-    if (found < ENOUGH || covered(entry, asked) < least) return [];
+    if (found < ENOUGH || covered(entry, asked) < least || beside(entry)) return [];
     const total = (points + HINT * score(entry, near).points) * (state.style && state.style !== entry.figure.style ? OTHER_STYLE : 1);
     return [{ figure: entry.figure, total }];
   }).sort((a, b) => b.total - a.total);

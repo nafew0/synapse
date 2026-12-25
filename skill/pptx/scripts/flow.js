@@ -13,6 +13,8 @@ const styledBlocks = require('./styled');
 
 const PAGE = { x: 0.65, w: 12.03, bottom: 6.8 };
 const HEADING = { x: 0.65, y: 0.45, w: 12.03, h: 1.2 };
+/** A designed page gives its title two lines at a larger size. */
+const DESIGNED_TITLE = 1.36;
 const TITLE_SIZES = [34, 32, 30, 28, 26, 24];
 const GAP = 0.32;
 const GUTTER = 0.28;
@@ -22,6 +24,7 @@ const SCALES = [1.4, 1.3, 1.2, 1.1, 1, 0.93, 0.86, 0.8];
 const POINT = 1 / 72;
 /** A figure gives way when the text beside it would have to be set smaller than this. */
 const WITH_FIGURE = 0.86;
+const WITH_LARGE_FIGURE = 0.93;
 /** Depth in inches of the point on a step arrow. */
 const ARROW_POINT = 0.2;
 const PARAGRAPH_GAP = 6 * POINT;
@@ -53,7 +56,7 @@ class Ruler {
   constructor(theme) {
     this.design = theme.design ?? null;
     this.icons = new Map();
-    this.fonts = { title: [theme.titleFont, theme.design?.titleBold ?? true], strong: [theme.bodyFont, true], body: [theme.bodyFont, false] };
+    this.fonts = { title: [theme.titleFont, theme.design?.titleBold ?? true], number: [theme.numberFont ?? theme.titleFont, theme.design?.titleBold ?? true], strong: [theme.bodyFont, true], body: [theme.bodyFont, false] };
     this.faces = new Map();
   }
 
@@ -66,7 +69,8 @@ class Ruler {
 
   face(text, style) {
     const [name, bold] = this.fonts[style];
-    return bangla.test(text) ? `${banglaFont}|${bold}` : `${name}|${bold}`;
+    // Nikosh is a light face: a Bangla title is bold even where a serif one is not.
+    return bangla.test(text) ? `${banglaFont}|${bold || ['title', 'number'].includes(style)}` : `${name}|${bold}`;
   }
 
   load(texts) {
@@ -429,6 +433,8 @@ function dateLine(ruler, items, width, t) {
   const headH = Math.max(...heads);
   const detailH = Math.max(...items.map((item) => (item.detail ? ruler.height(item.detail, w, sizes.detail, 'body') : 0)));
   const natural = dateH + 0.66 + headH + detailH;
+  // Dates that wrap, or text in thin columns, read better as rows down the page.
+  const thin = ruler.design && (w < 2.1 || items.some((item) => ruler.lines(item.label, w, sizes.heading, 'strong')?.length > 1));
   return option('timeline-line', natural, (x, y, _w, h) => {
     const extra = (h - natural) / 2;
     const lineY = y + dateH + 0.33 + extra;
@@ -445,7 +451,7 @@ function dateLine(ruler, items, width, t) {
         ];
       }),
     ];
-  }, { pref: 0.02, max: natural * 1.35 });
+  }, { pref: thin ? -0.45 : 0.02, max: natural * (ruler.design ? 1.15 : 1.35) });
 }
 
 /** The largest size, up to `limit`, at which every value stays on one line. */
@@ -581,7 +587,7 @@ function readColumns(page) {
   return page.columns;
 }
 
-const styled = styledBlocks({ GUTTER, PARAGRAPH_GAP, blocks, clamp, fail, numeral, option, readItems, sizesAt, spread, UNIT, valueSize });
+const styled = styledBlocks({ GUTTER, PARAGRAPH_GAP, blocks, clamp, fail, numeral, option, readItems, sizesAt, spread, UNIT });
 const arrangements = (block, ruler, width, t) => ((ruler.design && !ruler.dense && styled[block.type]) || blocks[block.type])(block, ruler, width, t);
 
 /** Every way to pick one arrangement per block. */
@@ -631,20 +637,29 @@ function titleFit(title, ruler, width, sizes, most) {
   return size ? { size, h: ruler.height(title, width, size, 'title') } : null;
 }
 
-const titleSizes = (ruler, most) => (ruler.design ? [most, 38, 36, ...TITLE_SIZES] : TITLE_SIZES).filter((size) => size <= most);
+/** The narrowest box that keeps the title's number of lines, so that its last line is not a lone word. */
+function balanced(title, ruler, width, size) {
+  const count = ruler.lines(title, width, size, 'title')?.length ?? 1;
+  if (!ruler.design || count < 2) return width;
+  let best = width;
+  for (let w = width - 0.15; w > width * 0.5 && ruler.lines(title, w, size, 'title')?.length === count; w -= 0.15) best = w;
+  return Math.min(width, best + 0.1);
+}
+
+const titleSizes = (ruler, most) => (ruler.design ? [most, 40, 38, 36, ...TITLE_SIZES] : TITLE_SIZES).filter((size) => size <= most);
 
 /** One title size for the pages of a styled deck: the largest that at least three in four of them fit at. */
 function sharedTitleSize(titles, ruler) {
-  const fits = titles.map((title) => titleFit(title, ruler, HEADING.w, titleSizes(ruler, 40), HEADING.h)?.size ?? 24).sort((a, b) => b - a);
+  const fits = titles.map((title) => titleFit(title, ruler, HEADING.w, titleSizes(ruler, 40), DESIGNED_TITLE)?.size ?? 24).sort((a, b) => b - a);
   return fits.length ? Math.max(28, fits[Math.floor((fits.length - 1) * 0.75)]) : 40;
 }
 
 /** The page's heading, anchored to the top at the largest size that fits two lines, and where content goes. */
 function topFrame(page, ruler) {
-  const fit = titleFit(page.title, ruler, HEADING.w, titleSizes(ruler, ruler.titleSize ?? 34), HEADING.h);
+  const fit = titleFit(page.title, ruler, HEADING.w, titleSizes(ruler, ruler.titleSize ?? 34), ruler.design ? DESIGNED_TITLE : HEADING.h);
   if (!fit) fail('The title is longer than two lines: shorten it.');
   const top = HEADING.y + fit.h + 0.35;
-  return { heading: { box: [HEADING.x, HEADING.y, HEADING.w, fit.h], role: 'title', size: fit.size, valign: 'top' }, page, area: { x: PAGE.x, w: PAGE.w, top, bottom: PAGE.bottom }, extra: [] };
+  return { heading: { box: [HEADING.x, HEADING.y, balanced(page.title, ruler, HEADING.w, fit.size), fit.h], role: 'title', size: fit.size, valign: 'top' }, page, area: { x: PAGE.x, w: PAGE.w, top, bottom: PAGE.bottom }, extra: [] };
 }
 
 const SIDE = { panel: 4.35, x: 4.95, w: 7.73, top: 0.7, bottom: 6.8, text: { x: 0.6, y: 0.75, w: 3.35, bottom: 6.7 } };
@@ -652,7 +667,7 @@ const SIDE = { panel: 4.35, x: 4.95, w: 7.73, top: 0.7, bottom: 6.8, text: { x: 
 /** A colour panel down the left with the title on it, and a closing note under the title when there is room. */
 function sideFrame(page, ruler) {
   const { x, y, w, bottom } = SIDE.text;
-  const fit = titleFit(page.title, ruler, w, [36, 34, 32, 30, 28, 26, 24], 3.7);
+  const fit = titleFit(page.title, ruler, w, [38, 36, 34, 32, 30, 28, 26, 24], 3.9);
   if (!fit) return null;
   const heading = { box: [x, y, w, fit.h], role: 'title', size: fit.size, valign: 'top' };
   const last = page.flow.at(-1);
@@ -670,21 +685,21 @@ function sideFrame(page, ruler) {
   return { heading, page: shown, area: { x: SIDE.x, w: SIDE.w, top: SIDE.top, bottom: SIDE.bottom }, extra, panel: { at: [0, SIDE.panel], kind: 'bold', room: 7.5 - end - 0.35 } };
 }
 
-const FIGURE_PANEL = 4.95;
+const FIGURE_PANEL = 5.9;
 
 /** A drawing on a full-height pastel panel at one side, with the title and content beside it. */
 function figureFrame(page, ruler) {
   const at = page.columns.findIndex(({ flow }) => flow.length === 1 && flow[0].type === 'figure');
   const x = at ? 40 / 3 - FIGURE_PANEL : 0;
   const area = { x: at ? PAGE.x : FIGURE_PANEL + 0.55, w: 40 / 3 - FIGURE_PANEL - PAGE.x - 0.55, bottom: PAGE.bottom };
-  const fit = titleFit(page.title, ruler, area.w, titleSizes(ruler, Math.min(34, ruler.titleSize ?? 34)), 1.75);
+  const fit = titleFit(page.title, ruler, area.w, titleSizes(ruler, Math.min(36, ruler.titleSize ?? 36)), 2);
   if (!fit) return null;
   const { columns, ...rest } = page;
   const [figure] = columns[at].flow;
   return {
-    heading: { box: [area.x, 0.6, area.w, fit.h], role: 'title', size: fit.size, valign: 'top' }, page: { ...rest, flow: columns[1 - at].flow },
+    heading: { box: [area.x, 0.6, balanced(page.title, ruler, area.w, fit.size), fit.h], role: 'title', size: fit.size, valign: 'top' }, page: { ...rest, flow: columns[1 - at].flow },
     area: { ...area, top: 0.6 + fit.h + 0.35 }, panel: { at: [x, FIGURE_PANEL], kind: 'pale' },
-    extra: [{ type: 'panel', box: [x, 0, FIGURE_PANEL, 7.5], kind: 'pale' }, { ...figure, box: [x + 0.35, 1, FIGURE_PANEL - 0.7, 5.5] }],
+    extra: [{ type: 'panel', box: [x, 0, FIGURE_PANEL, 7.5], kind: 'pale' }, { ...figure, box: [x + 0.2, 0.9, FIGURE_PANEL - 0.4, 5.7] }],
   };
 }
 
@@ -728,8 +743,9 @@ function layoutFlow(given, ruler, previous = [], largest = Infinity) {
   if (!best) throw new TooMuch('The content does not fit one slide even at the smallest readable size: shorten it, or move part to another slide.');
 
   const settled = best.plans.map((plan) => stretch(plan.chosen, height - plan.natural));
-  const isFigure = (column) => column.flow.length === 1 && column.flow[0].type === 'figure';
-  const beside = columns.some(isFigure);
+  // Text beside a picture or a chart is centred against it.
+  const pictures = ruler.design ? ['figure', 'image', 'bars', 'line'] : ['figure'];
+  const beside = columns.length > 1 && columns.some((column) => pictures.includes(column.flow[0].type) && (ruler.design || column.flow.length === 1));
   const least = Math.min(...settled.map((column) => column.spare)) * (panel?.kind === 'bold' ? 0.5 : 0.4);
   let x = area.x;
   const drawnElements = settled.flatMap(({ heights }, c) => {
@@ -793,6 +809,9 @@ function layoutPages(page, ruler, previous, splittable) {
   try {
     return placePages(page, ruler, previous, splittable);
   } catch (error) {
+    // A library design needs a set height; this module's own drawing of the same items takes only what they need.
+    const own = error instanceof TooMuch || error.cause instanceof TooMuch ? withoutDesigns(page, () => true) : page;
+    if (JSON.stringify(own) !== JSON.stringify(page)) return layoutPages(own, ruler, previous, splittable);
     // The plain drawing is denser than the designed one, so it is the last resort.
     if (!ruler.design || ruler.dense || !(error instanceof TooMuch || error.cause instanceof TooMuch)) throw error;
     ruler.dense = true;
@@ -819,7 +838,7 @@ function placePages(page, ruler, previous, splittable) {
     const { plain, ...drawn } = page;
     try {
       const layout = layoutFlow(drawn, ruler, previous);
-      if (layout.scale >= WITH_FIGURE) return [{ page: drawn, layout }];
+      if (layout.scale >= (ruler.design ? WITH_LARGE_FIGURE : WITH_FIGURE)) return [{ page: drawn, layout }];
     } catch (error) {
       if (!(error instanceof TooMuch)) throw error;
     }
