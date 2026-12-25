@@ -8,6 +8,8 @@
  */
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { iconsFor } = require('./icons');
+const styledBlocks = require('./styled');
 
 const PAGE = { x: 0.65, w: 12.03, bottom: 6.8 };
 const HEADING = { x: 0.65, y: 0.45, w: 12.03, h: 1.2 };
@@ -35,6 +37,9 @@ const numeric = /^[\s৳$€£+\-−~≈]*[\d\u09E6-\u09EF][\d\u09E6-\u09EF.,\s]
 const citation = /\[[\d\u09E6-\u09EF]{1,3}(?:,[\d\u09E6-\u09EF]{1,3})*\]/g;
 const link = /@|https?:|www\.|\.[a-z]{2,}\//i;
 
+/** The size of a unit beside its number, as a share of the number's. */
+const UNIT = 0.42;
+
 const clamp = (value, low, high) => Math.round(Math.min(high, Math.max(low, value)));
 const sizesAt = (t) => ({
   heading: clamp(20 * t, 15, 28),
@@ -46,8 +51,17 @@ const sizesAt = (t) => ({
 /** Text measurement for one deck: every word is measured once, in one call to measure.py. */
 class Ruler {
   constructor(theme) {
-    this.fonts = { title: [theme.titleFont, true], strong: [theme.bodyFont, true], body: [theme.bodyFont, false] };
+    this.design = theme.design ?? null;
+    this.icons = new Map();
+    this.fonts = { title: [theme.titleFont, theme.design?.titleBold ?? true], strong: [theme.bodyFont, true], body: [theme.bodyFont, false] };
     this.faces = new Map();
+  }
+
+  /** The icons for a block's items: chosen once, and different from those on the deck's other slides while there are enough. */
+  iconsFor(block, items) {
+    const key = JSON.stringify(items);
+    if (!this.icons.has(key)) this.icons.set(key, iconsFor(items, new Set([...this.icons.values()].flatMap((names) => names ?? []))) ?? iconsFor(items));
+    return this.icons.get(key);
   }
 
   face(text, style) {
@@ -145,7 +159,7 @@ function readItems(block, low, high, name = block.type) {
     if (typeof item === 'string') return { detail: item };
     const fields = Array.isArray(item)
       ? { head: item[0], detail: item[1] }
-      : { label: item?.label, head: item?.head ?? item?.heading, detail: item?.detail ?? item?.body };
+      : { label: item?.label, head: item?.head ?? item?.heading, detail: item?.detail ?? item?.body, icon: item?.icon };
     const clean = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined && value !== ''));
     if (!clean.head && !clean.detail) fail(`Each ${name} item is ["Heading", "Detail"] or a sentence.`);
     return clean;
@@ -559,12 +573,15 @@ function readColumns(page) {
   return page.columns;
 }
 
+const styled = styledBlocks({ GUTTER, PARAGRAPH_GAP, blocks, clamp, fail, numeral, option, readItems, sizesAt, spread, UNIT, valueSize });
+const arrangements = (block, ruler, width, t) => ((ruler.design && !ruler.dense && styled[block.type]) || blocks[block.type])(block, ruler, width, t);
+
 /** Every way to pick one arrangement per block. */
 const combinations = (lists) => lists.reduce((all, list) => all.flatMap((chosen) => list.map((next) => [...chosen, next])), [[]]);
 
 /** The best arrangement of one column at one type scale, or null when none fits. */
 function arrange(flow, ruler, width, t, height, previous) {
-  const lists = flow.map((block) => blocks[block.type](block, ruler, width, t).filter((choice) => Number.isFinite(choice.h)));
+  const lists = flow.map((block) => arrangements(block, ruler, width, t).filter((choice) => Number.isFinite(choice.h)));
   let best = null;
   for (const chosen of combinations(lists)) {
     const gaps = GAP * (chosen.length - 1);
@@ -600,12 +617,72 @@ function checkFlow(flow) {
   });
 }
 
-/** The page's heading, anchored to the top at the largest size that fits two lines, and where content starts. */
-function headingFor(title, ruler) {
-  const size = TITLE_SIZES.find((candidate) => ruler.height(title, HEADING.w, candidate, 'title') <= HEADING.h);
-  if (!size) fail('The title is longer than two lines: shorten it.');
-  const h = ruler.height(title, HEADING.w, size, 'title');
-  return { heading: { box: [HEADING.x, HEADING.y, HEADING.w, h], role: 'title', size, valign: 'top' }, top: HEADING.y + h + 0.35 };
+/** The largest of `sizes` at which the title fits its width in this height; null when none does. */
+function titleFit(title, ruler, width, sizes, most) {
+  const size = sizes.find((candidate) => ruler.height(title, width, candidate, 'title') <= most);
+  return size ? { size, h: ruler.height(title, width, size, 'title') } : null;
+}
+
+const titleSizes = (ruler, most) => (ruler.design ? [most, 38, 36, ...TITLE_SIZES] : TITLE_SIZES).filter((size) => size <= most);
+
+/** One title size for the pages of a styled deck: the largest that at least three in four of them fit at. */
+function sharedTitleSize(titles, ruler) {
+  const fits = titles.map((title) => titleFit(title, ruler, HEADING.w, titleSizes(ruler, 40), HEADING.h)?.size ?? 24).sort((a, b) => b - a);
+  return fits.length ? Math.max(28, fits[Math.floor((fits.length - 1) * 0.75)]) : 40;
+}
+
+/** The page's heading, anchored to the top at the largest size that fits two lines, and where content goes. */
+function topFrame(page, ruler) {
+  const fit = titleFit(page.title, ruler, HEADING.w, titleSizes(ruler, ruler.titleSize ?? 34), HEADING.h);
+  if (!fit) fail('The title is longer than two lines: shorten it.');
+  const top = HEADING.y + fit.h + 0.35;
+  return { heading: { box: [HEADING.x, HEADING.y, HEADING.w, fit.h], role: 'title', size: fit.size, valign: 'top' }, page, area: { x: PAGE.x, w: PAGE.w, top, bottom: PAGE.bottom }, extra: [] };
+}
+
+const SIDE = { panel: 4.35, x: 4.95, w: 7.73, top: 0.7, bottom: 6.8, text: { x: 0.6, y: 0.75, w: 3.35, bottom: 6.7 } };
+
+/** A colour panel down the left with the title on it, and a closing note under the title when there is room. */
+function sideFrame(page, ruler) {
+  const { x, y, w, bottom } = SIDE.text;
+  const fit = titleFit(page.title, ruler, w, [36, 34, 32, 30, 28, 26, 24], 3.7);
+  if (!fit) return null;
+  const heading = { box: [x, y, w, fit.h], role: 'title', size: fit.size, valign: 'top' };
+  const last = page.flow.at(-1);
+  const extra = [{ type: 'panel', box: [0, 0, SIDE.panel, 7.5], kind: 'bold' }];
+  let end = y + fit.h;
+  let shown = page;
+  if (page.flow.length > 1 && ['note', 'text'].includes(last.type)) {
+    const noteH = ruler.height(last.text, w, 16, 'body');
+    if (end + 0.35 + noteH <= bottom) {
+      extra.push({ type: 'text', text: last.text, size: 16, color: 'white', valign: 'top', box: [x, end + 0.35, w, noteH] });
+      end += 0.35 + noteH;
+      shown = { ...page, flow: page.flow.slice(0, -1) };
+    }
+  }
+  return { heading, page: shown, area: { x: SIDE.x, w: SIDE.w, top: SIDE.top, bottom: SIDE.bottom }, extra, panel: { at: [0, SIDE.panel], kind: 'bold', room: 7.5 - end - 0.35 } };
+}
+
+const FIGURE_PANEL = 4.95;
+
+/** A drawing on a full-height pastel panel at one side, with the title and content beside it. */
+function figureFrame(page, ruler) {
+  const at = page.columns.findIndex(({ flow }) => flow.length === 1 && flow[0].type === 'figure');
+  const x = at ? 40 / 3 - FIGURE_PANEL : 0;
+  const area = { x: at ? PAGE.x : FIGURE_PANEL + 0.55, w: 40 / 3 - FIGURE_PANEL - PAGE.x - 0.55, bottom: PAGE.bottom };
+  const fit = titleFit(page.title, ruler, area.w, titleSizes(ruler, Math.min(34, ruler.titleSize ?? 34)), 1.75);
+  if (!fit) return null;
+  const { columns, ...rest } = page;
+  const [figure] = columns[at].flow;
+  return {
+    heading: { box: [area.x, 0.6, area.w, fit.h], role: 'title', size: fit.size, valign: 'top' }, page: { ...rest, flow: columns[1 - at].flow },
+    area: { ...area, top: 0.6 + fit.h + 0.35 }, panel: { at: [x, FIGURE_PANEL], kind: 'pale' },
+    extra: [{ type: 'panel', box: [x, 0, FIGURE_PANEL, 7.5], kind: 'pale' }, { ...figure, box: [x + 0.35, 1, FIGURE_PANEL - 0.7, 5.5] }],
+  };
+}
+
+function frameFor(page, ruler) {
+  const framed = ruler.design && ((page.frame === 'side' && sideFrame(page, ruler)) || (page.columns?.length === 2 && page.columns.some(({ flow }) => flow?.length === 1 && flow[0].type === 'figure') && figureFrame(page, ruler)));
+  return framed || topFrame(page, ruler);
 }
 
 /** Kinds this module can draw itself when no library design fits the items. */
@@ -623,13 +700,15 @@ function withoutDesigns(page, unusable) {
  * Positions a flow page. Returns its heading and elements, and the arrangement names used, which
  * the next page avoids repeating.
  */
-function layoutFlow(page, ruler, previous = [], largest = Infinity) {
+function layoutFlow(given, ruler, previous = [], largest = Infinity) {
+  readColumns(given).forEach((column) => checkFlow(column.flow));
+  const { heading, page, area, extra, panel } = frameFor(given, ruler);
+  const { top } = area;
   const columns = readColumns(page);
   columns.forEach((column) => checkFlow(column.flow));
-  const { heading, top } = headingFor(page.title, ruler);
-  const height = PAGE.bottom - top;
+  const height = area.bottom - top;
   const total = sum(columns.map((column) => column.width ?? 1));
-  const widths = columns.map((column) => ((PAGE.w - COLUMN_GAP * (columns.length - 1)) * (column.width ?? 1)) / total);
+  const widths = columns.map((column) => ((area.w - COLUMN_GAP * (columns.length - 1)) * (column.width ?? 1)) / total);
 
   let best = null;
   for (const t of SCALES.filter((scale) => scale <= largest)) {
@@ -643,9 +722,9 @@ function layoutFlow(page, ruler, previous = [], largest = Infinity) {
   const settled = best.plans.map((plan) => stretch(plan.chosen, height - plan.natural));
   const isFigure = (column) => column.flow.length === 1 && column.flow[0].type === 'figure';
   const beside = columns.some(isFigure);
-  const least = Math.min(...settled.map((column) => column.spare)) * 0.4;
-  let x = PAGE.x;
-  const elements = settled.flatMap(({ heights }, c) => {
+  const least = Math.min(...settled.map((column) => column.spare)) * (panel?.kind === 'bold' ? 0.5 : 0.4);
+  let x = area.x;
+  const drawnElements = settled.flatMap(({ heights }, c) => {
     let y = top + (beside ? settled[c].spare * 0.5 : least);
     const left = x;
     x += widths[c] + COLUMN_GAP;
@@ -655,7 +734,7 @@ function layoutFlow(page, ruler, previous = [], largest = Infinity) {
       return drawn;
     });
   });
-  return { heading, elements, names: best.plans.flatMap((plan) => plan.chosen.map((choice) => choice.name)), scale: best.t };
+  return { heading, elements: [...extra, ...drawnElements], panel, footX: area.x, names: best.plans.flatMap((plan) => plan.chosen.map((choice) => choice.name)), scale: best.t };
 }
 
 const half = (list) => Math.ceil(list.length / 2);
@@ -703,6 +782,31 @@ function splitTitles(title) {
  * Sources stay on both slides; speaker notes stay with the first.
  */
 function layoutPages(page, ruler, previous, splittable) {
+  try {
+    return placePages(page, ruler, previous, splittable);
+  } catch (error) {
+    // The plain drawing is denser than the designed one, so it is the last resort.
+    if (!ruler.design || ruler.dense || !(error instanceof TooMuch || error.cause instanceof TooMuch)) throw error;
+    ruler.dense = true;
+    try {
+      return placePages(page, ruler, previous, splittable);
+    } finally {
+      ruler.dense = false;
+    }
+  }
+}
+
+function placePages(page, ruler, previous, splittable) {
+  if (page.frame) {
+    const { frame, ...top } = page;
+    try {
+      const layout = layoutFlow(page, ruler, previous);
+      if (layout.panel && layout.scale >= WITH_FIGURE) return [{ page, layout }];
+    } catch (error) {
+      if (!(error instanceof TooMuch)) throw error;
+    }
+    return placePages(top, ruler, previous, splittable);
+  }
   if (page.plain) {
     const { plain, ...drawn } = page;
     try {
@@ -711,7 +815,7 @@ function layoutPages(page, ruler, previous, splittable) {
     } catch (error) {
       if (!(error instanceof TooMuch)) throw error;
     }
-    return layoutPages(plain, ruler, previous, splittable);
+    return placePages(plain, ruler, previous, splittable);
   }
   try {
     return [{ page, layout: layoutFlow(page, ruler, previous) }];
@@ -735,4 +839,4 @@ function layoutPages(page, ruler, previous, splittable) {
   }
 }
 
-module.exports = { ARROW_POINT, Ruler, dressPages, layoutPages, splitTitles, textsOf, withoutDesigns };
+module.exports = { ARROW_POINT, Ruler, UNIT, dressPages, layoutPages, sharedTitleSize, splitTitles, textsOf, withoutDesigns };

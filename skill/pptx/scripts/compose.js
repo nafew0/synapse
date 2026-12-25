@@ -19,12 +19,15 @@ const infographicCounts = infographics.filter((design) => !design.about).reduce(
 const siblings = { process: ['timeline'], timeline: ['process'] };
 const countsFor = (block) => new Set([block.kind, ...(block.minSize ? siblings[block.kind] ?? [] : [])].flatMap((kind) => [...(infographicCounts[kind] ?? [])]));
 const { addBars } = require('./overview-chart');
-const { accentRamp, blends, contrast, mix } = require('./colors');
+const { accentRamp, blends, contrast, mix, legible } = require('./colors');
 const { layoutCover } = require('./cover');
 const { chooseLook } = require('./look');
-const { ARROW_POINT, Ruler, dressPages, layoutPages, splitTitles, textsOf, withoutDesigns } = require('./flow');
+const { dress } = require('./style');
+const { backdrop } = require('./backdrop');
+const { strokes } = require('./icons');
+const { ARROW_POINT, Ruler, UNIT, dressPages, layoutPages, sharedTitleSize, splitTitles, textsOf, withoutDesigns } = require('./flow');
 const { illustrate, onTopic } = require('./topics');
-const { echo, echoTones, lightGround, varyGrounds } = require('./ground');
+const { echo, echoTones, frameSides, lightGround, varyGrounds } = require('./ground');
 const { checkContent } = require('./evidence');
 const { cite, isReferences, readReferences, referencePages, referenceTexts, uncited, usesBangla } = require('./references');
 
@@ -166,17 +169,19 @@ function runStyle(base, face, value) {
 
 function renderPage(deck, slide, page, theme, base, frame) {
   const background = page.background ?? 'paper';
-  const onDark = background === 'dark' || background === 'panel';
-  const tinted = background === 'paper' && !page.cover && theme.light;
-  const colors = tinted ? theme.light : theme.colors;
+  const { design } = theme;
+  const set = design?.sets[background];
+  const onDark = set ? set.glass > 0 : background === 'dark' || background === 'panel';
+  const tinted = !set && background === 'paper' && !page.cover && theme.light;
+  const colors = set ?? (tinted ? theme.light : theme.colors);
   const color = (name) => {
     if (!Object.hasOwn(colors, name)) throw new Error(`Unknown theme color "${name}".`);
     return colors[name];
   };
-  const ground = tinted ? colors.page : color(background);
-  slide.background = { color: ground };
+  const ground = set || tinted ? colors.page : color(background);
+  slide.background = frame.picture ? { data: frame.picture } : { color: ground };
   const chart = onDark ? { ...colors, ink: colors.white, muted: colors.secondary, rule: colors.muted, primary: colors.accent } : colors;
-  const tones = { ...artTones(colors, onDark), ...(page.cover || !theme.light ? {} : echoTones(colors, onDark)) };
+  const tones = { ...artTones(colors, onDark), ...(page.cover || !(theme.light || design) ? {} : echoTones(colors, onDark)) };
   const panels = [];
 
   function readableColor(preferredName, role, box) {
@@ -195,6 +200,13 @@ function renderPage(deck, slide, page, theme, base, frame) {
     return contrast(colors.white, baseColor) >= contrast(colors.ink, baseColor) ? colors.white : colors.ink;
   }
 
+  /** A colour of the design's own where it reads on what is under it, else ink or white. */
+  function readableHex(wanted, role, box) {
+    const [x, y] = [box.x + box.w / 2, box.y + box.h / 2];
+    const under = panels.findLast((fill) => x >= fill.x && x <= fill.x + fill.w && y >= fill.y && y <= fill.y + fill.h)?.color ?? ground;
+    return contrast(wanted, under) >= (largeRoles.has(role) ? 3 : 4.5) ? wanted : readableColor(undefined, role, box);
+  }
+
   function text(data) {
     const role = data.role ?? 'body';
     if (!Object.hasOwn(roleStyles, role)) throw new Error(`Unknown text role "${role}".`);
@@ -203,15 +215,17 @@ function renderPage(deck, slide, page, theme, base, frame) {
     }
     const box = bounds(data.box);
     const value = textValue(data.text);
-    const style = data.size ? { ...roleStyles[role], fontSize: data.size } : roleStyles[role];
-    const face = titleRoles.has(role) || data.face === 'title' ? theme.titleFont : theme.bodyFont;
+    const titled = titleRoles.has(role) || data.face === 'title';
+    const style = { ...roleStyles[role], ...(data.size ? { fontSize: data.size } : {}), ...(titled && design ? { bold: design.titleBold } : {}) };
+    const face = titled ? theme.titleFont : theme.bodyFont;
     const address = data.address && {
       text: textValue(data.address.text),
       options: { hyperlink: { url: data.address.url }, fontSize: data.address.size, color: readableColor('primary', role, box) },
     };
-    slide.addText(address ? [{ text: value, options: { breakLine: true } }, address] : value, {
+    const unit = data.unit && { text: ` ${textValue(data.unit)}`, options: { ...runStyle({ ...style, fontSize: Math.round(style.fontSize * UNIT) }, face, data.unit) } };
+    slide.addText(unit ? [{ text: value }, unit] : address ? [{ text: value, options: { breakLine: true } }, address] : value, {
       ...box, ...runStyle(style, face, value),
-      color: readableColor(data.color, role, box),
+      color: data.word !== undefined && set ? readableHex(set.words[data.word], role, box) : readableColor(data.color, role, box),
       align: data.align ?? 'left', margin: 0, valign: data.valign ?? 'mid',
     });
   }
@@ -238,7 +252,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
       seed: `${frame.seed}:${frame.number}`, onTopic: onTopic(infographics, `${page.title} ${frame.subject}`), font: theme.bodyFont,
       accents: theme.accents, ink: colors.ink, paper: colors.paper,
       colors: { ink: colors.ink, paper: colors.paper, dark: colors.dark, surface: colors.surface },
-      ...(tinted ? { ground } : {}),
+      ...(tinted || set ? { ground } : {}),
     });
   }
 
@@ -264,21 +278,22 @@ function renderPage(deck, slide, page, theme, base, frame) {
       throw new Error('A table needs a header and 1–12 rows, each with one cell per header column.');
     }
     const size = data.size ?? 14;
-    const cell = (value, head, column) => {
+    const stripe = (row) => (!set ? colors.paper : row % 2 ? (set.glass ? colors.surface : mix(colors.white, set.tints[0], 0.55)) : (set.glass ? ground : colors.white));
+    const cell = (value, head, column, row = 0) => {
       const text = textValue(String(value));
-      const base = head ? { fontSize: size, bold: true } : { fontSize: size };
+      const base = head || (set && !column) ? { fontSize: size, bold: true } : { fontSize: size };
       const { fontFace, fontSize, bold, lang } = runStyle(base, theme.bodyFont, text);
       return {
         text,
         options: {
           fontFace, fontSize, bold, ...(lang ? { lang } : {}),
-          color: head ? colors.white : colors.ink, fill: { color: head ? colors.primary : (colors.paper) },
+          color: head || set?.glass ? colors.white : colors.ink, fill: { color: head ? set?.filled ?? colors.primary : stripe(row) },
           border: [{ type: 'none' }, { type: 'none' }, { type: 'solid', color: colors.rule, pt: 1 }, { type: 'none' }],
           margin: [4, 8, 4, 8], valign: 'middle', align: data.align?.[column] ?? 'left',
         },
       };
     };
-    slide.addTable([header.map((value, c) => cell(value, true, c)), ...rows.map((row) => row.map((value, c) => cell(value, false, c)))], {
+    slide.addTable([header.map((value, c) => cell(value, true, c)), ...rows.map((row, r) => row.map((value, c) => cell(value, false, c, r)))], {
       x: box.x, y: box.y, w: box.w, colW: data.colW ?? header.map(() => box.w / header.length),
       rowH: data.rowH ?? Math.min(0.5, box.h / (rows.length + 1)),
     });
@@ -296,7 +311,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
     const fontFace = bangla.test(words) ? banglaFont : theme.bodyFont;
     slide.addChart(deck.ChartType.line, series.map((one) => ({ name: textValue(one.name), labels: labels.map(String), values: one.values })), {
       x: box.x, y: box.y, w: box.w, h: box.h, lineSize: 3, lineDataSymbol: 'circle', lineDataSymbolSize: 7,
-      chartColors: (onDark ? [colors.accent, colors.secondary, colors.white] : [colors.primary, theme.accents[1], colors.muted]).slice(0, series.length),
+      chartColors: (onDark ? [colors.accent, colors.secondary, colors.white] : [colors.primary, set ? set.words[1] : theme.accents[1], colors.muted]).slice(0, series.length),
       catAxisLabelFontFace: fontFace, catAxisLabelFontSize: 13, catAxisLabelColor: chart.ink,
       valAxisLabelFontFace: fontFace, valAxisLabelFontSize: 12, valAxisLabelColor: chart.muted,
       valGridLine: { color: chart.rule, size: 0.5 }, catGridLine: { style: 'none' },
@@ -306,13 +321,15 @@ function renderPage(deck, slide, page, theme, base, frame) {
 
   function card(data) {
     const box = bounds(data.box);
-    const fill = color(frame.flow && onDark && data.color === 'dark' ? 'primary' : data.color ?? 'surface');
+    const styled = set && (data.filled ? set.filled : data.tone !== undefined ? set.fills[data.tone] : null);
+    const fill = styled || color(frame.flow && !set && onDark && data.color === 'dark' ? 'primary' : data.color ?? 'surface');
+    const see = set?.glass && !data.filled ? { color: set.veil, transparency: Math.round(100 * (1 - set.glass)) } : { color: fill };
     panels.push({ ...box, color: fill });
     slide.addShape(theme.radius > 0 ? deck.ShapeType.roundRect : deck.ShapeType.rect, {
-      ...box, fill: { color: fill },
-      line: theme.border && data.border !== false ? { color: colors.border, width: 1 } : { transparency: 100 },
+      ...box, fill: see,
+      line: theme.border && data.border !== false && !(design && data.filled) ? { color: colors.border, width: 1 } : { transparency: 100 },
       ...(theme.radius > 0 ? { rectRadius: theme.radius } : {}),
-      ...(theme.shadow && data.shadow !== false ? { shadow: { type: 'outer', color: '000000', opacity: 0.14, blur: 8, offset: 2, angle: 90 } } : {}),
+      ...(theme.shadow && data.shadow !== false ? { shadow: design ? { type: 'outer', color: design.night, opacity: 0.13, blur: 18, offset: 5, angle: 90 } : { type: 'outer', color: '000000', opacity: 0.14, blur: 8, offset: 2, angle: 90 } } : {}),
     });
     const parts = ['label', 'heading', 'body'].filter((part) => data[part] !== undefined);
     if (!parts.length) return;
@@ -324,7 +341,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
       return {
         text: value,
         options: {
-          ...runStyle({ ...cardRoles[part], ...(data.sizes?.[part] ? { fontSize: data.sizes[part] } : {}) }, part === 'heading' ? theme.titleFont : theme.bodyFont, value),
+          ...runStyle({ ...cardRoles[part], ...(design && part === 'heading' ? { bold: design.titleBold } : {}), ...(data.sizes?.[part] ? { fontSize: data.sizes[part] } : {}) }, part === 'heading' ? theme.titleFont : theme.bodyFont, value),
           color: readableColor(part === 'label' ? 'primary' : undefined, role, box),
           breakLine: i < parts.length - 1, paraSpaceAfter: i < parts.length - 1 ? 6 : 0,
         },
@@ -349,6 +366,34 @@ function renderPage(deck, slide, page, theme, base, frame) {
     });
   }
 
+  /** An icon or a number in a coloured shape; `bare` draws the icon alone. */
+  function badge(data) {
+    const box = bounds(data.box);
+    const outlined = design.card === 'none';
+    const fill = set.strong[data.tone ?? 0];
+    const front = data.bare ? colors.white : outlined ? set.words[0] : contrast(colors.white, fill) >= 2.6 ? colors.white : design.night;
+    if (!data.bare) {
+      const shape = data.round || outlined ? deck.ShapeType.ellipse : deck.ShapeType.roundRect;
+      const common = { ...box, shape, fill: outlined ? { color: ground } : { color: fill }, line: outlined ? { color: set.words[0], width: 1.5 } : { transparency: 100 }, ...(shape === deck.ShapeType.roundRect ? { rectRadius: 0.15 } : {}) };
+      if (!data.icon) {
+        slide.addText(textValue(data.text), { ...common, ...runStyle({ fontSize: Math.round(box.h * 30), bold: true }, theme.bodyFont, data.text), color: front, align: 'center', valign: 'mid', margin: 0 });
+        return;
+      }
+      slide.addShape(shape, common);
+    }
+    const size = box.w * (data.bare ? 0.9 : 0.54);
+    const [x, y] = [box.x + (box.w - size) / 2, box.y + (box.h - size) / 2];
+    slide.addShape(deck.ShapeType.custGeom, { x, y, w: size, h: size, points: strokes(data.icon, size), line: { color: front, width: 1.9 }, objectName: `Icon ${data.icon}` });
+  }
+
+  /** The colour panel painted in the background picture, or drawn as a shape where there is no picture. */
+  function panel(data) {
+    const box = bounds(data.box);
+    const fill = data.kind === 'pale' ? design.sets.light.tints[0] : design.sets.panel.page;
+    panels.push({ ...box, color: fill });
+    if (!frame.picture) slide.addShape(deck.ShapeType.rect, { ...box, fill: { color: fill }, line: { transparency: 100 }, objectName: 'Panel' });
+  }
+
   function photo(data) {
     const box = bounds(data.box);
     if (!(data.width > 0 && data.height > 0)) throw new Error('Give the photo width and height in pixels.');
@@ -360,7 +405,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
     });
   }
 
-  const behind = frame.echo ?? [];
+  const behind = frame.picture ? [] : frame.echo ?? [];
   behind.forEach(art);
   /** The deepest tone the source line and page number are set over, when the echo runs along the foot. */
   const footTone = behind.some(({ polygons }) => polygons.flat().some(([x]) => x < 1)) ? tones.mid : null;
@@ -384,7 +429,13 @@ function renderPage(deck, slide, page, theme, base, frame) {
           frame.placements.push({ slide: frame.slideIndex, page: frame.number, box: item.box, figure: item.figure.id, alt: item.figure.title });
           break;
         case 'art':
-          art(item);
+          if (!frame.picture) art(item);
+          break;
+        case 'badge':
+          badge(item);
+          break;
+        case 'panel':
+          panel(item);
           break;
         case 'card':
           card(item);
@@ -417,7 +468,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
           const series = textValue(item.series);
           const labels = Array.isArray(item.items) ? item.items.map(({ label }) => String(label)).join(' ') : '';
           const fontFace = bangla.test(`${series} ${labels}`) ? banglaFont : theme.bodyFont;
-          addBars(deck, slide, { items: item.items, series, box: item.box, theme: chart, fontFace });
+          addBars(deck, slide, { items: item.items, series, box: item.box, theme: chart, fontFace, clean: Boolean(design) });
           break;
         }
         default:
@@ -431,8 +482,9 @@ function renderPage(deck, slide, page, theme, base, frame) {
   // Titles and source lines have one editable implementation across compositions.
   text({ ...page.heading, text: page.title, role: page.heading.role ?? 'title' });
   const footerColor = onDark ? 'secondary' : 'muted';
+  const foot = page.footX > 1 ? { x: page.footX, w: 11.9 - page.footX } : { x: 0.65, w: page.cover ? 7.6 : page.footX ? 7 : 11.3 };
   if (page.source) {
-    text({ text: page.source, box: [0.65, 7.07, page.cover ? 7.6 : 11.3, 0.27], role: 'caption', color: footerColor });
+    text({ text: page.source, box: [foot.x, 7.07, foot.w, 0.27], role: 'caption', color: footerColor });
   }
   if (frame.pageNumber && !page.cover) {
     text({ text: String(frame.pageNumber), box: [12.08, 7.07, 0.6, 0.27], role: 'caption', color: footerColor, align: 'right' });
@@ -465,15 +517,17 @@ async function writeWithTheme(deck, output, theme) {
       .replace(/(<a:font script="Beng" typeface=")[^"]*"/g, `$1${banglaFont}"`));
   }
   const shade = (from, to) => `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:srgbClr val="${from}"/></a:gs><a:gs pos="100000"><a:srgbClr val="${to}"/></a:gs></a:gsLst><a:lin ang="2700000" scaled="0"/></a:gradFill>`;
-  const grounds = new Map([[colors.dark, shade(colors.dark, shadeOf(colors))], ...(theme.light ? [[theme.light.page, shade(theme.light.start, theme.light.page)]] : [])]);
+  const plain = theme.design?.sets.paper.page;
+  const grounds = new Map(plain ? [[plain, `<a:solidFill><a:srgbClr val="${plain}"/></a:solidFill>`]] : [[colors.dark, shade(colors.dark, shadeOf(colors))], ...(theme.light ? [[theme.light.page, shade(theme.light.start, theme.light.page)]] : [])]);
   // The master and layouts carry the tint too, so a slide the user adds matches the rest.
-  for (const name of theme.light ? Object.keys(zip.files).filter((file) => /^ppt\/slide(?:Master|Layout)s\/[^/]+\.xml$/.test(file)) : []) {
+  for (const name of theme.light || plain ? Object.keys(zip.files).filter((file) => /^ppt\/slide(?:Master|Layout)s\/[^/]+\.xml$/.test(file)) : []) {
     const xml = await zip.file(name).async('string');
-    zip.file(name, xml.replace(/<p:bg>[\s\S]*?<\/p:bg>/, '').replace(/<p:cSld[^>]*>/, (open) => `${open}<p:bg><p:bgPr>${grounds.get(theme.light.page)}<a:effectLst/></p:bgPr></p:bg>`));
+    zip.file(name, xml.replace(/<p:bg>[\s\S]*?<\/p:bg>/, '').replace(/<p:cSld[^>]*>/, (open) => `${open}<p:bg><p:bgPr>${grounds.get(plain ?? theme.light.page)}<a:effectLst/></p:bgPr></p:bg>`));
   }
   for (const name of Object.keys(zip.files).filter((file) => /^ppt\/slides\/slide\d+\.xml$/.test(file))) {
     const xml = await zip.file(name).async('string');
-    zip.file(name, xml.replace(/(<p:bg><p:bgPr>)(<a:solidFill><a:srgbClr val="([0-9A-F]{6})"\/><\/a:solidFill>)/, (_, head, solid, color) => `${head}${grounds.get(color) ?? solid}`).replace(/(<a:ext cx="\d+" cy="(\d+)"\/><\/a:xfrm><a:prstGeom prst="(?:homePlate|chevron)">)<a:avLst\/?>(?:<\/a:avLst>)?/g,
+    const rounded = xml.replace(/(name="Icon [^"]*"[\s\S]*?<a:ln w="\d+")>([\s\S]*?)<\/a:ln>/g, (_, head, body) => `${head} cap="rnd">${body.replace(/<a:prstDash[^>]*\/>/, '')}<a:round/></a:ln>`);
+    zip.file(name, rounded.replace(/(<p:bg><p:bgPr>)(<a:solidFill><a:srgbClr val="([0-9A-F]{6})"\/><\/a:solidFill>)/, (_, head, solid, color) => `${head}${grounds.get(color) ?? solid}`).replace(/(<a:ext cx="\d+" cy="(\d+)"\/><\/a:xfrm><a:prstGeom prst="(?:homePlate|chevron)">)<a:avLst\/?>(?:<\/a:avLst>)?/g,
       (_, head, height) => `${head}<a:avLst><a:gd name="adj" fmla="val ${Math.round((ARROW_POINT * 914400 * 100000) / Number(height))}"/></a:avLst>`));
   }
   fs.writeFileSync(output, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
@@ -563,6 +617,52 @@ function fitCard(item, ruler, name) {
   throw new Error(`${name}: the card's text does not fit its ${box.w} × ${box.h} in box: enlarge it or shorten the text.`);
 }
 
+/** Puts a design style in charge of the theme's cards and type. What the user asked for by name still wins. */
+function applyDesign(theme, plain, asked = {}) {
+  const { surface, border } = asked?.colors ?? {};
+  // Card colours the user gave hold on every light page.
+  const given = (set) => ({ ...set, ...(surface ? { surface, fills: set.fills.map(() => surface), tints: set.tints.map(() => surface), words: set.strong.map((color) => legible(color, surface)) } : {}), ...(border ? { border } : {}) });
+  const design = { ...plain, sets: { ...plain.sets, light: given(plain.sets.light), ...(plain.dark ? {} : { paper: given(plain.sets.paper) }) } };
+  theme.design = design;
+  theme.radius = asked?.cardRadius !== undefined ? theme.radius : design.radius;
+  theme.border = asked?.cardBorder !== undefined ? theme.border : Boolean(border) || design.card === 'glass';
+  theme.shadow = design.shadow;
+  if (design.serif && !asked?.titleFont && !['Georgia', 'Cambria'].includes(theme.titleFont)) theme.titleFont = 'Georgia';
+  // Georgia carries a title in its regular weight, and its stand-in here has no true bold.
+  if (theme.titleFont === 'Georgia') theme.design = { ...design, titleBold: false };
+}
+
+/** Pages of a styled deck with their final ground: deep pages take turns between the two deep colours, and library drawings get a light page. */
+function styleGrounds(pages, design) {
+  let deep = 0;
+  return pages.map((page) => {
+    if (page.cover) return page;
+    const blocks = page.elements ?? page.flow ?? page.columns.flatMap(({ flow }) => flow ?? []);
+    if (design.dark && page.background !== 'dark' && blocks.some((block) => block?.type === 'infographic')) return { ...page, background: 'light' };
+    if (page.elements || page.background !== 'dark') return page;
+    deep += 1;
+    return { ...page, background: design.dark || deep % 2 ? 'bold' : 'dark' };
+  });
+}
+
+/** What lies behind a page: a painted picture for a styled deck, else the quiet echo of the cover's artwork. */
+async function behindPage(page, look, theme, ruler) {
+  const { design } = theme;
+  if (!design) return { page, echo: theme.light && !page.cover ? echo(look.cover, page, ruler) : [], picture: null };
+  const asked = page.background ?? 'paper';
+  const sunny = look.cover.length % 2 === 0;
+  const ground = page.cover ? (asked === 'dark' || page.elements.some(({ type }) => type === 'figure') ? (design.dark || !sunny ? 'dark' : 'bold') : design.dark ? 'dark' : 'paper') : Object.hasOwn(design.sets, asked) ? asked : 'paper';
+  const drawing = page.cover && page.elements.find(({ type }) => type === 'figure');
+  // A cover laid out for white paper names its quieter colours for paper.
+  const recolour = page.cover && ground !== 'paper' && asked !== 'dark';
+  const styled = { ...page, background: ground, ...(recolour ? { elements: page.elements.map((item) => (item.type === 'text' ? { ...item, color: item.color === 'primary' ? 'secondary' : 'white' } : item)) } : {}) };
+  const panel = drawing ? { at: [7.75, WIDTH - 7.75], kind: 'pale' } : page.panel;
+  const around = page.cover || panel || (design.name === 'glow' && ground === 'paper') ? [] : echo(look.cover, styled, ruler, { seeThrough: design.sets[ground].glass > 0, least: 1.4 });
+  const deepPaper = ground === 'paper' && design.dark ? 'dark' : ground === 'light' ? 'paper' : ground;
+  const picture = await backdrop(design, look.cover, { ground: deepPaper, panel, art: drawing ? [] : page.elements.filter(({ type }) => type === 'art'), echo: around });
+  return { page: drawing ? { ...styled, elements: styled.elements.flatMap((item) => (item.type === 'art' ? [{ type: 'panel', box: [7.75, 0, WIDTH - 7.75, HEIGHT], kind: 'pale' }] : [item])) } : styled, echo: around, picture };
+}
+
 /** The page specs to build, each checked against its outline entry. */
 function readPages(outline, base, selected) {
   return outline.slides.flatMap((entry, index) => {
@@ -606,8 +706,9 @@ async function main() {
   const theme = resolveTheme(families[outline.themeFamily], outline.style, palettes[look.palette]);
   if (look.note) theme.notes.unshift(look.note);
   if (asked !== undefined && asked !== outline.themeFamily) theme.notes.unshift(`themeFamily "${asked}" is not one of ${Object.keys(families).join(', ')}; used research-brief. The palette sets the look.`);
-  theme.accents = accentRamp(theme.colors);
-  if (outline.pages !== 'plain') theme.light = lightGround(theme.colors, theme.custom && outline.style.colors?.surface ? theme.colors.surface : theme.colors.paper);
+  if (look.style && outline.pages !== 'plain') applyDesign(theme, dress(look.style, theme.colors, theme.custom), outline.style);
+  theme.accents = theme.design ? accentRamp({ ...theme.colors, ...theme.design.sets.light, accent: theme.design.accent }) : accentRamp(theme.colors);
+  if (outline.pages !== 'plain' && !theme.design) theme.light = lightGround(theme.colors, theme.custom && outline.style.colors?.surface ? theme.colors.surface : theme.colors.paper);
   const numbered = outline.pageNumbers !== false;
   const selected = pageNumber === undefined ? null : Number(pageNumber);
   if (selected !== null && (!Number.isInteger(selected) || selected < 1 || selected > outline.slides.length)) {
@@ -629,10 +730,12 @@ async function main() {
   const illustrated = illustrate(pages, outline.slides[0].title, seed, outline.figures !== false && selected === null);
   illustrated.pages.forEach((page, i) => { pages[i].page = page; });
   theme.notes.push(...illustrated.notes);
-  if (outline.designs !== false) dressPages(pages.map(({ page }) => page), hasDesign).forEach((page, i) => { pages[i].page = page; });
-  if (theme.light && selected === null) varyGrounds(pages.map(({ page }) => page), look.cover.endsWith('-dark')).forEach((page, i) => { pages[i].page = page; });
+  if (outline.designs !== false && !theme.design?.dark) dressPages(pages.map(({ page }) => page), hasDesign).forEach((page, i) => { pages[i].page = page; });
+  if ((theme.light || theme.design) && selected === null) varyGrounds(pages.map(({ page }) => page), look.cover.endsWith('-dark')).forEach((page, i) => { pages[i].page = page; });
+  if (theme.design) frameSides(styleGrounds(pages.map(({ page }) => page), theme.design)).forEach((page, i) => { pages[i].page = page; });
   const ruler = new Ruler(theme);
   ruler.load([...pages.flatMap(({ page }) => [...textsOf(page), ...splitTitles(page.title), 'X']), ...referenceTexts(cited.references)]);
+  ruler.titleSize = sharedTitleSize(pages.filter(({ page }) => isFlow(page) && !page.frame).map(({ page }) => page.title), ruler);
   const sources = selected === null ? referencePages(cited.references, ruler, bn) : [];
 
   // A design that turns out not to fit its text is drawn natively on a second pass.
@@ -669,9 +772,10 @@ async function main() {
           previous = layout?.names ?? [];
           const last = number === pages.at(-1).number && part === slides.at(-1).page;
           const shown = selected === null ? slideIndex : number;
-          const drawn = layout ? { ...part, background: layout.background ?? part.background, heading: layout.heading, elements: layout.elements } : part;
-          renderPage(deck, deck.addSlide(), drawn, theme, base, {
-            echo: theme.light && !part.cover ? echo(look.cover, drawn, ruler) : [],
+          const drawn = layout ? { ...part, background: layout.background ?? part.background, heading: layout.heading, elements: layout.elements, ...(layout.panel ? { panel: layout.panel, footX: layout.footX } : {}) } : part;
+          const behind = await behindPage(drawn, look, theme, ruler);
+          renderPage(deck, deck.addSlide(), behind.page, theme, base, {
+            echo: behind.echo, picture: behind.picture,
             pageNumber: numbered && shown > 1 && !last ? shown : null,
             placements, slideIndex, number, flow: Boolean(layout), seed, subject,
           });
@@ -684,7 +788,8 @@ async function main() {
     for (const { page, numbers } of sources) {
       slideIndex += 1;
       numbers.forEach((n) => { listed[n] = { slide: slideIndex, title: cited.references[n - 1].title }; });
-      renderPage(deck, deck.addSlide(), page, theme, base, { echo: theme.light ? echo(look.cover, page, ruler) : [], pageNumber: numbered ? slideIndex : null, placements, slideIndex, number: slideIndex, seed, subject: '' });
+      const behind = await behindPage(page, look, theme, ruler);
+      renderPage(deck, deck.addSlide(), behind.page, theme, base, { echo: behind.echo, picture: behind.picture, pageNumber: numbered ? slideIndex : null, placements, slideIndex, number: slideIndex, seed, subject: '' });
     }
     await writeWithTheme(deck, output, theme);
     const unplaced = placeInfographics(output, placements);
@@ -692,7 +797,7 @@ async function main() {
     return unplaced;
   }
 
-  const summary = `${outline.themeFamily}, palette ${look.palette} (${look.how})${theme.custom ? ' with the deck\'s own style' : ''}`;
+  const summary = `${outline.themeFamily}, palette ${look.palette} (${look.how})${look.style ? `, ${look.style} style` : ''}${theme.custom ? ' with the deck\'s own style' : ''}`;
   const counted = cited.references.length;
   console.log(`Composed ${pages.length + splits.length + sources.length} slide(s) with ${summary}.${sources.length ? ` ${counted} reference${counted > 1 ? 's' : ''} cited and listed on the last slide${sources.length > 1 ? 's' : ''}.` : ''}`);
   [...theme.notes, ...splits, ...links].forEach((note) => console.log(`note: ${note}`));

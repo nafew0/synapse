@@ -1,5 +1,6 @@
 """Checks for the figures compose.js picks by subject: the right drawing, in its place, in the deck's colours."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -37,7 +38,7 @@ def build(folder, pages, look='rings-light', **outline):
     (folder / 'pages').mkdir(parents=True, exist_ok=True)
     titles = [page['title'] for page in pages]
     outline = {'palette': 'harbour', 'slides': [{'title': title} for title in titles], **outline}
-    (folder / 'outline.json').write_text(json.dumps(outline))
+    (folder / 'outline.json').write_text(json.dumps({'design': os.environ['PPTX_TEST_DESIGN'], **outline}))
     (folder / 'look.json').write_text(json.dumps([{'titles': titles, 'palette': outline['palette'], 'cover': look}]))
     for i, page in enumerate(pages, 1):
         (folder / 'pages' / f'{i:02}.json').write_text(json.dumps(page))

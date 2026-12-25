@@ -1,5 +1,6 @@
 """Flow pages: the page lists its content and flow.js decides the arrangement, sizes and boxes."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -39,7 +40,7 @@ def build(folder, pages, palette='harbour'):
     (folder / 'pages').mkdir(exist_ok=True)
     titles = [page.setdefault('title', f'Slide {i}') for i, page in enumerate(pages, 1)]
     (folder / 'outline.json').write_text(json.dumps({
-        'themeFamily': 'research-brief', 'palette': palette,
+        'themeFamily': 'research-brief', 'palette': palette, 'design': os.environ['PPTX_TEST_DESIGN'],
         'slides': [{'title': title, 'purpose': 'Inform', 'focus': 'Point'} for title in titles],
     }))
     for i, page in enumerate(pages, 1):

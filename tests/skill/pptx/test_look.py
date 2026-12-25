@@ -1,5 +1,6 @@
 """Checks for the look compose.js gives a deck: colours, covers, and text that stays inside its shape."""
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -30,7 +31,7 @@ pytestmark = pytest.mark.skipif(
 
 def build(folder, pages, **outline):
     (folder / 'pages').mkdir(parents=True, exist_ok=True)
-    (folder / 'outline.json').write_text(json.dumps({'slides': [{'title': page['title']} for page in pages], **outline}))
+    (folder / 'outline.json').write_text(json.dumps({'design': os.environ['PPTX_TEST_DESIGN'], 'slides': [{'title': page['title']} for page in pages], **outline}))
     for i, page in enumerate(pages, 1):
         (folder / 'pages' / f'{i:02}.json').write_text(json.dumps(page))
     return subprocess.run(['node', str(SCRIPTS / 'compose.js'), str(folder / 'outline.json'), str(folder / 'deck.pptx')], capture_output=True, text=True)
