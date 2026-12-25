@@ -213,6 +213,8 @@ import type { ChatProjectAccessMethods } from './chatProjectAccess';
 import { createKbMethods, type KbMethods } from './kb';
 import { createConversationMetadataMethods } from './conversationMetadata';
 import type { ConversationMetadataMethods } from './conversationMetadata';
+import { createKbFormatMethods, type KbFormatMethods } from './formats';
+export type { KbFormatUpdate, KbFormatCatalogEntry } from './formats';
 export type {
   KbUsage,
   KbTenantStorage,
@@ -463,6 +465,7 @@ export type AllMethods = {
   KbMethods &
   ChatProjectAccessMethods &
   ProjectChatMethods &
+  KbFormatMethods &
   TxMethods &
   TransactionMethods &
   SpendTokensMethods &
@@ -768,6 +771,7 @@ export function createMethods(
     ...projectAccess,
     ...createProjectChatMethods(mongoose),
     ...createKbMethods(mongoose),
+    ...createKbFormatMethods(mongoose),
     /* Tier 3 */
     ...txMethods,
     ...transactionMethods,
@@ -929,6 +933,7 @@ export type {
   KbMethods,
   ChatProjectAccessMethods,
   ProjectChatMethods,
+  KbFormatMethods,
   TxMethods,
   TransactionMethods,
   SpendTokensMethods,

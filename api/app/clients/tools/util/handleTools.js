@@ -23,6 +23,9 @@ const {
   getEmbeddingBilling,
   INSTITUTION_KB_TOOL_NAME,
   createInstitutionKbTool,
+  INSTITUTION_FORMAT_TOOL_NAME,
+  createInstitutionFormatTool,
+  getInstitutionFormatCatalog,
   getKbRagApiUrl,
   getInstitutionKbCatalog,
   isFileAuthoringTool,
@@ -91,6 +94,7 @@ const { createFileSearchTool, primeFiles: primeSearchFiles } = require('./fileSe
 const { createServiceMeter } = require('~/server/services/serviceMeter');
 const { createChatFileTool, createWebImageSaver } = require('~/server/services/Files/authoring');
 const { createDocumentReader } = require('~/server/services/Files/documents');
+const { loadFormat, stageFormatFiles } = require('~/server/services/formats');
 const { primeFiles: primeCodeFiles } = require('~/server/services/Files/Code/process');
 const { loadAuthValues } = require('~/server/services/Tools/credentials');
 const {
@@ -107,6 +111,7 @@ const {
   deleteMemory,
   getRoleByName,
   listReadyKbCatalog,
+  listApprovedKbFormats,
   getFormattedMemories,
   recordItemUsage,
   getListAgentsByAccess,
@@ -371,6 +376,22 @@ const loadTools = async ({
   const serverNameAliases = buildServerNameAliases(collisionAudit.names);
   const shadowedServers = findShadowedServerNames(collisionAudit.names);
 
+  /** The code route this agent's sandbox tools share. */
+  const getCodeExecutionContext = async () =>
+    options.codeExecutionContext ??
+    resolveAgentCodeExecution(
+      withRequestCodeInputs({
+        req: options.req ?? {},
+        agent,
+        codeExecutionAvailable: true,
+        statefulSessionsAvailable:
+          agent?.stateful_code_sessions === true &&
+          (await checkCapability(options.req, AgentCapabilities.stateful_code_sessions)),
+        userId: user,
+        conversationId: options.req?.body?.conversationId,
+      }),
+    ).context;
+
   for (const tool of tools) {
     const rolePermission = toolRolePermissions[tool];
     if (rolePermission != null && options.req?.user != null) {
@@ -407,20 +428,7 @@ const loadTools = async ({
 
     if (tool === Tools.execute_code) {
       requestedTools[tool] = async () => {
-        const codeExecutionContext =
-          options.codeExecutionContext ??
-          resolveAgentCodeExecution(
-            withRequestCodeInputs({
-              req: options.req ?? {},
-              agent,
-              codeExecutionAvailable: true,
-              statefulSessionsAvailable:
-                agent?.stateful_code_sessions === true &&
-                (await checkCapability(options.req, AgentCapabilities.stateful_code_sessions)),
-              userId: user,
-              conversationId: options.req?.body?.conversationId,
-            }),
-          ).context;
+        const codeExecutionContext = await getCodeExecutionContext();
         const { files, toolContext, missingFilesContext } = await primeCodeFiles({
           ...options,
           signal,
@@ -526,6 +534,20 @@ const loadTools = async ({
       continue;
     } else if (isFileAuthoringTool(tool)) {
       requestedTools[tool] = async () => createChatFileTool(tool, options.req);
+      continue;
+    } else if (tool === INSTITUTION_FORMAT_TOOL_NAME) {
+      const tenantId = options.req?.user?.tenantId;
+      if (tenantId) {
+        requestedTools[tool] = async () => {
+          const codeExecutionContext = await getCodeExecutionContext();
+          return createInstitutionFormatTool({
+            listFormats: () => getInstitutionFormatCatalog(tenantId, listApprovedKbFormats),
+            loadFormat: (formatId) => loadFormat(tenantId, formatId),
+            stage: (files) => stageFormatFiles(options.req, files, codeExecutionContext),
+            profile: { name: options.req.user.name, email: options.req.user.email },
+          });
+        };
+      }
       continue;
     } else if (tool === INSTITUTION_KB_TOOL_NAME) {
       const tenantId = options.req?.user?.tenantId;

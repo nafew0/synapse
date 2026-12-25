@@ -105,6 +105,8 @@ export type TModelSpec = {
    */
   deferLoading?: boolean | string[];
   artifacts?: string | boolean;
+  /** Adds the rule that puts letters, emails and posts in editable draft blocks. On unless false. */
+  drafts?: boolean;
   mcpServers?: string[];
   skills?: boolean | string[];
   subagents?: ModelSpecSubagentsConfig;
@@ -242,6 +244,7 @@ export const tModelSpecSchema = z.object({
   describeIntent: z.union([z.boolean(), z.array(z.string())]).optional(),
   deferLoading: z.union([z.boolean(), z.array(z.string())]).optional(),
   artifacts: z.union([z.string(), z.boolean()]).optional(),
+  drafts: z.boolean().optional(),
   mcpServers: z.array(z.string()).optional(),
   skills: z.union([z.boolean(), z.array(z.string())]).optional(),
   subagents: modelSpecSubagentsSchema.optional(),

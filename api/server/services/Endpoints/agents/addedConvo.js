@@ -243,6 +243,7 @@ const processAddedConvo = async ({
         getUserKeyValues: db.getUserKeyValues,
         getToolFilesByIds: db.getToolFilesByIds,
         getInstitutionKbCatalog: db.listReadyKbCatalog,
+        getInstitutionFormatCatalog: db.listApprovedKbFormats,
         getCodeGeneratedFiles: db.getCodeGeneratedFiles,
         filterFilesByAgentAccess,
         uploadRegistry: getSkillToolDeps?.()?.uploadRegistry,

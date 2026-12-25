@@ -38,6 +38,7 @@ import { getLookupConcurrency } from '~/utils/concurrency';
 import { takeAuthorizedPrimaryAgent } from './authorized';
 import { getCustomEndpointConfig } from '~/app/config';
 import { mapWithConcurrency } from '~/utils/promise';
+import { withDraftsPrompt } from '~/prompts/drafts';
 import { orderNames } from '~/agents/promptCache';
 
 const { mcp_all, mcp_delimiter } = Constants;
@@ -285,7 +286,7 @@ export async function loadEphemeralAgent(
 
   const result: Partial<Agent> = {
     id: ephemeralId,
-    instructions,
+    instructions: withDraftsPrompt(instructions, modelSpec != null && modelSpec.drafts !== false),
     provider: endpoint,
     model_parameters: safeModelParameters as AgentModelParameters,
     model,

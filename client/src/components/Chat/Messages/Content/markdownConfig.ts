@@ -11,6 +11,7 @@ import {
 } from '~/components/MCPUIResource';
 import { Citation, CompositeCitation, HighlightedText } from '~/components/Web/Citation';
 import { Artifact, artifactPlugin } from '~/components/Artifacts/Artifact';
+import { Draft, draftPlugin, useReplySource } from './Draft';
 import { setAppMarkdownExtensions } from './Parts/slots';
 import { unicodeCitation } from '~/components/Web';
 /* The reply's elements come from the chat package; this registers the code block and the diagram
@@ -23,7 +24,7 @@ let extensions: MarkdownExtensions | null = null;
 
 /**
  * What this app adds to a reply's markdown: artifacts (and the directive syntax they are written
- * in), citations and embedded MCP resources. Built on first use and kept: the artifact, citation
+ * in), draft blocks, citations and embedded MCP resources. Built on first use and kept: the artifact, citation
  * and resource modules import one another in a cycle (through the parts that render markdown), so
  * reading them while this module loads throws under native ESM.
  */
@@ -34,17 +35,20 @@ export function getMarkdownExtensions(): MarkdownExtensions {
       /* The artifact plugin is typed against the `unified` this app resolves, which is older
          than the one `react-markdown` runs it on, so the cast is on its type alone. */
       artifactPlugin as unknown as Plugins[number],
+      draftPlugin as unknown as Plugins[number],
       unicodeCitation,
       mcpUIResourcePlugin,
     ],
     elements: {
       artifact: Artifact,
+      draft: Draft,
       citation: Citation,
       'highlighted-text': HighlightedText,
       'composite-citation': CompositeCitation,
       'mcp-ui-resource': MCPUIResource,
       'mcp-ui-carousel': MCPUIResourceCarousel,
     },
+    useSource: useReplySource,
   };
   return extensions;
 }

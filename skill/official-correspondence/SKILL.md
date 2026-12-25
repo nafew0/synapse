@@ -16,6 +16,7 @@ one and its source. One call builds the Word file and checks it.
 
 | The user wants | Do |
 |---|---|
+| A document of a kind the user's institution has its own approved format for (listed under "Institution formats" in your instructions) | the `formats` skill, with that format |
 | A formal email | Write it in the reply. No file unless asked. See [Email](#email) |
 | A letter, circular, notice, memo, meeting notice, office order or leave request | Fill a spec and run `scripts/build.py` |
 | A small change to something built in this chat ("add the venue", "change the subject") | Change that part of `qa/letter.json`, rebuild, reply in one line |

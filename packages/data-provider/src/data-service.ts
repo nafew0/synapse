@@ -1970,6 +1970,13 @@ export const editArtifact = async ({
   return request.post(withToolCallPreviews(endpoints.messagesArtifacts(messageId)), params);
 };
 
+export const editDraft = async ({
+  messageId,
+  ...params
+}: m.TEditDraftRequest): Promise<m.TEditDraftResponse> => {
+  return request.post(endpoints.messagesDrafts(messageId), params);
+};
+
 export const branchMessage = async (
   payload: m.TBranchMessageRequest,
 ): Promise<m.TBranchMessageResponse> => {

@@ -15,6 +15,13 @@ import {
   createListingVersionModel,
 } from './listing';
 import {
+  createKbDocumentModel,
+  createKbIngestJobModel,
+  createKbFormatModel,
+  createKbStorageDailyModel,
+  createKbDocumentVersionModel,
+} from './kb';
+import {
   createBrowserExtensionCredentialModel,
   createBrowserExtensionReportModel,
   createBrowserExtensionUsageModel,
@@ -31,12 +38,6 @@ import {
   createBdrenUploadTicketModel,
   createMemberMoveModel,
 } from './bdren';
-import {
-  createKbDocumentModel,
-  createKbIngestJobModel,
-  createKbStorageDailyModel,
-  createKbDocumentVersionModel,
-} from './kb';
 import {
   createChannelReplyModel,
   createChannelFeedbackEventModel,
@@ -150,6 +151,7 @@ export function createModels(mongoose: typeof import('mongoose')): {
   KbIngestJob: ReturnType<typeof createKbIngestJobModel>;
   KbStorageDaily: ReturnType<typeof createKbStorageDailyModel>;
   CodeEnvironment: ReturnType<typeof createCodeEnvironmentModel>;
+  KbFormat: ReturnType<typeof createKbFormatModel>;
   Message: ReturnType<typeof createMessageModel>;
   SubagentContent: ReturnType<typeof createSubagentContentModel>;
   Agent: ReturnType<typeof createAgentModel>;
@@ -270,6 +272,7 @@ export function createModels(mongoose: typeof import('mongoose')): {
     KbIngestJob: createKbIngestJobModel(mongoose),
     KbStorageDaily: createKbStorageDailyModel(mongoose),
     CodeEnvironment: createCodeEnvironmentModel(mongoose),
+    KbFormat: createKbFormatModel(mongoose),
     Message: createMessageModel(mongoose),
     SubagentContent: createSubagentContentModel(mongoose),
     Agent: createAgentModel(mongoose),

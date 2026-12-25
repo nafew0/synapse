@@ -159,6 +159,7 @@ const initializeClientWithProvider = async ({
     getDeferredProvisionFiles: db.getDeferredProvisionFiles,
     getToolFilesByIds: db.getToolFilesByIds,
     getInstitutionKbCatalog: db.listReadyKbCatalog,
+    getInstitutionFormatCatalog: db.listApprovedKbFormats,
     getCodeGeneratedFiles: db.getCodeGeneratedFiles,
     filterFilesByAgentAccess,
     listSkillsByAccess: skillDbMethods.listSkillsByAccess,

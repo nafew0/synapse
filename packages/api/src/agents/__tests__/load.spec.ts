@@ -12,6 +12,7 @@ import type {
 import type { AppConfig } from '@librechat/data-schemas';
 import type { LoadAgentParams, LoadAgentDeps } from '../load';
 import { STANDARD_MCP_CAPABILITY_PROFILE } from '~/mcp/capabilities';
+import { DRAFTS_PROMPT } from '~/prompts/drafts';
 import { loadAddedAgent } from '../added';
 import { loadAgent } from '../load';
 
@@ -557,6 +558,49 @@ describe('loadAgent', () => {
     );
 
     expect(result?.tools).toContain('ask_user_question');
+  });
+
+  test.each([
+    ['adds the drafts rule for a spec that does not turn it off', {}, true],
+    ['leaves the instructions alone for a spec with drafts: false', { drafts: false }, false],
+  ])('%s', async (_label, specFlags, expectDrafts) => {
+    const { EPHEMERAL_AGENT_ID } = Constants;
+
+    const result = await loadAgent(
+      {
+        req: {
+          user: { id: 'user123' },
+          body: {},
+          config: {
+            config: {},
+            fileStrategy: FileSources.local,
+            imageOutputType: 'png',
+            modelSpecs: {
+              list: [
+                {
+                  name: 'chat',
+                  label: 'Chat',
+                  preset: { endpoint: 'openai', model: 'gpt-4' },
+                  ...specFlags,
+                },
+              ],
+            },
+          },
+        },
+        spec: 'chat',
+        agent_id: EPHEMERAL_AGENT_ID as string,
+        endpoint: 'openai',
+        model_parameters: {
+          model: 'gpt-4',
+          promptPrefix: 'Spec instructions',
+        } as unknown as AgentModelParameters,
+      },
+      deps,
+    );
+
+    expect(result?.instructions).toBe(
+      expectDrafts ? `Spec instructions\n\n${DRAFTS_PROMPT}` : 'Spec instructions',
+    );
   });
 
   test('should equip ask_user_question from a model spec (askUserQuestion: true)', async () => {

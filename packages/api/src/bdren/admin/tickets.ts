@@ -34,6 +34,8 @@ export type TicketRequest = Pick<
   | 'title'
   | 'docType'
   | 'documentId'
+  | 'useAsFormat'
+  | 'formatCategory'
 >;
 
 /**
@@ -132,7 +134,7 @@ export function createTicketService({
         .findOneAndUpdate(
           { ticketId, usedAt: null, expiresAt: { $gt: at } },
           { $set: { usedAt: at } },
-          { new: true },
+          { returnDocument: 'after' },
         )
         .lean<IBdrenUploadTicket>()
         .exec(),

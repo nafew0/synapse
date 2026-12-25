@@ -1571,6 +1571,7 @@ describe('model spec handoffs', () => {
               name: 'specialist',
               label: 'Specialist',
               handoff: true,
+              drafts: false,
               preset: {
                 endpoint: 'openAI',
                 model: 'gpt-4o',

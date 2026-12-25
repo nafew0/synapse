@@ -39,6 +39,26 @@ export const ADMIN_SECTIONS: readonly ManifestSection[] = [
   },
 ];
 
-export function manifestHandler(_req: Request, res: Response): void {
-  res.json({ app: 'synapse', version: 1, sections: ADMIN_SECTIONS });
+/** Institution formats: offered only when the server can draft them. */
+export const FORMATS_SECTION: ManifestSection = {
+  key: 'formats',
+  title: 'Templates',
+  paths: {
+    list: 'GET /api/bdren/institutions/{orgId}/formats',
+    get: 'GET /api/bdren/institutions/{orgId}/formats/{id}',
+    asset: 'GET /api/bdren/institutions/{orgId}/formats/{id}/assets/{name}',
+    uploadUrl: 'POST /api/bdren/institutions/{orgId}/knowledge/upload-url (useAsFormat)',
+    create: 'POST /api/bdren/institutions/{orgId}/knowledge/{documentId}/format',
+    update: 'PATCH /api/bdren/institutions/{orgId}/formats/{id}',
+    approve: 'POST /api/bdren/institutions/{orgId}/formats/{id}/approve',
+    redraft: 'POST /api/bdren/institutions/{orgId}/formats/{id}/redraft',
+    remove: 'DELETE /api/bdren/institutions/{orgId}/formats/{id}',
+  },
+};
+
+export function manifestHandler(withFormats: boolean) {
+  const sections = withFormats ? [...ADMIN_SECTIONS, FORMATS_SECTION] : ADMIN_SECTIONS;
+  return (_req: Request, res: Response): void => {
+    res.json({ app: 'synapse', version: 1, sections });
+  };
 }

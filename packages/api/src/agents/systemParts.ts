@@ -43,6 +43,8 @@ export const ContextPartKeys = {
   project: 'project',
   /** The institution's document list, with when to search it. */
   institutionKb: 'institution_kb',
+  /** The institution's document formats, with how to fill one. */
+  institutionFormats: 'institution_formats',
   memoryGuard: 'memory_guard',
   /** The agent's instructions when they hold temporal variables and `stableContext` is off. */
   temporal: 'temporal',
@@ -78,6 +80,7 @@ const CONTEXT_PARTS: PartSpec[] = [
   /** The project belongs to the conversation, not to the agent. */
   { key: ContextPartKeys.project, kind: 'conversation', stage: 'init' },
   { key: ContextPartKeys.institutionKb, kind: 'static', stage: 'init' },
+  { key: ContextPartKeys.institutionFormats, kind: 'static', stage: 'init' },
   { key: ContextPartKeys.memoryGuard, kind: 'static', stage: 'init' },
   { key: ContextPartKeys.temporal, kind: 'turn', stage: 'init' },
   { key: ContextPartKeys.artifacts, kind: 'static', stage: 'init' },

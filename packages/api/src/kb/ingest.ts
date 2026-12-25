@@ -7,8 +7,8 @@ import type { KbIndexClient } from './rag';
 import type { KbOcrReader } from './ocr';
 import { DoclingRejectedError, type DoclingClient, type DoclingFile } from './docling';
 import { forgetInstitutionKb } from './availability';
-import { recordKbStorage } from './disk';
 import { readPdfPagesWithOcr } from './ocr';
+import { recordKbStorage } from './disk';
 import { chunkElements } from './chunk';
 import { toElements } from './elements';
 import { cleanText } from './normalize';
@@ -166,6 +166,11 @@ async function runJob(job: IKbIngestJob, deps: KbIngestDeps): Promise<void> {
   ]);
   if (!document || !version) {
     throw new KbJobRejected('The document or this version was deleted');
+  }
+  if (version.mimeType.startsWith('image/')) {
+    throw new KbJobRejected(
+      'A picture of a page is kept as a format only; its text is not searchable',
+    );
   }
   if (!KB_SUPPORTED_TYPES.has(version.mimeType)) {
     throw new KbJobRejected(`Unsupported file type ${version.mimeType}`);

@@ -499,6 +499,7 @@ describe('Bedrock custom instructions (system field)', () => {
           {
             name: 'locked-bedrock',
             label: 'Locked Bedrock',
+            drafts: false,
             preset: {
               endpoint: EModelEndpoint.bedrock,
               model: 'global.anthropic.claude-fable-5-2',
@@ -508,6 +509,7 @@ describe('Bedrock custom instructions (system field)', () => {
           {
             name: 'locked-empty',
             label: 'Locked Empty',
+            drafts: false,
             preset: {
               endpoint: EModelEndpoint.bedrock,
               model: 'global.anthropic.claude-fable-5-2',

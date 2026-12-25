@@ -256,6 +256,7 @@ const Toolbar: NamedExoticComponent<MessageToolbarProps> = memo(function Toolbar
     useIsCompactionCovered = noCompaction,
     useHasPendingTurn,
     renderDeleteDialog,
+    editsReplies = true,
   } = useMessagesHost();
   const { hidesWorkNotes } = useMessagePartsHost();
   const renderPlaygroundGap = usePlaygroundGap();
@@ -499,20 +500,24 @@ const Toolbar: NamedExoticComponent<MessageToolbarProps> = memo(function Toolbar
       )}
 
       {/* Edit Button */}
-      {!threadReadOnly && isEditableEndpoint && !hideEditButton && !withheld.has('edit') && (
-        <HoverButton
-          id={`edit-${message.messageId}`}
-          disabledReason={
-            editingPlayground && !isEditing ? localize('com_ui_unsaved_changes') : undefined
-          }
-          onClick={onEdit}
-          title={localize('com_ui_edit')}
-          icon={icons.edit}
-          isActive={isEditing}
-          isLast={isLast}
-          reveal={revealOnHover}
-        />
-      )}
+      {(editsReplies || message.isCreatedByUser === true || renderPlaygroundGap) &&
+        !threadReadOnly &&
+        isEditableEndpoint &&
+        !hideEditButton &&
+        !withheld.has('edit') && (
+          <HoverButton
+            id={`edit-${message.messageId}`}
+            disabledReason={
+              editingPlayground && !isEditing ? localize('com_ui_unsaved_changes') : undefined
+            }
+            onClick={onEdit}
+            title={localize('com_ui_edit')}
+            icon={icons.edit}
+            isActive={isEditing}
+            isLast={isLast}
+            reveal={revealOnHover}
+          />
+        )}
 
       {/* Playground has no overflow menu: the delete action sits in the row, behind the same confirmation. */}
       {renderPlaygroundGap && canDelete && !deleteReason && (

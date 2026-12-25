@@ -255,6 +255,9 @@ export const messageToolCallPart = (params: q.ToolCallPartParams, baseUrl = BASE
 export const playground = (conversationId: string) =>
   `${messagesRoot}/playground/${encodeURIComponent(conversationId)}`;
 
+export const messagesDrafts = (messageId: string) =>
+  `${messagesRoot}/draft/${encodeURIComponent(messageId)}`;
+
 export const messagesBranch = () => `${messagesRoot}/branch`;
 
 const shareRoot = `${BASE_URL}/api/share`;

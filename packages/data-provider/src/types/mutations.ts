@@ -417,6 +417,18 @@ export type EditArtifactOptions = MutationOptions<
   Error
 >;
 
+/** Saves the user's edit to one draft block; `index` counts drafts across the message. */
+export type TEditDraftRequest = TEditArtifactRequest;
+
+export type TEditDraftResponse = TEditArtifactResponse;
+
+export type EditDraftOptions = MutationOptions<
+  TEditDraftResponse,
+  TEditDraftRequest,
+  unknown,
+  Error
+>;
+
 export type TBranchMessageRequest = {
   messageId: string;
   agentId: string;

@@ -229,6 +229,7 @@ export const DynamicQueryKeys = {
 } as const;
 
 export enum MutationKeys {
+  editDraft = 'editDraft',
   createIssueReport = 'createIssueReport',
   markBannerSeen = 'markBannerSeen',
   dismissBanner = 'dismissBanner',

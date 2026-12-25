@@ -11,6 +11,7 @@ export * from './acl/sync';
 export * from './credentials';
 /* Artifacts */
 export * from './artifacts';
+export * from './drafts';
 /* Admin */
 export * from './admin';
 export * from './cdn';
@@ -157,6 +158,7 @@ export * from './files';
 export * from './kb';
 /* Images */
 export * from './images';
+export * from './formats';
 /* Storage */
 export * from './storage';
 /* Tools */

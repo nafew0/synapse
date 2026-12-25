@@ -2985,6 +2985,7 @@ class AgentClient extends BaseClient {
         getUserKeyValues: db.getUserKeyValues,
         getToolFilesByIds: db.getToolFilesByIds,
         getInstitutionKbCatalog: db.listReadyKbCatalog,
+        getInstitutionFormatCatalog: db.listApprovedKbFormats,
         getCodeGeneratedFiles: db.getCodeGeneratedFiles,
         filterFilesByAgentAccess,
         uploadRegistry: require('~/server/services/Files/Code/uploads').uploadRegistry,

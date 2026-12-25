@@ -1,6 +1,6 @@
 import { logger } from '@librechat/data-schemas';
 import { hasActivePiiPatterns, ResourceType } from 'librechat-data-provider';
-import type { FileMethods, KbMethods } from '@librechat/data-schemas';
+import type { KbFormatMethods, FileMethods, KbMethods } from '@librechat/data-schemas';
 import type { Agent } from 'librechat-data-provider';
 import type { Response } from 'express';
 import type {
@@ -118,9 +118,11 @@ export interface RemoteAgentWiring extends AppDeps, AppInitialization {
       | keyof AppInitialization
       | 'filterFilesByAgentAccess'
       | 'getInstitutionKbCatalog'
+      | 'getInstitutionFormatCatalog'
       | 'hasEntityEmbeddings'
     > &
     Partial<Pick<KbMethods, 'listReadyKbCatalog'>> &
+    Partial<Pick<KbFormatMethods, 'listApprovedKbFormats'>> &
     MCPStrictDeps &
     Parameters<typeof createChatCompletionOutput>[0]['storage'] &
     ResponseRuntimeStorage;
@@ -488,6 +490,7 @@ function createDeps(wiring: RemoteAgentWiring): RemoteAgentDeps {
       loadCodeApiKey: wiring.loadCodeApiKey,
       getToolFilesByIds: db.getToolFilesByIds,
       getInstitutionKbCatalog: db.listReadyKbCatalog,
+      getInstitutionFormatCatalog: db.listApprovedKbFormats,
       getCodeGeneratedFiles: db.getCodeGeneratedFiles,
       getRoleByName: db.getRoleByName,
     },

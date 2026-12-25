@@ -13,8 +13,10 @@ describe('Office Assistant manifest model_parameters', () => {
   const manifest = load(fs.readFileSync(manifestPath, 'utf8')) as Manifest;
   const params = extractLibreChatParams(manifest.master.model_parameters);
 
-  it('sets the context window just under the 100K price jump', () => {
-    expect(params.maxContextTokens).toBe(90000);
+  it('keeps the prompt budget well under the 100K price jump', () => {
+    expect(params.maxContextTokens).toBe(122000);
+    const { maxOutputTokens } = params.modelOptions as { maxOutputTokens: number };
+    expect(Number(params.maxContextTokens) - maxOutputTokens).toBeLessThan(100000);
   });
 
   it('caps a single tool result at 10,000 characters', () => {
@@ -25,7 +27,7 @@ describe('Office Assistant manifest model_parameters', () => {
     expect(params.modelOptions).toEqual({
       thinking: true,
       effort: 'medium',
-      maxOutputTokens: 32000,
+      maxOutputTokens: 64000,
     });
   });
 });

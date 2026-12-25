@@ -216,6 +216,8 @@ export type MessageUsageProps = {
  * yet, by augmenting `@librechat/chat/react`.
  */
 export interface MessagesHost {
+  /** False when replies are not edited as a whole outside the playground. Offered when absent. */
+  editsReplies?: boolean;
   renderDeleteDialog?: (props: {
     conversation: TConversation;
     messageId: string;

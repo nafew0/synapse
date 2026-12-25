@@ -7,6 +7,7 @@ export { createAdminGroupsHandlers } from './groups';
 export { createAdminRolesHandlers, createRolePermissionsUpdateHandler } from './roles';
 export { createAdminSkillsSyncAccess, createAdminSkillsSyncHandlers } from './skills';
 export { createAdminKbHandlers, KB_UPLOAD_EXTENSIONS } from './kb';
+export { createAdminFormatHandlers, createKbFormatHooks, toFormatView } from './formats';
 export { createAdminUsersHandlers } from './users';
 export { createAdminAuditLogHandlers } from './auditLog';
 export { createAdminMembersHandlers, buildMemberWorkbook } from './members';
@@ -37,6 +38,7 @@ export type {
 } from './roles';
 export type { AdminSkillSyncAccessDeps, AdminSkillSyncDeps } from './skills';
 export type { AdminKbDeps } from './kb';
+export type { AdminFormatDeps, KbFormatHooks } from './formats';
 export type { AdminUsersDeps } from './users';
 export type { AdminAuditLogDeps } from './auditLog';
 export type { AdminMembersDeps, ExportableMember } from './members';

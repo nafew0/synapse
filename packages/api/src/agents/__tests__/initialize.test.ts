@@ -2718,6 +2718,7 @@ describe('initializeAgent — stable and dynamic instruction fields', () => {
         {
           name: 'clock',
           label: 'Clock',
+          drafts: false,
           handoff: true,
           preset: {
             endpoint: EModelEndpoint.openAI,

@@ -183,6 +183,8 @@ function useEndpointsConfig() {
 }
 
 export const appMessagesHost: MessagesHost = {
+  /** Replies are edited through their draft blocks. */
+  editsReplies: false,
   renderDeleteDialog: (props) => <DeleteDialog {...props} />,
   useHour12: useClockFormat,
   useDescribeSavedError,

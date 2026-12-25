@@ -37,8 +37,13 @@ import type {
   TurnFileConsumers,
   RepositoryInstructionMode,
 } from 'librechat-data-provider';
+import type {
+  AppConfig,
+  IMongoFile,
+  FileOwnerScope,
+  KbFormatCatalogEntry,
+} from '@librechat/data-schemas';
 import type { GenericTool, LCToolRegistry, ToolMap, LCTool } from '@librechat/agents';
-import type { AppConfig, IMongoFile, FileOwnerScope } from '@librechat/data-schemas';
 import type { Response as ServerResponse } from 'express';
 import type {
   TFileUpdate,
@@ -155,6 +160,7 @@ import {
   isFatalAgentInitializationError,
 } from './errors';
 import { assertChatProjectInstructions, ChatProjectResourcesChangedError } from '../projects/turn';
+import { INSTITUTION_FORMAT_TOOL_NAME, buildInstitutionFormatInstructions } from '~/formats/tool';
 import { AGENT_TEMPORAL_INSTRUCTIONS_KEY, getTemporalAgentInstructions } from './contextUpdates';
 import { registerMemoryTools, memoryToolUsageGuard, agentHasInlineMemoryTools } from './memory';
 import { extractAgentContent, extractSkillContent } from '../protection/adapters/submissions';
@@ -182,6 +188,7 @@ import { prepareQueuedCodeFileContext } from '~/files/code/queued';
 import { ContextPartKeys, contributeContext } from './systemParts';
 import { registerArtifactTools } from '~/exhibit/tools/register';
 import { ContentFilterError } from '../middleware/contentFilter';
+import { getInstitutionFormatCatalog } from '~/formats/catalog';
 import { resolveToolRoleGrants } from '~/tools/rolePermissions';
 import { createRequestAgentExecutionContext } from './runtime';
 import { resolveTurnDeliveryRouting } from './files/delivery';
@@ -1196,6 +1203,8 @@ export interface InitializeAgentDbMethods extends EndpointDbMethods {
   recordFilesUsage: (files: readonly { file_id: string }[], owner: FileOwnerScope) => Promise<void>;
   /** Get owner-scoped project files with optional content. */
   getProjectFiles: GetProjectFiles;
+  /** The institution's approved formats; when any, agents with a sandbox get `institution_format`. */
+  getInstitutionFormatCatalog?: (tenantId: string) => Promise<KbFormatCatalogEntry[]>;
   /** Get files from database */
   getFiles: (filter: unknown, sort: unknown, select: unknown) => Promise<unknown[]>;
   /** Filter files by agent access permissions (ownership or agent attachment) */
@@ -1557,6 +1566,25 @@ export async function initializeAgent(
       contributeContext(agent, ContextPartKeys.institutionKb, kbInstructions);
       logger.debug(
         `[kb] ${INSTITUTION_KB_TOOL_NAME} offered to ${agent.id} (tenant ${kbTenantId}, ${catalog.length} documents)`,
+      );
+    }
+  }
+
+  /** Formats are built by scripts in the sandbox, so only agents that run code get them. */
+  if (
+    db.getInstitutionFormatCatalog &&
+    kbTenantId &&
+    agent.tools?.includes(Tools.execute_code) &&
+    !agent.tools.includes(INSTITUTION_FORMAT_TOOL_NAME)
+  ) {
+    const formats = await getInstitutionFormatCatalog(kbTenantId, db.getInstitutionFormatCatalog);
+    if (formats.length > 0) {
+      agent.tools = [...agent.tools, INSTITUTION_FORMAT_TOOL_NAME];
+      const formatInstructions = buildInstitutionFormatInstructions(formats);
+      recordConfiguredInstructions(agent, formatInstructions);
+      contributeContext(agent, ContextPartKeys.institutionFormats, formatInstructions);
+      logger.debug(
+        `[formats] ${INSTITUTION_FORMAT_TOOL_NAME} offered to ${agent.id} (tenant ${kbTenantId}, ${formats.length} formats)`,
       );
     }
   }

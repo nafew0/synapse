@@ -16,6 +16,7 @@ export {
   kbIngestJobSchema,
   kbStorageDailySchema,
   kbDocumentVersionSchema,
+  kbFormatSchema,
 } from './kb';
 export { default as codeEnvironmentSchema } from './codeEnvironment';
 export { default as conversationTagSchema } from './conversationTag';

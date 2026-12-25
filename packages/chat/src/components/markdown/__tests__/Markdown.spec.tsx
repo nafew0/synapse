@@ -218,6 +218,29 @@ describe('Markdown', () => {
     expect(container).toHaveTextContent('Ask [[ada]] about it.');
   });
 
+  it('draws the source a host prepared, inside the host’s wrapper', () => {
+    const useSource = (content: string) => ({
+      content: content.replace('draft', 'letter'),
+      wrap: (reply: React.ReactNode) => <div data-testid="prepared">{reply}</div>,
+    });
+    draw('Your draft.', { markdownExtensions: () => ({ useSource }) });
+    expect(screen.getByTestId('prepared')).toHaveTextContent('Your letter.');
+  });
+
+  it('keeps drawing a reply whose host registers its extensions after the first render', () => {
+    let registered: { useSource: (content: string) => { content: string } } | null = null;
+    const host = createMessagePartsHost({ markdownExtensions: () => registered });
+    const view = (content: string) => (
+      <MessagePartsHostProvider host={host}>
+        <Markdown content={content} isLatestMessage={false} />
+      </MessagePartsHostProvider>
+    );
+    const { container, rerender } = render(view('First.'));
+    registered = { useSource: (content) => React.useMemo(() => ({ content }), [content]) };
+    rerender(view('Second.'));
+    expect(container).toHaveTextContent('Second.');
+  });
+
   describe('a reply that cites its sources', () => {
     const cited =
       'North **grew**\ue202turn0search0 fast \\ue200\\ue202turn0search1\\ue202turn1news2\\ue201.\n\n' +

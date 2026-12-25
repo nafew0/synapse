@@ -45,6 +45,7 @@ export type {
   MarkdownCodeBlockProps,
   MarkdownMermaidProps,
   MarkdownExtensions,
+  MarkdownSource,
   MessagePartsUserTextPreferences,
   ExhibitPanel,
   ToolCallChrome,

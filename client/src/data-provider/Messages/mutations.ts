@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { dataService, QueryKeys, MutationKeys, Constants } from 'librechat-data-provider';
-import type { UseMutationResult, UseMutationOptions } from '@tanstack/react-query';
+import type { QueryClient, UseMutationResult, UseMutationOptions } from '@tanstack/react-query';
 import type * as t from 'librechat-data-provider';
 
 import { getResponseStatus } from '~/utils/errors';
@@ -8,6 +8,38 @@ import { getResponseStatus } from '~/utils/errors';
 type EditArtifactContext = {
   previousMessages: Record<string, t.TMessage[] | undefined>;
   updatedConversationId: string | null;
+};
+
+/**
+ * Writes what the server saved for a message into the cached conversation. A message saved before
+ * its conversation got an id is still cached under `new`, so that is tried second.
+ */
+const setSavedMessage = (
+  queryClient: QueryClient,
+  messageId: string,
+  conversationId: string | null | undefined,
+  saved: Partial<t.TMessage>,
+): void => {
+  const update = (id?: string | null): boolean => {
+    if (!id) {
+      return false;
+    }
+    let found = false;
+    queryClient.setQueryData<t.TMessage[]>([QueryKeys.messages, id], (prev) => {
+      const targetIndex = prev?.findLastIndex((message) => message.messageId === messageId) ?? -1;
+      if (!prev || targetIndex === -1) {
+        return prev;
+      }
+      found = true;
+      const next = [...prev];
+      next[targetIndex] = { ...next[targetIndex], ...saved };
+      return next;
+    });
+    return found;
+  };
+  if (!update(conversationId)) {
+    update(Constants.NEW_CONVO as string);
+  }
 };
 
 export const useEditArtifact = (
@@ -59,55 +91,40 @@ export const useEditArtifact = (
      * On success: Update with server response to ensure consistency
      */
     onSuccess: (data, vars, context) => {
-      let targetNotFound = true;
-      const setMessageData = (conversationId?: string | null) => {
-        if (!conversationId) {
-          return;
-        }
-        queryClient.setQueryData<t.TMessage[]>([QueryKeys.messages, conversationId], (prev) => {
-          if (!prev) {
-            return prev;
-          }
-
-          const newArray = [...prev];
-          let targetIndex: number | undefined;
-
-          for (let i = newArray.length - 1; i >= 0; i--) {
-            if (newArray[i].messageId === vars.messageId) {
-              targetIndex = i;
-              targetNotFound = false;
-              break;
-            }
-          }
-
-          if (targetIndex == null) {
-            return prev;
-          }
-
-          newArray[targetIndex] = {
-            ...newArray[targetIndex],
-            artifactRevisions: data.artifactRevisions,
-            content: data.content,
-            text: data.text,
-          };
-
-          return newArray;
-        });
-      };
-      setMessageData(data.conversationId);
-      if (targetNotFound) {
-        console.warn(
-          'Edited Artifact Message not found in cache, trying `new` as `conversationId`',
-        );
-        setMessageData(Constants.NEW_CONVO as string);
-      }
-
+      setSavedMessage(queryClient, vars.messageId, data.conversationId, {
+        artifactRevisions: data.artifactRevisions,
+        content: data.content,
+        text: data.text,
+      });
       onSuccess?.(data, vars, context);
     },
     ...options,
   };
 
   return useMutation(mutationOptions);
+};
+
+/**
+ * Saves the user's edit to one draft block. The cache is updated from the server's reply only:
+ * the card sends its stored body as `original`, so an optimistic write would make a second
+ * quick save send text the server has not stored yet.
+ */
+export const useEditDraft = (
+  options?: t.EditDraftOptions,
+): UseMutationResult<t.TEditDraftResponse, Error, t.TEditDraftRequest> => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: [MutationKeys.editDraft],
+    mutationFn: (variables: t.TEditDraftRequest) => dataService.editDraft(variables),
+    ...options,
+    onSuccess: (data, vars, context) => {
+      setSavedMessage(queryClient, vars.messageId, data.conversationId, {
+        content: data.content,
+        text: data.text,
+      });
+      options?.onSuccess?.(data, vars, context);
+    },
+  });
 };
 
 type BranchMessageContext = {

@@ -12,6 +12,7 @@ const spec = {
   label: 'Research Assistant',
   handoff: true,
   showInMenu: false,
+  drafts: false,
   executeCode: true,
   skills: true,
   mcpServers: ['research'],

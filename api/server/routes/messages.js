@@ -5,6 +5,7 @@ const { feedbackSchema } = require('librechat-data-provider');
 const {
   historyOwnership,
   handleArtifactEdit,
+  handleDraftEdit,
   handleDeleteMessage,
   playgroundHandler,
   createPlaygroundAuthor,
@@ -435,6 +436,9 @@ const artifactEditDeps = {
 };
 router.post('/artifact/:messageId', configMiddleware, (req, res) =>
   handleArtifactEdit(req, res, artifactEditDeps),
+);
+router.post('/draft/:messageId', configMiddleware, (req, res) =>
+  handleDraftEdit(req, res, artifactEditDeps),
 );
 
 router.get('/:conversationId', prepareMessageRequestValidation, async (req, res) => {

@@ -205,6 +205,18 @@ export type MarkdownExtensions = {
   remarkPlugins?: PluggableList;
   /** Elements by node name, for what those plugins produce. One can also replace a package element. */
   elements?: { [nodeType: string]: ElementType };
+  /**
+   * A hook that prepares a reply's markdown before it is parsed. It must return the same object
+   * until its result changes.
+   */
+  useSource?: (content: string) => MarkdownSource;
+};
+
+/** A reply's markdown as the host prepared it. */
+export type MarkdownSource = {
+  content: string;
+  /** Wraps the drawn reply, for elements that read what the preparation found. */
+  wrap?: (reply: ReactNode) => ReactNode;
 };
 
 /** What a part asks the host's image renderer to draw: an attached image, opened full size on click. */

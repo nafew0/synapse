@@ -61,7 +61,8 @@ export default function EditContentParts({
   const editableParts = useMemo<EditablePart[]>(() => {
     const result: EditablePart[] = [];
     content.forEach((part, localIndex) => {
-      if (!part || !isEditablePart(part)) {
+      /** Only the reply's own text is edited; reasoning stays as it was written. */
+      if (part?.type !== ContentTypes.TEXT || !isEditablePart(part)) {
         return;
       }
       const original = getPartText(part);

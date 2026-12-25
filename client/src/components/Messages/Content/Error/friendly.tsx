@@ -46,6 +46,7 @@ const offline = copy('com_error_title_offline', 'com_error_chat_offline');
 const unavailable = copy('com_error_title_unavailable', 'com_error_chat_unavailable', false);
 const unknown = copy('com_error_title_unknown', 'com_error_chat_unknown');
 const tools = copy('com_error_title_tools', 'com_error_chat_tools');
+const outputTooLong = copy('com_error_title_output_too_long', 'com_error_output_too_long');
 const setup = (body: TranslationKeys) => copy('com_error_title_setup', body, false);
 const limit = (body: TranslationKeys, retry = false) => copy('com_error_title_limit', body, retry);
 const access = (body: TranslationKeys) => copy('com_error_title_access', body, false);
@@ -76,6 +77,8 @@ const chatErrors: Record<string, TChatErrorCopy> = {
     'com_error_connection_lost',
   ),
   [PublicErrorCodes.STEP_LIMIT]: copy('com_error_title_stopped', 'com_error_step_limit'),
+  [PublicErrorCodes.OUTPUT_TOO_LONG]: outputTooLong,
+  [ErrorTypes.TOOL_CALL_TRUNCATED]: outputTooLong,
   [PublicErrorCodes.NOT_FOUND]: unknown,
   [PublicErrorCodes.FORBIDDEN]: access('com_error_forbidden'),
   [PublicErrorCodes.UNKNOWN]: unknown,
