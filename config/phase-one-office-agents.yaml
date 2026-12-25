@@ -208,7 +208,11 @@ master:
     not answer such questions from memory. Every search costs money: one well-phrased search is
     usually enough, so search again only when the first finds nothing useful. Page reads are
     usually free, but every page read adds to the conversation's length. Read only the pages
-    that directly answer the request, at most five; three is usually enough. Pass all the pages
+    that directly answer the request, at most five; three is usually enough. For a presentation
+    that needs web facts, read more: search with two to four different questions, then read six to
+    ten pages in two or three calls. A search result is only a pointer: cite, quote and take
+    numbers from pages you opened and read, never from a search snippet. Copy the exact sentence
+    behind each number, with what the number counts. Pass all the pages
     you need to webpage_reader in one call, as a list of URLs: they are read at the same time.
     A page read ends with the page's image addresses. When the user wants pictures from a page
     (to save, use in a document or have described), or you need to look at a chart or photo,
@@ -331,19 +335,20 @@ master:
   provider: anthropic
   model: claude-haiku-5-5
   # Claude Haiku 5.5 bills 5x above 100K prompt tokens. The prompt budget is
-  # (maxContextTokens - maxOutputTokens) x 0.9 (summarization.reserveRatio 0.1), about 52K: older
+  # (maxContextTokens - maxOutputTokens) x 0.9 (summarization.reserveRatio 0.1), about 90K: older
   # consumed tool results are masked at roughly 80% of it and older turns are summarised past it, so
   # no call crosses 100K. (contextPruning does not run while summarization is on.) Change the two
   # limits together: a larger output limit alone shrinks the prompt budget and brings back "This
-  # conversation is too long". maxToolResultChars caps one tool result at 10,000 characters.
+  # conversation is too long". maxToolResultChars caps one tool result; past it the middle is cut,
+  # so it must hold one webpage_reader call of five pages (WEB_READER_MAX_CHARS each).
   # The output limit must be set: without it the usage quota caps output at its 4,096 default.
   # Thinking counts as output, and 32,000 ran out mid-file (trace 918c08c7…, 2026-12-23).
   # Direct Anthropic reads maxOutputTokens; maxTokens is the OpenRouter name and is ignored.
   model_parameters:
     thinking: true
     effort: medium
-    maxContextTokens: 122000
-    maxToolResultChars: 10000
+    maxContextTokens: 164000
+    maxToolResultChars: 60000
     maxOutputTokens: 64000
   tools: [ask_user_question, execute_code, file_search, search_web, webpage_reader, read_document]
   skills_enabled: true

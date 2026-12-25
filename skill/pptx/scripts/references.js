@@ -26,6 +26,8 @@ const text = (value) => (typeof value === 'string' || typeof value === 'number' 
 const digits = (number, bn) => (bn ? String(number).replace(/\d/g, (digit) => '০১২৩৪৫৬৭৮৯'[digit]) : String(number));
 const quote = (ids) => ids.map((id) => JSON.stringify(id)).join(', ');
 const uncited = (value) => (typeof value === 'string' ? value.replace(MARKER, '') : value);
+/** The ids a text cites, in order. */
+const readIds = (value) => [...String(value).matchAll(MARKER)].flatMap(([, ids]) => (ids.startsWith('@') ? ids.split(/[;,]/) : [ids])).map((id) => id.trim().replace(/^@/, ''));
 const isReferences = (title) => REFERENCES_TITLE.test(title ?? '');
 
 /** The address as people compare it: the same page with or without www, a slash or an anchor. */
@@ -245,4 +247,4 @@ function referencePages(references, ruler, bn) {
   }));
 }
 
-module.exports = { cite, isReferences, readReferences, referencePages, referenceTexts, uncited, usesBangla: (value) => bangla.test(value) };
+module.exports = { MARKER, readIds, cite, isReferences, readReferences, referencePages, referenceTexts, uncited, usesBangla: (value) => bangla.test(value) };

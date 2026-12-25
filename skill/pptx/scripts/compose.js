@@ -25,6 +25,7 @@ const { chooseLook } = require('./look');
 const { ARROW_POINT, Ruler, dressPages, layoutPages, splitTitles, textsOf, withoutDesigns } = require('./flow');
 const { illustrate, onTopic } = require('./topics');
 const { echo, echoTones, lightGround, varyGrounds } = require('./ground');
+const { checkContent } = require('./evidence');
 const { cite, isReferences, readReferences, referencePages, referenceTexts, uncited, usesBangla } = require('./references');
 
 const WIDTH = 40 / 3;
@@ -437,7 +438,8 @@ function renderPage(deck, slide, page, theme, base, frame) {
     text({ text: String(frame.pageNumber), box: [12.08, 7.07, 0.6, 0.27], role: 'caption', color: footerColor, align: 'right' });
   }
   const urls = [...new Set([...(page.urls ?? []), ...page.elements.filter((e) => e.type === 'image').map((e) => e.url)].filter(Boolean))];
-  const notes = [page.notes, urls.length && `Sources:\n${urls.join('\n')}`].filter(Boolean);
+  const quoted = (page.evidence ?? []).map((quote) => `"${quote}"`);
+  const notes = [page.notes, quoted.length && `Evidence:\n${quoted.join('\n')}`, urls.length && `Sources:\n${urls.join('\n')}`].filter(Boolean);
   slide.addNotes(notes.join('\n\n'));
 }
 
@@ -615,8 +617,9 @@ async function main() {
   if (selected !== null && outline.slides[selected - 1].dropped) throw new Error('compose.js makes the References slide itself: build the whole deck to see it.');
 
   const pages = readPages(outline, base, selected);
+  const evidence = process.env.PPTX_CONTENT_CHECKS === 'off' ? [] : checkContent(pages, outline.references);
   const cited = cite(pages, given, { complete: selected === null, bn });
-  cited.pages.forEach((page, i) => { pages[i].page = page; });
+  cited.pages.forEach((page, i) => { pages[i].page = { ...page, evidence: evidence[i] ?? [] }; });
   outline.slides[0].title = uncited(outline.slides[0].title);
   if (own.length && selected === null) {
     if (!cited.references.length) throw new Error(`Page ${outline.slides.indexOf(own[0]) + 1}: compose.js makes the References slide itself. Take this page out, list the sources in the outline's "references", and cite each one on the slides as [@id].`);

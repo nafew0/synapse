@@ -13,15 +13,22 @@ describe('Office Assistant manifest model_parameters', () => {
   const manifest = load(fs.readFileSync(manifestPath, 'utf8')) as Manifest;
   const params = extractLibreChatParams(manifest.master.model_parameters);
 
-  it('sets the context window just under the 100K price jump', () => {
-    expect(params.maxContextTokens).toBe(90000);
+  it('leaves room for ten web pages in the prompt, below the 100K price jump', () => {
+    const { maxOutputTokens } = manifest.master.model_parameters;
+    const promptBudget = (Number(params.maxContextTokens) - Number(maxOutputTokens)) * 0.9;
+    expect(promptBudget).toBeGreaterThan(75000);
+    expect(promptBudget).toBeLessThan(100000);
   });
 
-  it('caps a single tool result at 10,000 characters', () => {
-    expect(params.maxToolResultChars).toBe(10000);
+  it('keeps one read of five 12,000-character pages whole', () => {
+    expect(params.maxToolResultChars).toBeGreaterThanOrEqual(5 * 12000);
   });
 
   it('keeps LibreChat-only keys out of the model request options', () => {
-    expect(params.modelOptions).toEqual({ reasoning_effort: 'medium' });
+    expect(params.modelOptions).toEqual({
+      thinking: true,
+      effort: 'medium',
+      maxOutputTokens: 64000,
+    });
   });
 });
