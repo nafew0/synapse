@@ -10,8 +10,8 @@ const families = require('./overview-themes.json');
 const palettes = require('./palettes.json');
 const infographics = require('../infographics/manifest.json').filter((design) => !design.unsafe);
 
-/** Item counts each infographic kind has designs for. */
-const infographicCounts = infographics.reduce((counts, design) => {
+/** Item counts each infographic kind has designs for, whatever the subject. */
+const infographicCounts = infographics.filter((design) => !design.about).reduce((counts, design) => {
   (counts[design.kind] ??= new Set()).add(design.items);
   return counts;
 }, {});
@@ -23,6 +23,7 @@ const { accentRamp, blends, contrast, mix } = require('./colors');
 const { layoutCover } = require('./cover');
 const { chooseLook } = require('./look');
 const { ARROW_POINT, Ruler, dressPages, layoutPages, splitTitles, textsOf, withoutDesigns } = require('./flow');
+const { illustrate, onTopic } = require('./topics');
 
 const WIDTH = 40 / 3;
 const HEIGHT = 7.5;
@@ -149,9 +150,9 @@ function shadeOf({ dark, primary, secondary, accent, white }) {
 /** Colours for cover artwork: two quiet tones near the background, then the palette's own. */
 function artTones(colors, onDark) {
   const { dark, paper, primary, secondary, accent } = colors;
-  if (!onDark) return { faint: mix(paper, primary, 0.1), soft: mix(paper, primary, 0.26), primary, secondary: mix(primary, secondary, 0.55), accent };
-  if (contrast(primary, dark) < 1.5) return { faint: mix(dark, 'FFFFFF', 0.1), soft: mix(dark, 'FFFFFF', 0.22), primary: mix(dark, 'FFFFFF', 0.42), secondary, accent };
-  return { faint: mix(dark, primary, 0.3), soft: mix(dark, primary, 0.6), primary, secondary, accent };
+  if (!onDark) return { paper, faint: mix(paper, primary, 0.1), soft: mix(paper, primary, 0.26), primary, secondary: mix(primary, secondary, 0.55), accent };
+  if (contrast(primary, dark) < 1.5) return { paper, faint: mix(dark, 'FFFFFF', 0.1), soft: mix(dark, 'FFFFFF', 0.22), primary: mix(dark, 'FFFFFF', 0.42), secondary, accent };
+  return { paper, faint: mix(dark, primary, 0.3), soft: mix(dark, primary, 0.6), primary, secondary, accent };
 }
 
 /** Size, weight, face and language for a run of text, with the Bangla font policy applied. */
@@ -225,7 +226,7 @@ function renderPage(deck, slide, page, theme, base, frame) {
       slide: frame.slideIndex, page: frame.number, box: [box.x, box.y, box.w, box.h], kind: data.kind, items,
       ...(data.minSize ? { minSize: data.minSize, tolerance: data.tolerance, also: siblings[data.kind] ?? [] } : {}),
       ...(data.centre ? { centre: textValue(data.centre) } : {}),
-      seed: `${frame.seed}:${frame.number}`, font: theme.bodyFont,
+      seed: `${frame.seed}:${frame.number}`, onTopic: onTopic(infographics, `${page.title} ${frame.subject}`), font: theme.bodyFont,
       accents: theme.accents, ink: colors.ink, paper: colors.paper,
       colors: { ink: colors.ink, paper: colors.paper, dark: colors.dark, surface: colors.surface },
     });
@@ -361,6 +362,9 @@ function renderPage(deck, slide, page, theme, base, frame) {
           });
           break;
         }
+        case 'figure':
+          frame.placements.push({ slide: frame.slideIndex, page: frame.number, box: item.box, figure: item.figure.id, alt: item.figure.title });
+          break;
         case 'art':
           art(item);
           break;
@@ -540,7 +544,7 @@ function readPages(outline, base, selected) {
       if (!isFlow(page) && !page.cover && (!page.heading || !Array.isArray(page.elements) || !page.elements.length)) {
         throw new Error('Give the page a flow, a cover, or a heading box and at least one content element.');
       }
-      return [{ number, file, page }];
+      return [{ number, file, page, subject: typeof entry.subject === 'string' ? entry.subject : '' }];
     } catch (error) {
       throw new Error(`Page ${number} (${file}): ${error.message}`, { cause: error });
     }
@@ -567,6 +571,10 @@ async function main() {
   }
 
   const pages = readPages(outline, base, selected);
+  const seed = `${outline.slides[0].title}:${look.palette}:${look.cover}`;
+  const illustrated = illustrate(pages, outline.slides[0].title, seed, outline.figures !== false && selected === null);
+  illustrated.pages.forEach((page, i) => { pages[i].page = page; });
+  theme.notes.push(...illustrated.notes);
   if (outline.designs !== false) dressPages(pages.map(({ page }) => page), hasDesign).forEach((page, i) => { pages[i].page = page; });
   const ruler = new Ruler(theme);
   ruler.load(pages.flatMap(({ page }) => [...textsOf(page), ...splitTitles(page.title), 'X']));
@@ -593,7 +601,7 @@ async function main() {
     let previous = [];
     let slideIndex = 0;
     splits = [];
-    for (const { number, file, page } of pages) {
+    for (const { number, file, page, subject } of pages) {
       try {
         const slides = isFlow(page)
           ? layoutPages(withoutDesigns(page, (block) => native.has(number) || !hasDesign(block, page)), ruler, previous, outline.slideCount === undefined)
@@ -606,7 +614,7 @@ async function main() {
           const shown = selected === null ? slideIndex : number;
           renderPage(deck, deck.addSlide(), layout ? { ...part, background: layout.background ?? part.background, heading: layout.heading, elements: layout.elements } : part, theme, base, {
             pageNumber: numbered && shown > 1 && !last ? shown : null,
-            placements, slideIndex, number, flow: Boolean(layout), seed: `${outline.slides[0].title}:${look.palette}:${look.cover}`,
+            placements, slideIndex, number, flow: Boolean(layout), seed, subject,
           });
         }
       } catch (error) {

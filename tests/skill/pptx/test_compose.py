@@ -265,8 +265,10 @@ def test_infographic_is_filled_in_order_and_takes_the_palette(composition, tmp_p
     result = build(outline, deck_path)
     assert result.returncode == 0, result.stdout + result.stderr
     texts = slot_texts(Presentation(deck_path).slides[1])
-    assert texts['slot:item1.head'].startswith('Plan') or texts.get('slot:item1.text', '').startswith('Plan')
-    assert any('Review' in text for text in texts.values())
+    found = [(texts.get(f'slot:item{n}.head') or texts.get(f'slot:item{n}.text', '')).split('\n')[0] for n in range(1, len(CYCLE) + 1)]
+    heads = [item['head'] if isinstance(item, dict) else item[0] for item in CYCLE]
+    # A cycle may start at any slot, but goes round in the order given.
+    assert any(all(text.startswith(head) for text, head in zip(found, heads[n:] + heads[:n])) for n in range(len(heads))), found
     with zipfile.ZipFile(deck_path) as package:
         theme = package.read('ppt/theme/theme1.xml').decode()
     assert f'<a:accent1><a:srgbClr val="{PALETTES["harbour"]["colors"]["primary"]}"/></a:accent1>' in theme

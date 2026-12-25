@@ -125,6 +125,9 @@ This rewrites `picks-v1.json`, the theme JSON files and `../pptx-themes/config.j
 `skill/pptx/infographics` and the theme masters. It also prints the changes and any gaps: a kind
 and item count with fewer than 2 designs, or a theme with no cover or content layout.
 
+**Designs drawn for one subject** (coins, plants, test tubes) carry `"about": "<words>"` in
+`picks-v1.json`. The composer uses such a design only on a slide about one of those words.
+
 ## 5. Fit and audit (two minutes)
 
 The packs' own text boxes are looser than the shapes behind them, so after any change to the
@@ -140,3 +143,20 @@ python3 audit.py deck.pptx              # the same check for any deck
 `fit.py` marks a design `unsafe` when its text would be too cramped, its lettering is incomplete or
 its items do not read in order. The composer skips those. `REVIEWED` in `fit.py` lists the ones
 dropped by eye.
+
+## 6. Figures (20 seconds)
+
+Pack A's scene decks hold drawings of people and places, each one group of vector shapes.
+`figures.py` lifts the ones named in `figures-v1.json` into `skill/pptx/figures`, one deck per set:
+
+```bash
+uv run --no-project --python 3.12 --with python-pptx --with lxml python -I figures.py "$OUT/catalogue.jsonl" ../../skill/pptx/figures --picks figures-v1.json
+uv run --no-project --python 3.12 --with python-pptx --with lxml python -I figures.py "$OUT/catalogue.jsonl" /tmp/look --sets "Science,Meeting"   # every scene of a set, to choose from
+```
+
+- Colours become theme slots, so a figure takes each deck's palette. Sets in `NATURAL` keep their own.
+- Each pick has a `title` (what is drawn, also its description for screen readers), `words` (its
+  subjects) and `shared` (its set's subjects, which count for less). `topics.js` matches a slide's
+  `subject` against them, so a new figure is found only by the words given here.
+- When a slide gets the wrong figure, fix the words, or add a synonym in `topics.js`.
+- Leave out drawings with text, brands, flags or anything unfit for a university audience.
