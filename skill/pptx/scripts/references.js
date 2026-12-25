@@ -219,20 +219,23 @@ function referencePages(references, ruler, bn) {
     });
   };
 
-  const slides = [];
-  for (let start = 0; start < references.length;) {
-    const rest = references.slice(start);
-    const settings = start || !SETTINGS.some((setting) => place(rest, 1, setting)) ? [SETTINGS.at(-1)] : SETTINGS;
-    let count = rest.length;
-    let elements = null;
-    for (; count && !elements; count -= elements ? 0 : 1) {
-      for (const setting of settings) elements ??= place(rest.slice(0, count), start + 1, setting);
-      if (elements) break;
+  /** The slides with at most `limit` references each, every slide in the same setting. */
+  const fill = (limit, setting) => {
+    const slides = [];
+    for (let start = 0; start < references.length;) {
+      let count = Math.min(limit, references.length - start);
+      let elements = null;
+      while (count && !(elements = place(references.slice(start, start + count), start + 1, setting))) count -= 1;
+      if (!elements) return { slides: [], long: references[start] };
+      slides.push({ elements, numbers: references.slice(start, start + count).map((_, i) => start + i + 1) });
+      start += count;
     }
-    if (!elements) throw new Error(`Reference ${JSON.stringify(rest[0].id)} is too long for a slide: shorten its title.`);
-    slides.push({ elements, numbers: rest.slice(0, count).map((_, i) => start + i + 1) });
-    start += count;
-  }
+    return { slides };
+  };
+  const { slides: fewest, long } = fill(references.length, SETTINGS.at(-1));
+  if (long) throw new Error(`Reference ${JSON.stringify(long.id)} is too long for a slide: shorten its title.`);
+  const share = Math.ceil(references.length / fewest.length);
+  const slides = SETTINGS.map((setting) => fill(share, setting).slides).find((made) => made.length === fewest.length) ?? fewest;
   return slides.map(({ elements, numbers }, i) => ({
     numbers,
     page: {

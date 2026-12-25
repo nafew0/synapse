@@ -18,7 +18,8 @@ license: Proprietary. LICENSE.txt has complete terms
 
    **Give every slide a `subject`:** two to eight plain English words for what a photo on it would show, in English even for a Bangla deck. Name the people, the place and what they do ("farmers harvesting rice", "doctor vaccinating a child"), not an idea ("innovation", "next steps"). compose.js has 228 drawings of people at work, recoloured to the palette, and puts a matching one beside the text on the slides that have room. `"figures": false` in the outline turns them off when the user wants no pictures.
 
-   **Leave the look to compose.js.** Every new deck draws one of 60 tested colour sets, with its fonts, and one of 24 cover designs at random, so decks do not repeat from one user or request to the next. Rebuilding or editing a deck keeps its look. Do not choose colours because of the topic. Only when the user asks, add to the outline:
+   **Leave the look to compose.js.** Every new deck draws one of 60 tested colour sets, with its fonts, and one of 24 cover designs at random, so decks do not repeat from one user or request to the next. Rebuilding or editing a deck keeps its look. Every page carries it: a soft gradient in the palette's colour, a small echo of the cover's artwork in a corner or along the foot, and a full-colour background on the closing slide and one or two in the middle. Do not add decoration or set a page's `background` yourself unless the user asks. Do not choose colours because of the topic. Only when the user asks, add to the outline:
+   - plain white slides without decoration: `"pages":"plain"`.
    - a colour, such as "make it green": `"palette":"green"`. Takes `blue`, `teal`, `green`, `yellow`, `orange`, `brown`, `red`, `pink`, `purple` or `grey`.
    - different colours for the same deck: `"palette":"new"`.
    - brand colours or a specific look: `"style"`, where `colors` takes RRGGBB for any of `dark`, `paper`, `ink`, `muted`, `primary`, `secondary`, `accent`, `rule`, `surface` (card fill), `border` (card outline); `titleFont`/`bodyFont` take Arial, Calibri, Cambria, Georgia, Segoe UI or Times New Roman; `cardRadius` (inches, 0–0.3) and `cardBorder` (true/false) shape the cards. Colours that fail the contrast check are dropped with a `note:` and the drawn ones are kept.
@@ -94,7 +95,7 @@ Only a slide built around one statement or photo uses `elements`, with a box for
 
 Text is set smaller when its box is a little too small. The build stops and names the element when text would have to be tiny, or hangs over the edge of a shape.
 
-A closing slide with more than one point, such as next steps or decisions, is a flow page with `"background": "dark"`, not hand-placed text.
+A closing slide with more than one point, such as next steps or decisions, is a flow page, not hand-placed text.
 
 Element types: `text`, `rect` (`color`), `card`, `rule` (`[x, y, width, 0]`), `image`, and the charts and tables above. Text roles: `hero` (88 pt), `display` (48), `title`, `subhead`, `body`, `label`, `metric`, `caption`; `align` is left, center or right. Colours: `dark`, `paper`, `ink`, `muted`, `primary`, `secondary`, `accent`, `rule`, `surface`, `border`, `white`. A page's `background` is `paper` or `dark`; flow pages take it too.
 
@@ -269,7 +270,7 @@ When the task starts from a deck or template the user gave you, read `references
 - **Don't use low-contrast elements** — icons AND text need strong contrast against the background; avoid light text on light backgrounds or dark text on dark backgrounds
 - **NEVER use accent lines under titles** — these are a hallmark of AI-generated slides; use whitespace or background color instead
 - **NEVER add decorative color bars or accent stripes** — this includes: header/footer bars spanning the slide width, vertical sidebar stripes down one edge of the slide, thin accent stripes along one edge of a card or content block, and "single-side borders" on rectangles. These read as AI-generated filler. If you want to set a card apart, use a subtle background tint, a drop shadow, or an icon — not an edge stripe.
-- **Don't default to cream/beige backgrounds** — when no background is specified, use white (`FFFFFF`) or the user's brand palette; avoid warm-neutral defaults like `F5F5DC`, `FAF0E6`, `FAEBD7`, `FFF8E1`
+- **Don't default to cream/beige backgrounds** — compose.js tints the pages itself; in a deck built any other way, when no background is specified, use white (`FFFFFF`) or the user's brand palette; avoid warm-neutral defaults like `F5F5DC`, `FAF0E6`, `FAEBD7`, `FFF8E1`
 - **Don't ship text that overflows its shape** — if text doesn't fit, reduce font size, split across slides, or enlarge the container; never leave content cut off or spilling past bounds
 
 ## QA (Required)

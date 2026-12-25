@@ -198,6 +198,7 @@ def test_many_references_run_over_more_slides_and_link_to_the_right_one(tmp_path
         for mark, part in links(slide).items():
             assert mark in links(first if part is first.part else second)
     assert (links(slides[3])['[1]'], links(slides[3])['[24]']) == (first.part, second.part)
+    assert [sum(bool(re.fullmatch(r'\[\d+\]', text)) for _, text in runs(slide)) for slide in (first, second)] == [12, 12]
     report = subprocess.run([sys.executable, str(SCRIPTS / 'check_layout.py'), str(tmp_path / 'deck.pptx')], capture_output=True, text=True).stdout
     assert report.startswith('clean'), report
 

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from pptx import Presentation
+from pptx.enum.dml import MSO_FILL
 from pptx.oxml.ns import qn
 from pptx.util import Inches
 
@@ -221,7 +222,7 @@ def test_every_palette_composes_without_notes(composition, tmp_path, name):
     assert f'palette {name} (chosen)' in result.stdout
     assert 'note:' not in result.stdout
     deck = Presentation(deck_path)
-    assert str(deck.slides[1].background.fill.fore_color.rgb) == PALETTES[name]['colors']['paper']
+    assert deck.slides[1].background.fill.type == MSO_FILL.GRADIENT
     hero = next(r for r in (run for shape in deck.slides[0].shapes if shape.has_text_frame
                             for para in shape.text_frame.paragraphs for run in para.runs) if r.text == '42')
     assert str(hero.font.color.rgb) == PALETTES[name]['colors']['accent']
