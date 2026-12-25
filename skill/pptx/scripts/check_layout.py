@@ -144,8 +144,10 @@ def paragraph_lines(paragraph, shape, width_emu):
         size = run_size(run, paragraph, shape)
         max_size = max(max_size, size)
         font = resolve_font(run.font.name, run.font.bold, run.font.italic)
-        for word in run.text.split(' '):
-            word_width = text_width_emu(word + ' ', font, size)
+        # A space at the end of a line never makes it wrap, and a run may end inside a word.
+        *spaced, last = run.text.split(' ')
+        for word in [*(word + ' ' for word in spaced), *([last] if last else [])]:
+            word_width = text_width_emu(word, font, size)
             if current and current + word_width > width_emu:
                 lines += 1
                 height += size * LINE_SPACING

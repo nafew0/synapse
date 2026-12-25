@@ -260,6 +260,14 @@ def test_bangla_lists_count_in_bangla_across_columns(tmp_path):
     assert [digit for digit in '১২৩৪৫৬৭৮' if digit not in texts] == []
 
 
+def test_a_long_chart_caption_gets_the_lines_it_needs(tmp_path):
+    caption = 'Assessment exposure score by format (0 to 1; higher means more exposed to AI). Computational audit of Australian higher education assessment'
+    chart = {'type': 'bars', 'series': caption, 'items': [{'label': 'Essay', 'value': 1}, {'label': 'Exam', 'value': 0.4}]}
+    result, deck = build(tmp_path, [{'flow': [chart]}, {'columns': [{'width': 6, 'flow': [chart]}, {'width': 6, 'flow': [{'type': 'text', 'text': LONG['en']}]}]}])
+    assert result.returncode == 0, result.stderr
+    assert layout_report(deck).startswith('clean'), layout_report(deck)
+
+
 def test_an_outline_entry_needs_only_a_title(tmp_path):
     build(tmp_path, [{'flow': [{'type': 'cards', 'items': items(3)}]}])
     outline = json.loads((tmp_path / 'outline.json').read_text())
@@ -275,9 +283,11 @@ def test_an_outline_entry_needs_only_a_title(tmp_path):
 
 def test_the_same_steps_get_a_different_design_from_deck_to_deck(tmp_path):
     shapes = []
-    for palette in ('harbour', 'campus', 'signal', 'solar', 'copper', 'slate', 'orchid', 'cobalt'):
+    covers = ['rings-dark', 'ribbons-light', 'tiles-dark', 'facets-light', 'leaves-dark', 'arches-light', 'network-dark', 'hills-light']
+    for palette, cover in zip(('harbour', 'campus', 'signal', 'solar', 'copper', 'slate', 'orchid', 'cobalt'), covers):
         folder = tmp_path / palette
         folder.mkdir()
+        (folder / 'look.json').write_text(json.dumps([{'titles': ['How it works'], 'palette': palette, 'cover': cover}]))
         result, deck = build(folder, [{'title': 'How it works', 'flow': [{'type': 'steps', 'items': items(4)}, {'type': 'note', 'text': 'Reviewed yearly.'}]}], palette)
         assert result.returncode == 0, result.stderr
         shapes.append(len(Presentation(deck).slides[0].shapes))
