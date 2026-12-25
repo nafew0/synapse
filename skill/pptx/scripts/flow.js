@@ -85,9 +85,17 @@ class Ruler {
     });
     if (result.status !== 0) throw new Error(`Could not measure text: ${(result.stderr || '').trim().slice(-300)}`);
     JSON.parse(result.stdout).faces.forEach((face, i) => {
-      const widths = new Map(request.faces[i].words.map((word, n) => [word, face.widths[n]]));
+      const widths = new Map([...(this.faces.get(keys[i])?.widths ?? []), ...request.faces[i].words.map((word, n) => [word, face.widths[n]])]);
       this.faces.set(keys[i], { ...face, widths });
     });
+  }
+
+  /** The measurements for a text, which are made now for any word that was not loaded, such as one joined to its citation. */
+  measured(text, style) {
+    const key = this.face(text, style);
+    const widths = this.faces.get(key)?.widths;
+    if (!widths || text.split(/\s+/).some((word) => word && !widths.has(word))) this.load([text]);
+    return this.faces.get(key);
   }
 
   size(text, size) {
@@ -96,7 +104,7 @@ class Ruler {
 
   /** Width in inches of the text on one line, counting the space check_layout.py adds after each word. */
   width(text, size, style) {
-    const face = this.faces.get(this.face(text, style));
+    const face = this.measured(text, style);
     const words = text.split(/\s+/).filter(Boolean);
     const points = words.reduce((sum, word) => sum + face.widths.get(word), 0) + face.space * words.length;
     return (points / 100) * this.size(text, size) * POINT * SAFETY;
@@ -116,7 +124,7 @@ class Ruler {
 
   /** The width of each line of the wrapped text; null when a word would have to break. */
   lines(text, width, size, style) {
-    const face = this.faces.get(this.face(text, style));
+    const face = this.measured(text, style);
     const unit = (this.size(text, size) / 100) * POINT * SAFETY;
     const lines = [];
     for (const paragraph of text.split('\n')) {
@@ -563,7 +571,7 @@ function textsOf(value) {
   if (typeof value === 'string') return [value];
   if (typeof value === 'number') return [String(value)];
   if (Array.isArray(value)) return value.flatMap(textsOf);
-  if (value && typeof value === 'object') return Object.values(value).flatMap(textsOf);
+  if (value && typeof value === 'object') return [...Object.values(value).flatMap(textsOf), ...(value.cites ? textsOf(value.series).map((name) => `${name}${value.cites}`) : [])];
   return [];
 }
 

@@ -158,3 +158,17 @@ def test_a_deck_builds_without_sharp(tmp_path, style):
     build(tmp_path, mixed_deck('en'), design=style, palette='harbour', env={'NODE_OPTIONS': f'--require {block}'})
     assert layout_report(tmp_path / 'deck.pptx').startswith('clean')
     assert not [shape for slide in Presentation(tmp_path / 'deck.pptx').slides for shape in slide.shapes if shape.name.startswith('Background picture')]
+
+
+@pytest.mark.parametrize('style', STYLES)
+def test_a_long_bangla_chart_caption_fits_its_box(tmp_path, style):
+    caption = 'হাসপাতালে ভর্তি (জন): ২০২৩ ও ২০২৪-২০২৫ পূর্ণ বছর, ২০২৬ ৭ সেপ্টেম্বর পর্যন্ত। উৎস: BEACON'
+    bars = {'type': 'bars', 'items': [{'label': str(2023 + i), 'value': 100 + i} for i in range(4)]}
+    pages = [{'title': f'বছর {i}', 'flow': [{**bars, 'series': f'{caption[:len(caption) - 4 * i]} [@beacon]'}, {'type': 'text', 'text': 'গত বছরের তুলনায় কম।'}]} for i in range(10)]
+    build(tmp_path, pages, design=style, palette='tangerine', figures=False, references=[{'id': 'beacon', 'title': 'Dengue report', 'publisher': 'BEACON'}])
+    assert layout_report(tmp_path / 'deck.pptx').startswith('clean'), layout_report(tmp_path / 'deck.pptx')
+
+
+def test_a_number_with_a_bangla_unit_is_measured(tmp_path):
+    build(tmp_path, [{'title': 'ক্ষমতা', 'flow': [{'type': 'metrics', 'items': [['1,200 মেগাওয়াট', 'মোট ক্ষমতা'], ['92%', 'বিদ্যুৎ সুবিধা'], ['7', 'বিভাগ']]}]}], design='blocks', palette='harbour')
+    assert layout_report(tmp_path / 'deck.pptx').startswith('clean')
