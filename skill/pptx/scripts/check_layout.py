@@ -62,6 +62,16 @@ class InputError(Exception):
     pass
 
 
+def _set_bold_axis(font):
+    """Fontconfig hands back a variable font (Gelasio for Georgia) at its default weight, which is
+    about 15% narrower than the bold that gets rendered."""
+    try:
+        axes = font.get_variation_axes()
+        font.set_variation_by_axes([700 if axis['name'] == b'Weight' else axis['default'] for axis in axes])
+    except (AttributeError, NotImplementedError, OSError):
+        return
+
+
 def resolve_font(name, bold, italic):
     """A PIL font for `name`, via fontconfig so the metrics match what LibreOffice renders."""
     from PIL import ImageFont
@@ -91,8 +101,26 @@ def resolve_font(name, bold, italic):
     if font is None:
         _report_unmeasured(key[0])
         font = ImageFont.load_default()
+    if bold:
+        _set_bold_axis(font)
     _font_cache[key] = font
     return font
+
+
+_real_widths = json.loads((Path(__file__).resolve().parent / 'widths.json').read_text(encoding='utf-8'))
+
+
+def _real_width(text, font):
+    """Width at 100pt in the font PowerPoint has, for a stand-in whose letters are narrower; else None.
+
+    Caladea stands in for Cambria here, but its digits are up to a third narrower: a number that
+    fits in Caladea breaks over two lines in PowerPoint.
+    """
+    path = Path(str(getattr(font, 'path', '')))
+    if not path.name.startswith('Caladea'):
+        return None
+    widths = _real_widths['Cambria']['bold' if 'Bold' in path.name else 'regular']
+    return sum(widths[char] / 10 if char in widths else font.getlength(char) for char in text)
 
 
 def text_width_emu(text, font, size_pt):
@@ -100,7 +128,7 @@ def text_width_emu(text, font, size_pt):
     if not text:
         return 0
     try:
-        width = font.getlength(text)
+        width = _real_width(text, font) or font.getlength(text)
     except AttributeError:
         width = font.getsize(text)[0]
     return int(width / 100 * size_pt * EMU_PER_POINT)
@@ -132,8 +160,10 @@ def paragraph_lines(paragraph, shape, width_emu):
         size = run_size(run, paragraph, shape)
         max_size = max(max_size, size)
         font = resolve_font(run.font.name, run.font.bold, run.font.italic)
-        for word in run.text.split(' '):
-            word_width = text_width_emu(word + ' ', font, size)
+        # A space at the end of a line never makes it wrap, and a run may end inside a word.
+        *spaced, last = run.text.split(' ')
+        for word in [*(word + ' ' for word in spaced), *([last] if last else [])]:
+            word_width = text_width_emu(word, font, size)
             if current and current + word_width > width_emu:
                 lines += 1
                 height += size * LINE_SPACING

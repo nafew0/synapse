@@ -69,6 +69,252 @@ index de7609a..eb22ff5 100644
  		if (this.includeReasoningContent !== true && this.includeReasoningDetails !== true) {
  			yield* super._streamResponseChunks(messages, options, runManager);
  			return;
+diff --git a/node_modules/@librechat/agents/dist/cjs/messages/prune.cjs b/node_modules/@librechat/agents/dist/cjs/messages/prune.cjs
+index 7e992c3..8076e46 100644
+--- a/node_modules/@librechat/agents/dist/cjs/messages/prune.cjs
++++ b/node_modules/@librechat/agents/dist/cjs/messages/prune.cjs
+@@ -8,6 +8,7 @@ const require_contextPruningSettings = require("./contextPruningSettings.cjs");
+ const require_contextPruning = require("./contextPruning.cjs");
+ let _langchain_core_messages = require("@langchain/core/messages");
+ let node_util_types = require("node:util/types");
++const require_recency = require("./recency.cjs");
+ //#region src/messages/prune.ts
+ function sumTokenCounts(tokenMap, count) {
+ 	let total = 0;
+@@ -435,6 +436,29 @@ function getMessagesWithinTokenLimit({ messages: _messages, maxContextTokens, in
+ 	result.context = newContext.reverse();
+ 	return result;
+ }
++/** Fits messages to the budget without ever dropping the user's current request. */
++function fitMessagesKeepingRequest(params) {
++	const result = getMessagesWithinTokenLimit(params);
++	const { messages, indexTokenCountMap } = params;
++	const requestIndex = require_recency.findCurrentRequestIndex(messages);
++	if (requestIndex < 0 || result.context.length === 0 || result.context.includes(messages[requestIndex])) return result;
++	const request = messages[requestIndex];
++	const fitted = getMessagesWithinTokenLimit({
++		...params,
++		maxContextTokens: params.maxContextTokens - (indexTokenCountMap[requestIndex] ?? 0)
++	});
++	const systemCount = fitted.context[0]?.getType() === "system" ? 1 : 0;
++	if (fitted.context.length === systemCount) return result;
++	return {
++		...fitted,
++		context: [
++			...fitted.context.slice(0, systemCount),
++			request,
++			...fitted.context.slice(systemCount)
++		],
++		messagesToRefine: fitted.messagesToRefine.filter((message) => message !== request)
++	};
++}
+ function checkValidNumber(value) {
+ 	return typeof value === "number" && !isNaN(value) && value > 0;
+ }
+@@ -1168,7 +1192,7 @@ function createPruneMessages(factoryParams) {
+ 		};
+ 		const rawSpaceBudget = calibrationRatio > 0 ? Math.round(pruningBudget / calibrationRatio) : pruningBudget;
+ 		const rawSpaceInstructionTokens = calibrationRatio > 0 ? Math.round(currentInstructionTokens / calibrationRatio) : currentInstructionTokens;
+-		const { context: initialContext, thinkingStartIndex, messagesToRefine, remainingContextTokens: initialRemainingContextTokens } = getMessagesWithinTokenLimit({
++		const { context: initialContext, thinkingStartIndex, messagesToRefine, remainingContextTokens: initialRemainingContextTokens } = fitMessagesKeepingRequest({
+ 			maxContextTokens: rawSpaceBudget,
+ 			messages: params.messages,
+ 			indexTokenCountMap,
+@@ -1222,7 +1246,7 @@ function createPruneMessages(factoryParams) {
+ 				indexTokenCountMap,
+ 				tokenCounter: factoryParams.tokenCounter
+ 			});
+-			const fadingRetry = getMessagesWithinTokenLimit({
++			const fadingRetry = fitMessagesKeepingRequest({
+ 				maxContextTokens: pruningBudget,
+ 				messages: fadedMessages,
+ 				indexTokenCountMap,
+@@ -1291,7 +1315,7 @@ function createPruneMessages(factoryParams) {
+ 					truncatedCount: emergencyTruncatedCount,
+ 					emergencyMaxChars
+ 				});
+-				const retryResult = getMessagesWithinTokenLimit({
++				const retryResult = fitMessagesKeepingRequest({
+ 					maxContextTokens: pruningBudget,
+ 					messages: emergencyMessages,
+ 					indexTokenCountMap,
+@@ -1324,7 +1348,10 @@ function createPruneMessages(factoryParams) {
+ 		const rawRemaining = Math.max(0, initialRemainingContextTokens + reclaimedTokens);
+ 		const remainingContextTokens = Math.max(0, Math.min(pruningBudget, calibrationRatio > 0 ? Math.round(rawRemaining * calibrationRatio) : rawRemaining));
+ 		runThinkingStartIndex = thinkingStartIndex ?? -1;
+-		lastCutOffIndex = Math.max(params.messages.length - (context.length - (context[0]?.getType() === "system" ? 1 : 0)), 0);
++		const firstMessageIndex = context[0]?.getType() === "system" ? 1 : 0;
++		const requestIndex = require_recency.findCurrentRequestIndex(params.messages);
++		const requestPinned = requestIndex >= 0 && context[firstMessageIndex] === params.messages[requestIndex] && context.length - firstMessageIndex < params.messages.length - requestIndex;
++		lastCutOffIndex = Math.max(params.messages.length - (context.length - firstMessageIndex - (requestPinned ? 1 : 0)), 0);
+ 		return {
+ 			context,
+ 			indexTokenCountMap,
+diff --git a/node_modules/@librechat/agents/dist/cjs/messages/recency.cjs b/node_modules/@librechat/agents/dist/cjs/messages/recency.cjs
+index ee42788..bd6b4e4 100644
+--- a/node_modules/@librechat/agents/dist/cjs/messages/recency.cjs
++++ b/node_modules/@librechat/agents/dist/cjs/messages/recency.cjs
+@@ -44,8 +44,48 @@ function splitAtRecencyBoundary(messages, options = {}) {
+ 		tailStartIndex
+ 	};
+ }
++/** Share of the message budget kept verbatim when a single long turn is checkpointed. */
++const CURRENT_TURN_TAIL_RATIO = .4;
++/** A message the user typed, as opposed to an injected skill body or other synthetic context. */
++function isUserRequest(message) {
++	if (message.getType() !== "human") return false;
++	const { role, isMeta, injected, source } = message.additional_kwargs;
++	if (source === "steer") return true;
++	return role !== "system" && isMeta !== true && injected !== true && source == null;
++}
++function findCurrentRequestIndex(messages) {
++	for (let i = messages.length - 1; i >= 0; i--) if (isUserRequest(messages[i]) && messages[i].additional_kwargs.source !== "steer") return i;
++	return -1;
++}
++/**
++* Splits inside the current turn, for when the recency window covers the whole conversation.
++* The user's request and the newest whole steps stay verbatim; everything older is the head.
++* Returns undefined when there is nothing older to compact.
++*/
++function splitWithinCurrentTurn(messages, { tokenCounter, maxTokens }) {
++	const requestIndex = findCurrentRequestIndex(messages);
++	if (requestIndex < 0 || tokenCounter == null) return;
++	let tailStartIndex = -1;
++	let tailTokens = 0;
++	for (let i = messages.length - 1; i > requestIndex; i--) {
++		tailTokens += tokenCounter(messages[i]);
++		if (tailStartIndex >= 0 && tailTokens > maxTokens) break;
++		if (messages[i].getType() === "ai") tailStartIndex = i;
++	}
++	if (tailStartIndex < 0) return;
++	const requests = messages.slice(requestIndex, tailStartIndex).filter(isUserRequest);
++	if (requests.length === tailStartIndex) return;
++	return {
++		head: messages.slice(0, tailStartIndex),
++		requests,
++		tailStartIndex
++	};
++}
+ //#endregion
+ exports.DEFAULT_RETAIN_RECENT_TURNS = DEFAULT_RETAIN_RECENT_TURNS;
++exports.CURRENT_TURN_TAIL_RATIO = CURRENT_TURN_TAIL_RATIO;
++exports.findCurrentRequestIndex = findCurrentRequestIndex;
+ exports.splitAtRecencyBoundary = splitAtRecencyBoundary;
++exports.splitWithinCurrentTurn = splitWithinCurrentTurn;
+ 
+ //# sourceMappingURL=recency.cjs.map
+\ No newline at end of file
+diff --git a/node_modules/@librechat/agents/dist/cjs/summarization/node.cjs b/node_modules/@librechat/agents/dist/cjs/summarization/node.cjs
+index 92a8ec3..9a46324 100644
+--- a/node_modules/@librechat/agents/dist/cjs/summarization/node.cjs
++++ b/node_modules/@librechat/agents/dist/cjs/summarization/node.cjs
+@@ -264,8 +264,28 @@ function describeFallbackError(err, fallbacks) {
+ 		data
+ 	};
+ }
++const TRANSCRIPT_TOOL_INPUT_CHARS = 12e3;
++const TRANSCRIPT_TOOL_RESULT_CHARS = 2e4;
++function transcribeMessage(message) {
++	const { skillName, isMeta } = message.additional_kwargs;
++	if (isMeta === true) return `[instructions loaded${skillName != null ? `: skill ${skillName}` : ""}]`;
++	const type = message.getType();
++	if (type === "tool") return `<tool_result name="${message.name ?? "tool"}">\n${require_toolContent.serializeToolContentBounded(message.content, TRANSCRIPT_TOOL_RESULT_CHARS)}\n</tool_result>`;
++	const calls = (message.tool_calls ?? []).map((call) => `<tool_call name="${call.name}">\n${require_toolContent.serializeToolContentBounded(JSON.stringify(call.args), TRANSCRIPT_TOOL_INPUT_CHARS)}\n</tool_call>`);
++	const body = [extractResponseText(message), ...calls].filter((part) => part !== "").join("\n");
++	return body === "" ? "" : `<${type === "human" ? "user" : "assistant"}>\n${body}\n</${type === "human" ? "user" : "assistant"}>`;
++}
++/**
++* The older steps of an unfinished turn as one user message. Sent as live messages, they end in a tool
++* result, and the model carries on with the task or distrusts the checkpoint request that follows it.
++*/
++function renderTranscript(messages) {
++	return new _langchain_core_messages.HumanMessage(`This is the transcript of my conversation with you so far. The work is paused.\n\n<transcript>\n${messages.map(transcribeMessage).filter((part) => part !== "").join("\n\n")}\n</transcript>`);
++}
+ async function executeSummarizationWithFallback(params) {
+-	const { agentContext, messages, clientConfig, summarizeConfig, stepId, usePromptCache, log, graph } = params;
++	const { agentContext, clientConfig, summarizeConfig, stepId, usePromptCache, log, graph, midTurn } = params;
++	const messages = midTurn === true ? [renderTranscript(params.messages)] : params.messages;
++	const tools = midTurn === true ? void 0 : agentContext.getToolsForBinding();
+ 	const priorSummaryText = agentContext.getSummaryText()?.trim() ?? "";
+ 	let summaryText = "";
+ 	let summaryUsage;
+@@ -275,7 +295,7 @@ async function executeSummarizationWithFallback(params) {
+ 			model: require_init.initializeModel({
+ 				provider: clientConfig.provider,
+ 				clientOptions: clientConfig.clientOptions,
+-				tools: agentContext.getToolsForBinding()
++				tools
+ 			}),
+ 			messages,
+ 			promptText: clientConfig.promptText,
+@@ -296,7 +316,7 @@ async function executeSummarizationWithFallback(params) {
+ 		const primaryDescribed = describeProviderError(primaryError, clientConfig.provider, clientConfig.modelName);
+ 		log("error", `Summarization LLM call failed ${primaryDescribed.suffix}`, {
+ 			...primaryDescribed.data,
+-			messagesToRefineCount: messages.length
++			messagesToRefineCount: params.messages.length
+ 		});
+ 		if (primaryError instanceof require_streamLimits.StreamLimitExceededError) throw primaryError;
+ 		{
+@@ -315,7 +335,7 @@ async function executeSummarizationWithFallback(params) {
+ 			});
+ 			const fbMsg = (await require_invoke.tryFallbackProviders({
+ 				fallbacks,
+-				tools: agentContext.getToolsForBinding(),
++				tools,
+ 				messages: [...messages, new _langchain_core_messages.HumanMessage(buildSummarizationInstruction(clientConfig.promptText, clientConfig.updatePromptText, priorSummaryText))],
+ 				config: withBreakerSignal(traceConfig(summarizeConfig, "cache_hit_compaction"), graph),
+ 				primaryError,
+@@ -331,9 +351,9 @@ async function executeSummarizationWithFallback(params) {
+ 		if (!summaryText) {
+ 			log("warn", `Summarization failed, falling back to metadata stub ${primaryDescribed.suffix}`, {
+ 				...primaryDescribed.data,
+-				messagesToRefineCount: messages.length
++				messagesToRefineCount: params.messages.length
+ 			});
+-			summaryText = generateMetadataStub(messages);
++			summaryText = generateMetadataStub(params.messages);
+ 			usedMetadataStub = true;
+ 		}
+ 	}
+@@ -437,12 +457,18 @@ function createSummarizeNode({ agentContext, graph: adapterGraph, generateStepId
+ 		const restoredMessages = restoreOriginalToolContent(state.messages, originalPending, agentContext.maxContextTokens);
+ 		const runnableConfig = config ?? graph.config;
+ 		const retainRecent = agentContext.summarizationConfig?.retainRecent;
+-		const { head: messagesToRefine, tailStartIndex } = require_recency.splitAtRecencyBoundary(restoredMessages, {
++		const recencySplit = require_recency.splitAtRecencyBoundary(restoredMessages, {
+ 			turns: retainRecent?.turns ?? 2,
+ 			tokens: retainRecent?.tokens,
+ 			tokenCounter: agentContext.tokenCounter
+ 		});
+-		const messagesToRetain = state.messages.slice(tailStartIndex);
++		const turnSplit = recencySplit.head.length > 0 ? void 0 : require_recency.splitWithinCurrentTurn(restoredMessages, {
++			tokenCounter: agentContext.tokenCounter,
++			maxTokens: Math.floor(Math.max(0, (agentContext.maxContextTokens ?? 0) - agentContext.instructionTokens) * require_recency.CURRENT_TURN_TAIL_RATIO)
++		});
++		const { head: messagesToRefine, tailStartIndex } = turnSplit ?? recencySplit;
++		const keptRequests = turnSplit?.requests ?? [];
++		const messagesToRetain = [...keptRequests, ...state.messages.slice(tailStartIndex)];
+ 		if (messagesToRefine.length === 0) {
+ 			require_events.emitAgentLog(config, "debug", "summarize", "Summarization skipped — recency window retains all messages", {
+ 				messagesRetained: messagesToRetain.length,
+@@ -538,6 +564,7 @@ function createSummarizeNode({ agentContext, graph: adapterGraph, generateStepId
+ 			summarizeConfig,
+ 			stepId,
+ 			usePromptCache: isSelfSummarizeModel && hasPromptCache,
++			midTurn: turnSplit != null,
+ 			log,
+ 			graph
+ 		});
+@@ -604,7 +631,7 @@ function createSummarizeNode({ agentContext, graph: adapterGraph, generateStepId
+ 		agentContext.markSummarizationTriggered(messagesToRetain.length);
+ 		if (originalPending != null && originalPending.size > 0) {
+ 			const tailPending = /* @__PURE__ */ new Map();
+-			for (const [idx, content] of originalPending) if (idx >= tailStartIndex) tailPending.set(idx - tailStartIndex, content);
++			for (const [idx, content] of originalPending) if (idx >= tailStartIndex) tailPending.set(idx - tailStartIndex + keptRequests.length, content);
+ 			agentContext.pendingOriginalToolContent = tailPending.size > 0 ? tailPending : void 0;
+ 		} else agentContext.pendingOriginalToolContent = void 0;
+ 		return {
 diff --git a/node_modules/@librechat/agents/dist/esm/agents/AgentContext.mjs b/node_modules/@librechat/agents/dist/esm/agents/AgentContext.mjs
 index aa116d1..30d4099 100644
 --- a/node_modules/@librechat/agents/dist/esm/agents/AgentContext.mjs
@@ -158,3 +404,255 @@ index 4f7280e..11b14c8 100644
  		if (this.includeReasoningContent !== true && this.includeReasoningDetails !== true) {
  			yield* super._streamResponseChunks(messages, options, runManager);
  			return;
+diff --git a/node_modules/@librechat/agents/dist/esm/messages/prune.mjs b/node_modules/@librechat/agents/dist/esm/messages/prune.mjs
+index 3942523..c694536 100644
+--- a/node_modules/@librechat/agents/dist/esm/messages/prune.mjs
++++ b/node_modules/@librechat/agents/dist/esm/messages/prune.mjs
+@@ -8,6 +8,7 @@ import { resolveContextPruningSettings } from "./contextPruningSettings.mjs";
+ import { applyContextPruning } from "./contextPruning.mjs";
+ import { AIMessage, ToolMessage } from "@langchain/core/messages";
+ import { isProxy } from "node:util/types";
++import { findCurrentRequestIndex } from "./recency.mjs";
+ //#region src/messages/prune.ts
+ function sumTokenCounts(tokenMap, count) {
+ 	let total = 0;
+@@ -435,6 +436,29 @@ function getMessagesWithinTokenLimit({ messages: _messages, maxContextTokens, in
+ 	result.context = newContext.reverse();
+ 	return result;
+ }
++/** Fits messages to the budget without ever dropping the user's current request. */
++function fitMessagesKeepingRequest(params) {
++	const result = getMessagesWithinTokenLimit(params);
++	const { messages, indexTokenCountMap } = params;
++	const requestIndex = findCurrentRequestIndex(messages);
++	if (requestIndex < 0 || result.context.length === 0 || result.context.includes(messages[requestIndex])) return result;
++	const request = messages[requestIndex];
++	const fitted = getMessagesWithinTokenLimit({
++		...params,
++		maxContextTokens: params.maxContextTokens - (indexTokenCountMap[requestIndex] ?? 0)
++	});
++	const systemCount = fitted.context[0]?.getType() === "system" ? 1 : 0;
++	if (fitted.context.length === systemCount) return result;
++	return {
++		...fitted,
++		context: [
++			...fitted.context.slice(0, systemCount),
++			request,
++			...fitted.context.slice(systemCount)
++		],
++		messagesToRefine: fitted.messagesToRefine.filter((message) => message !== request)
++	};
++}
+ function checkValidNumber(value) {
+ 	return typeof value === "number" && !isNaN(value) && value > 0;
+ }
+@@ -1168,7 +1192,7 @@ function createPruneMessages(factoryParams) {
+ 		};
+ 		const rawSpaceBudget = calibrationRatio > 0 ? Math.round(pruningBudget / calibrationRatio) : pruningBudget;
+ 		const rawSpaceInstructionTokens = calibrationRatio > 0 ? Math.round(currentInstructionTokens / calibrationRatio) : currentInstructionTokens;
+-		const { context: initialContext, thinkingStartIndex, messagesToRefine, remainingContextTokens: initialRemainingContextTokens } = getMessagesWithinTokenLimit({
++		const { context: initialContext, thinkingStartIndex, messagesToRefine, remainingContextTokens: initialRemainingContextTokens } = fitMessagesKeepingRequest({
+ 			maxContextTokens: rawSpaceBudget,
+ 			messages: params.messages,
+ 			indexTokenCountMap,
+@@ -1222,7 +1246,7 @@ function createPruneMessages(factoryParams) {
+ 				indexTokenCountMap,
+ 				tokenCounter: factoryParams.tokenCounter
+ 			});
+-			const fadingRetry = getMessagesWithinTokenLimit({
++			const fadingRetry = fitMessagesKeepingRequest({
+ 				maxContextTokens: pruningBudget,
+ 				messages: fadedMessages,
+ 				indexTokenCountMap,
+@@ -1291,7 +1315,7 @@ function createPruneMessages(factoryParams) {
+ 					truncatedCount: emergencyTruncatedCount,
+ 					emergencyMaxChars
+ 				});
+-				const retryResult = getMessagesWithinTokenLimit({
++				const retryResult = fitMessagesKeepingRequest({
+ 					maxContextTokens: pruningBudget,
+ 					messages: emergencyMessages,
+ 					indexTokenCountMap,
+@@ -1324,7 +1348,10 @@ function createPruneMessages(factoryParams) {
+ 		const rawRemaining = Math.max(0, initialRemainingContextTokens + reclaimedTokens);
+ 		const remainingContextTokens = Math.max(0, Math.min(pruningBudget, calibrationRatio > 0 ? Math.round(rawRemaining * calibrationRatio) : rawRemaining));
+ 		runThinkingStartIndex = thinkingStartIndex ?? -1;
+-		lastCutOffIndex = Math.max(params.messages.length - (context.length - (context[0]?.getType() === "system" ? 1 : 0)), 0);
++		const firstMessageIndex = context[0]?.getType() === "system" ? 1 : 0;
++		const requestIndex = findCurrentRequestIndex(params.messages);
++		const requestPinned = requestIndex >= 0 && context[firstMessageIndex] === params.messages[requestIndex] && context.length - firstMessageIndex < params.messages.length - requestIndex;
++		lastCutOffIndex = Math.max(params.messages.length - (context.length - firstMessageIndex - (requestPinned ? 1 : 0)), 0);
+ 		return {
+ 			context,
+ 			indexTokenCountMap,
+diff --git a/node_modules/@librechat/agents/dist/esm/messages/recency.mjs b/node_modules/@librechat/agents/dist/esm/messages/recency.mjs
+index 4507896..eea309c 100644
+--- a/node_modules/@librechat/agents/dist/esm/messages/recency.mjs
++++ b/node_modules/@librechat/agents/dist/esm/messages/recency.mjs
+@@ -44,7 +44,44 @@ function splitAtRecencyBoundary(messages, options = {}) {
+ 		tailStartIndex
+ 	};
+ }
++/** Share of the message budget kept verbatim when a single long turn is checkpointed. */
++const CURRENT_TURN_TAIL_RATIO = .4;
++/** A message the user typed, as opposed to an injected skill body or other synthetic context. */
++function isUserRequest(message) {
++	if (message.getType() !== "human") return false;
++	const { role, isMeta, injected, source } = message.additional_kwargs;
++	if (source === "steer") return true;
++	return role !== "system" && isMeta !== true && injected !== true && source == null;
++}
++function findCurrentRequestIndex(messages) {
++	for (let i = messages.length - 1; i >= 0; i--) if (isUserRequest(messages[i]) && messages[i].additional_kwargs.source !== "steer") return i;
++	return -1;
++}
++/**
++* Splits inside the current turn, for when the recency window covers the whole conversation.
++* The user's request and the newest whole steps stay verbatim; everything older is the head.
++* Returns undefined when there is nothing older to compact.
++*/
++function splitWithinCurrentTurn(messages, { tokenCounter, maxTokens }) {
++	const requestIndex = findCurrentRequestIndex(messages);
++	if (requestIndex < 0 || tokenCounter == null) return;
++	let tailStartIndex = -1;
++	let tailTokens = 0;
++	for (let i = messages.length - 1; i > requestIndex; i--) {
++		tailTokens += tokenCounter(messages[i]);
++		if (tailStartIndex >= 0 && tailTokens > maxTokens) break;
++		if (messages[i].getType() === "ai") tailStartIndex = i;
++	}
++	if (tailStartIndex < 0) return;
++	const requests = messages.slice(requestIndex, tailStartIndex).filter(isUserRequest);
++	if (requests.length === tailStartIndex) return;
++	return {
++		head: messages.slice(0, tailStartIndex),
++		requests,
++		tailStartIndex
++	};
++}
+ //#endregion
+-export { DEFAULT_RETAIN_RECENT_TURNS, splitAtRecencyBoundary };
++export { CURRENT_TURN_TAIL_RATIO, DEFAULT_RETAIN_RECENT_TURNS, findCurrentRequestIndex, splitAtRecencyBoundary, splitWithinCurrentTurn };
+ 
+ //# sourceMappingURL=recency.mjs.map
+\ No newline at end of file
+diff --git a/node_modules/@librechat/agents/dist/esm/summarization/node.mjs b/node_modules/@librechat/agents/dist/esm/summarization/node.mjs
+index 528a965..4e6ff3d 100644
+--- a/node_modules/@librechat/agents/dist/esm/summarization/node.mjs
++++ b/node_modules/@librechat/agents/dist/esm/summarization/node.mjs
+@@ -5,7 +5,7 @@ import { cloneToolMessageWithContent, compactToolContent, isComputerCallOutputMe
+ import { addTailCacheControl, resolvePromptCacheTtl } from "../messages/cache.mjs";
+ import { emitAgentLog, safeDispatchCustomEvent } from "../utils/events.mjs";
+ import { createRemoveAllMessage } from "../messages/reducer.mjs";
+-import { splitAtRecencyBoundary } from "../messages/recency.mjs";
++import { CURRENT_TURN_TAIL_RATIO, splitAtRecencyBoundary, splitWithinCurrentTurn } from "../messages/recency.mjs";
+ import { STREAM_LIMIT_EPOCH_KEY, StreamLimitExceededError, enforceStreamLimitsForWireChunk } from "../llm/streamLimits.mjs";
+ import { getChunkContent } from "../stream.mjs";
+ import { initializeModel } from "../llm/init.mjs";
+@@ -264,8 +264,28 @@ function describeFallbackError(err, fallbacks) {
+ 		data
+ 	};
+ }
++const TRANSCRIPT_TOOL_INPUT_CHARS = 12e3;
++const TRANSCRIPT_TOOL_RESULT_CHARS = 2e4;
++function transcribeMessage(message) {
++	const { skillName, isMeta } = message.additional_kwargs;
++	if (isMeta === true) return `[instructions loaded${skillName != null ? `: skill ${skillName}` : ""}]`;
++	const type = message.getType();
++	if (type === "tool") return `<tool_result name="${message.name ?? "tool"}">\n${serializeToolContentBounded(message.content, TRANSCRIPT_TOOL_RESULT_CHARS)}\n</tool_result>`;
++	const calls = (message.tool_calls ?? []).map((call) => `<tool_call name="${call.name}">\n${serializeToolContentBounded(JSON.stringify(call.args), TRANSCRIPT_TOOL_INPUT_CHARS)}\n</tool_call>`);
++	const body = [extractResponseText(message), ...calls].filter((part) => part !== "").join("\n");
++	return body === "" ? "" : `<${type === "human" ? "user" : "assistant"}>\n${body}\n</${type === "human" ? "user" : "assistant"}>`;
++}
++/**
++* The older steps of an unfinished turn as one user message. Sent as live messages, they end in a tool
++* result, and the model carries on with the task or distrusts the checkpoint request that follows it.
++*/
++function renderTranscript(messages) {
++	return new HumanMessage(`This is the transcript of my conversation with you so far. The work is paused.\n\n<transcript>\n${messages.map(transcribeMessage).filter((part) => part !== "").join("\n\n")}\n</transcript>`);
++}
+ async function executeSummarizationWithFallback(params) {
+-	const { agentContext, messages, clientConfig, summarizeConfig, stepId, usePromptCache, log, graph } = params;
++	const { agentContext, clientConfig, summarizeConfig, stepId, usePromptCache, log, graph, midTurn } = params;
++	const messages = midTurn === true ? [renderTranscript(params.messages)] : params.messages;
++	const tools = midTurn === true ? void 0 : agentContext.getToolsForBinding();
+ 	const priorSummaryText = agentContext.getSummaryText()?.trim() ?? "";
+ 	let summaryText = "";
+ 	let summaryUsage;
+@@ -275,7 +295,7 @@ async function executeSummarizationWithFallback(params) {
+ 			model: initializeModel({
+ 				provider: clientConfig.provider,
+ 				clientOptions: clientConfig.clientOptions,
+-				tools: agentContext.getToolsForBinding()
++				tools
+ 			}),
+ 			messages,
+ 			promptText: clientConfig.promptText,
+@@ -296,7 +316,7 @@ async function executeSummarizationWithFallback(params) {
+ 		const primaryDescribed = describeProviderError(primaryError, clientConfig.provider, clientConfig.modelName);
+ 		log("error", `Summarization LLM call failed ${primaryDescribed.suffix}`, {
+ 			...primaryDescribed.data,
+-			messagesToRefineCount: messages.length
++			messagesToRefineCount: params.messages.length
+ 		});
+ 		if (primaryError instanceof StreamLimitExceededError) throw primaryError;
+ 		{
+@@ -315,7 +335,7 @@ async function executeSummarizationWithFallback(params) {
+ 			});
+ 			const fbMsg = (await tryFallbackProviders({
+ 				fallbacks,
+-				tools: agentContext.getToolsForBinding(),
++				tools,
+ 				messages: [...messages, new HumanMessage(buildSummarizationInstruction(clientConfig.promptText, clientConfig.updatePromptText, priorSummaryText))],
+ 				config: withBreakerSignal(traceConfig(summarizeConfig, "cache_hit_compaction"), graph),
+ 				primaryError,
+@@ -331,9 +351,9 @@ async function executeSummarizationWithFallback(params) {
+ 		if (!summaryText) {
+ 			log("warn", `Summarization failed, falling back to metadata stub ${primaryDescribed.suffix}`, {
+ 				...primaryDescribed.data,
+-				messagesToRefineCount: messages.length
++				messagesToRefineCount: params.messages.length
+ 			});
+-			summaryText = generateMetadataStub(messages);
++			summaryText = generateMetadataStub(params.messages);
+ 			usedMetadataStub = true;
+ 		}
+ 	}
+@@ -437,12 +457,18 @@ function createSummarizeNode({ agentContext, graph: adapterGraph, generateStepId
+ 		const restoredMessages = restoreOriginalToolContent(state.messages, originalPending, agentContext.maxContextTokens);
+ 		const runnableConfig = config ?? graph.config;
+ 		const retainRecent = agentContext.summarizationConfig?.retainRecent;
+-		const { head: messagesToRefine, tailStartIndex } = splitAtRecencyBoundary(restoredMessages, {
++		const recencySplit = splitAtRecencyBoundary(restoredMessages, {
+ 			turns: retainRecent?.turns ?? 2,
+ 			tokens: retainRecent?.tokens,
+ 			tokenCounter: agentContext.tokenCounter
+ 		});
+-		const messagesToRetain = state.messages.slice(tailStartIndex);
++		const turnSplit = recencySplit.head.length > 0 ? void 0 : splitWithinCurrentTurn(restoredMessages, {
++			tokenCounter: agentContext.tokenCounter,
++			maxTokens: Math.floor(Math.max(0, (agentContext.maxContextTokens ?? 0) - agentContext.instructionTokens) * CURRENT_TURN_TAIL_RATIO)
++		});
++		const { head: messagesToRefine, tailStartIndex } = turnSplit ?? recencySplit;
++		const keptRequests = turnSplit?.requests ?? [];
++		const messagesToRetain = [...keptRequests, ...state.messages.slice(tailStartIndex)];
+ 		if (messagesToRefine.length === 0) {
+ 			emitAgentLog(config, "debug", "summarize", "Summarization skipped — recency window retains all messages", {
+ 				messagesRetained: messagesToRetain.length,
+@@ -538,6 +564,7 @@ function createSummarizeNode({ agentContext, graph: adapterGraph, generateStepId
+ 			summarizeConfig,
+ 			stepId,
+ 			usePromptCache: isSelfSummarizeModel && hasPromptCache,
++			midTurn: turnSplit != null,
+ 			log,
+ 			graph
+ 		});
+@@ -604,7 +631,7 @@ function createSummarizeNode({ agentContext, graph: adapterGraph, generateStepId
+ 		agentContext.markSummarizationTriggered(messagesToRetain.length);
+ 		if (originalPending != null && originalPending.size > 0) {
+ 			const tailPending = /* @__PURE__ */ new Map();
+-			for (const [idx, content] of originalPending) if (idx >= tailStartIndex) tailPending.set(idx - tailStartIndex, content);
++			for (const [idx, content] of originalPending) if (idx >= tailStartIndex) tailPending.set(idx - tailStartIndex + keptRequests.length, content);
+ 			agentContext.pendingOriginalToolContent = tailPending.size > 0 ? tailPending : void 0;
+ 		} else agentContext.pendingOriginalToolContent = void 0;
+ 		return {

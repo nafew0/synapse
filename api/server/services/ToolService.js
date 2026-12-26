@@ -21,6 +21,9 @@ const {
   isFirecrawlConfigured,
   isWebpageReaderTool,
   isWebpageReaderConfigured,
+  isFindPhotosTool,
+  FIND_PHOTOS_TOOL_NAME,
+  isPhotoSearchConfigured,
   INSTITUTION_KB_TOOL_NAME,
   getKbRagApiUrl,
   loadToolDefinitions,
@@ -544,6 +547,7 @@ const nativeTools = new Set([
   Tools.memory,
   ...firecrawlToolNames,
   ...webpageReaderToolNames,
+  FIND_PHOTOS_TOOL_NAME,
   ...chatFileToolNames,
   READ_DOCUMENT_TOOL_NAME,
   INSTITUTION_KB_TOOL_NAME,
@@ -687,6 +691,9 @@ async function loadToolDefinitionsWrapper({
     }
     if (isWebpageReaderTool(tool)) {
       return isWebpageReaderConfigured();
+    }
+    if (isFindPhotosTool(tool)) {
+      return isPhotoSearchConfigured() && checkCapability(AgentCapabilities.execute_code);
     }
     if (tool === INSTITUTION_KB_TOOL_NAME) {
       return Boolean(getKbRagApiUrl() && req.user?.tenantId);
@@ -1404,6 +1411,8 @@ async function loadAgentTools({
       return isFirecrawlConfigured();
     } else if (isWebpageReaderTool(tool)) {
       return isWebpageReaderConfigured();
+    } else if (isFindPhotosTool(tool)) {
+      return isPhotoSearchConfigured() && checkCapability(AgentCapabilities.execute_code);
     } else if (tool === INSTITUTION_KB_TOOL_NAME) {
       return Boolean(getKbRagApiUrl() && req.user?.tenantId);
     } else if (tool === Tools.memory) {
@@ -1801,8 +1810,10 @@ async function loadToolsForExecution({
   const isSandboxFileToolRequested = toolNames.some((name) =>
     [AgentConstants.READ_FILE, AgentConstants.CREATE_FILE, AgentConstants.EDIT_FILE].includes(name),
   );
-  /** Images it downloads go to the sandbox too, when the assistant has one. */
-  const isWebpageReaderRequested = toolNames.some(isWebpageReaderTool);
+  /** Images they download go to the sandbox too, when the assistant has one. */
+  const isImageDownloadRequested = toolNames.some(
+    (name) => isWebpageReaderTool(name) || isFindPhotosTool(name),
+  );
 
   let enabledCapabilities;
   if (
@@ -1811,7 +1822,7 @@ async function loadToolsForExecution({
     isCodeExecutionToolRequested ||
     isSkillToolRequested ||
     isSandboxFileToolRequested ||
-    isWebpageReaderRequested
+    isImageDownloadRequested
   ) {
     enabledCapabilities = await resolveAgentCapabilities(req, appConfig, agent?.id);
   }

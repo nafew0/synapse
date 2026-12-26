@@ -15,7 +15,11 @@ import sys
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
-PLACEHOLDER = re.compile(r"\bx{3,}\b|lorem|ipsum|\bTODO\b|\[insert|click to (add|edit)", re.IGNORECASE)
+PLACEHOLDER = re.compile(
+    r"\bx{3,}\b|lorem|ipsum|\bTODO\b|\[\s*(?:insert|add|confirm|verify)\b|click to (add|edit)"
+    r"|^\s*[#>*_-]*\s*(?:photo|image) pending[.!\s*_]*$",
+    re.IGNORECASE,
+)
 
 
 def run(*args, cwd=None):
@@ -32,6 +36,7 @@ def main(argv):
     parser.add_argument("deck", type=Path)
     parser.add_argument("--build", type=Path, help="generator script to run with node first")
     parser.add_argument("--original", type=Path, help="the deck or template this one was made from")
+    parser.add_argument("--review", action="store_true", help="Render larger review sheets and require a successful render")
     args = parser.parse_args(argv)
 
     if args.build:
@@ -49,6 +54,12 @@ def main(argv):
     failed = False
 
     run(sys.executable, SCRIPTS / "fix_content_types.py", args.deck)
+    code, output = run(sys.executable, SCRIPTS / "bangla.py", args.deck)
+    if code != 0:
+        failed = True
+        report.append(f"bangla: could not check\n{tail(output)}")
+    elif output != "bangla: clean":
+        report.append(output)
 
     code, output = run(sys.executable, SCRIPTS / "office" / "validate.py", args.deck, *original)
     if code == 0:
@@ -74,14 +85,17 @@ def main(argv):
 
     qa = Path("/mnt/data/qa") if Path("/mnt/data").exists() else args.deck.resolve().parent / "qa"
     qa.mkdir(parents=True, exist_ok=True)
-    prefix = qa / f"{args.deck.stem}-grid"
+    prefix = qa / f"{args.deck.stem}-{'review' if args.review else 'grid'}"
     for stale in qa.glob(f"{prefix.name}*.jpg"):
         stale.unlink()
-    code, output = run(sys.executable, SCRIPTS / "thumbnail.py", args.deck, prefix)
+    render_args = ["--review"] if args.review else []
+    code, output = run(sys.executable, SCRIPTS / "thumbnail.py", args.deck, prefix, *render_args)
     grids = sorted(qa.glob(f"{prefix.name}*.jpg"))
-    if grids:
-        report.append("grid: " + "  ".join(str(grid) for grid in grids) + "  (read this, not single slides)")
+    if grids and (not args.review or code == 0):
+        instruction = "  (inspect every slide on these sheets)" if args.review else "  (read this, not single slides)"
+        report.append("grid: " + "  ".join(str(grid) for grid in grids) + instruction)
     else:
+        failed = failed or args.review
         report.append(f"grid: could not render\n{tail(output)}")
 
     print("\n".join(report))

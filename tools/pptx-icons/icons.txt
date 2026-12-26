@@ -1,0 +1,167 @@
+wifi|wifi wireless internet connectivity roaming hotspot eduroam
+globe|global world international country worldwide abroad web website language
+network|network infrastructure backbone connection interconnect node topology link
+server|server hosting datacentre datacenter hpc computing supercomputer rack
+cloud|cloud storage saas
+database|database data dataset records repository archive
+cpu|processor chip hardware technology automation automated machine
+monitor|computer screen desktop display online digital system software platform
+smartphone|mobile app device smartphone
+phone|phone call contact telephone hotline helpline
+mail|email mail letter message inbox
+message-circle|communication discuss chat conversation feedback comment dialogue talk
+megaphone|announce campaign awareness publicity promote marketing outreach advocacy
+video|video conference zoom webinar recording
+camera|photo camera photograph image
+printer|print printer paper
+key|password credential login key identity authentication
+lock|privacy private confidential locked encryption restricted
+shield-check|security secure protection safe safeguard insurance protect cybersecurity defence
+shield-alert|threat attack risk vulnerability breach fraud
+triangle-alert|warning danger hazard caution problem challenge emergency barrier obstacle
+bug|malware virus bug mosquito insect pest dengue
+eye|see watch visibility observe monitor oversight transparency vision detect detection surveillance
+search|search find research investigate inspect discover explore look
+microscope|laboratory lab microscope scientific science diagnostic specimen
+flask-conical|experiment chemistry trial test pilot testing
+atom|physics nuclear quantum
+dna|genetic gene biology variety breeding hybrid resilience
+brain|ai intelligence learning mind cognitive thinking generative artificial neural mental psychology
+bot|robot chatbot assistant robotics
+lightbulb|idea innovation insight creative solution suggestion tip
+book-open|book read reading literature library curriculum course study syllabus evidence
+graduation-cap|university student graduate education degree academic scholarship campus graduation
+school|school college institution classroom class institute
+pencil|write writing edit draft homework essay assignment design redesign rewrite
+file-text|document report file paper policy form application record publication text
+clipboard-list|plan checklist list survey questionnaire requirements inventory task criteria
+clipboard-check|assessment evaluate evaluation exam audit review verify assess examination compliance
+scale|law legal justice act legislation regulation court fairness ethics balance rights right
+gavel|ruling enforcement penalty verdict judge misconduct sanction
+landmark|government ministry bank public administration parliament governance committee board trust
+stamp|approve approval authorise licence license permit gazette certified
+badge-check|certificate certification quality accredited standard accreditation guarantee
+handshake|partnership agreement collaboration partner cooperation deal negotiate mou
+users|people team community group members member staff population society users audience
+user|person individual user profile
+user-plus|recruit hire hiring recruitment join enrol enrolment admission onboarding register registration
+user-check|attendance eligible eligibility verified approved
+user-x|absent dismissal unemployed unemployment displaced dropout
+baby|maternity baby child childcare pregnancy children birth infant newborn mother
+heart-pulse|health patient medical clinical illness fever symptom symptoms heart care
+stethoscope|doctor physician clinic consultation nurse checkup
+hospital|hospital ward admitted
+syringe|vaccine injection vaccination immunisation
+pill|medicine drug tablet pharmacy treatment dose paracetamol medication
+ambulance|ambulance urgent rescue
+droplet|water fluid liquid blood hydration bleeding drink moisture
+droplets|irrigation rain humidity saline salinity salt sanitation rainfall
+waves|flood sea coastal river ocean tide surge cyclone marine
+sun|solar sunlight summer sunny sun daylight
+thermometer|temperature heat hot warming
+cloud-rain|weather monsoon storm climate
+wind|wind air ventilation breeze
+snowflake|cold cooling winter freeze refrigeration
+leaf|environment green ecology sustainable sustainability nature environmental eco organic
+sprout|seed seedling crop plant planting grow growing cultivation agriculture germination
+wheat|rice grain harvest wheat paddy cereal yield farm farmer farming
+tractor|tractor mechanisation agricultural equipment
+tree-pine|forest tree wood timber afforestation
+flower-2|flower flowering bloom garden
+fish|fish fishery fishing aquaculture shrimp
+utensils|food meal nutrition eat taste restaurant diet
+apple|fruit vegetable snack
+zap|electricity power energy electric fast speed quick voltage
+battery-charging|battery charge storage backup
+plug|plug socket appliance connect
+fuel|fuel gas petrol diesel oil
+factory|factory industry industrial manufacturing production garment textile plant
+scissors|cutting cut tailor sewing fabric clothing
+shirt|clothes apparel garment wear sleeve
+wrench|repair maintenance tool fix technical installation install support
+settings|setting settings configure process operation mechanism settings workflow operational
+hard-hat|construction worker labour labor site engineering
+hammer|build building construct
+house|home house household housing roof rooftop residential family
+building-2|office company organisation organization corporate headquarters business city urban address
+map-pin|location place address site venue where region district local
+map|map geography area zone land
+plane|flight travel aviation airport trip
+truck|delivery transport logistics supply shipping distribution
+bus|bus commute transit
+car|car vehicle driving road traffic
+ship|ship port export import cargo
+package|product package parcel goods stock material materials
+shopping-cart|buy purchase shop market customer consumer retail procurement
+coins|cost price saving savings money cheap affordable income wage wages pay salary compensation payment
+banknote|cash loan fund funding finance financial grant budget credit subsidy
+wallet|expense spending wallet spend allowance
+piggy-bank|save deposit pension
+receipt|bill invoice tax receipt fee billing tariff
+credit-card|card subscription checkout
+calculator|calculate calculation compute arithmetic accrual formula
+percent|rate percentage discount interest share
+trending-up|growth increase rise improve grow improvement rising progress gain expansion scale
+trending-down|decline decrease fall reduction loss reduce drop falling lower
+chart-column|statistics analysis chart figure indicator performance metric results result
+chart-pie|proportion distribution breakdown segment
+target|goal target objective aim purpose mission focus
+flag|milestone priority flag start launch
+rocket|launch startup accelerate deploy rollout
+trophy|award win achievement success competition prize
+star|best excellent favourite rating highlight feature
+award|honour recognition reward
+gift|benefit bonus gift incentive donation
+calendar|date schedule calendar annual year month holiday festival leave casual weekly day days event
+clock|time hour hours duration deadline period overtime minute waiting
+hourglass|delay slow wait expire
+history|history past background previous before
+refresh-cw|update renew cycle repeat change transition renewal refresh shift
+recycle|recycle waste reuse circular
+trash-2|remove delete discard garbage dispose
+circle-check|yes complete done correct accept confirm success ready
+circle-x|no reject missing wrong error avoid stop unavailable absent
+circle-help|question unknown faq unclear uncertain why unsure
+info|information info notice detail
+bell|alert notify notification reminder alarm
+link|link chain url reference connected
+share-2|sharing share spread spillover network
+git-branch|branch option alternative decision choose choice
+arrow-left-right|exchange compare difference switch swap between versus
+layers|layer level stage phase multiple tiers
+puzzle|integrate integration compatible fit combine component
+blocks|module modular structure component
+list-checks|steps procedure instructions guideline guidelines rules rule
+route|path roadmap journey route strategy direction guide guidance
+compass|orientation navigate principles direction explore
+presentation|training workshop present lecture teach teacher teaching presentation seminar lesson
+headphones|helpdesk service customer support listen audio
+mic|speak voice speech interview audio
+languages|translate translation language bangla english multilingual
+palette|art design colour creative culture
+music|music song audio cultural
+dumbbell|sport exercise fitness strength strengthen capacity skill skills
+umbrella|cover coverage protection welfare
+life-buoy|assistance aid relief help support rescue
+hand-heart|volunteer charity donate social kindness welfare supportive
+accessibility|disability inclusive accessible inclusion access
+venus|women woman female gender girls girl
+recycle|recycling
+sofa|room rest comfort furniture
+bed|bed rest sleep hotel hospitalised
+bandage|wound injury first-aid injured
+archive|archive preserve preservation storage store
+download|download install obtain
+upload|upload submit submission send
+filter|filter select selection screening shortlist
+sliders-horizontal|adjust control customise parameters
+unlock|open unlock openness
+fingerprint|biometric identity unique
+radio-tower|signal broadcast tower radius telecom bandwidth fibre
+cable|cable fibre wire wired
+satellite|satellite space remote
+telescope|astronomy outlook foresight forecast future horizon
+newspaper|news media press journal journalism article
+quote|quote citation cite plagiarism quotation
+signature|sign signature contract signed
+folder-open|folder files collection

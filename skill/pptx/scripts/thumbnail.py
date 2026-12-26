@@ -70,6 +70,7 @@ def main():
         default=DEFAULT_COLS,
         help=f"Number of columns (default: {DEFAULT_COLS}, max: {MAX_COLS})",
     )
+    parser.add_argument("--review", action="store_true", help="Create larger, three-slide review sheets.")
 
     args = parser.parse_args()
 
@@ -105,7 +106,11 @@ def main():
 
             slides = build_slide_list(slide_info, visible_images, temp_path)
 
-            grid_files = create_grids(slides, cols, THUMBNAIL_WIDTH, output_path)
+            grid_files = (
+                create_grids(slides, 1, 640, output_path, max_per_grid=3)
+                if args.review
+                else create_grids(slides, cols, THUMBNAIL_WIDTH, output_path)
+            )
 
             print(f"Created {len(grid_files)} grid(s):")
             for grid_file in grid_files:
@@ -240,8 +245,10 @@ def create_grids(
     cols: int,
     width: int,
     output_path: Path,
+    *,
+    max_per_grid: int | None = None,
 ) -> list[str]:
-    max_per_grid = cols * (cols + 1)
+    max_per_grid = max_per_grid or cols * (cols + 1)
     grid_files = []
 
     for chunk_idx, start_idx in enumerate(range(0, len(slides), max_per_grid)):

@@ -37,14 +37,22 @@ def test_a_clean_deck_passes_with_one_grid(tmp_path):
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert 'layout: clean' in result.stdout
-    assert (tmp_path / 'qa' / 'deck-grid.jpg').exists()
+    grid = next(line for line in result.stdout.splitlines() if line.startswith('grid: ')).split()[1]
+    assert Path(grid).name == 'deck-grid.jpg'
+    assert Path(grid).exists()
 
 
 def test_overflow_and_placeholder_text_are_reported(tmp_path):
-    deck(tmp_path / 'deck.pptx', [('Lorem ipsum', None), ('The problem', 'A long line that will not fit. ' * 30)])
+    deck(tmp_path / 'deck.pptx', [
+        ('Lorem ipsum', None),
+        ('The problem', 'A long line that will not fit. ' * 30),
+        ('PHOTO PENDING', '[confirm email and phone]'),
+    ])
 
     result = subprocess.run([sys.executable, SCRIPT, 'deck.pptx'], cwd=tmp_path, capture_output=True, text=True)
 
     assert result.returncode == 2
     assert 'overflow' in result.stdout
     assert 'Lorem ipsum' in result.stdout
+    assert 'PHOTO PENDING' in result.stdout
+    assert '[confirm email and phone]' in result.stdout
