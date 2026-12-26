@@ -172,6 +172,7 @@ describe('find_photos', () => {
     photos: FindPhotosInput['photos'],
     extra: Partial<PhotoSettings> = {},
     budgetScope: object = {},
+    topic?: string,
   ): Promise<{ text: string; artifact?: FindPhotosArtifact }> => {
     const tool = createFindPhotosTool({
       settings: settings(extra),
@@ -186,7 +187,7 @@ describe('find_photos', () => {
       id: 'call-1',
       name: 'find_photos',
       type: 'tool_call',
-      args: { photos },
+      args: { photos, ...(topic === undefined ? {} : { topic }) },
     });
     return { text: message.content as string, artifact: message.artifact as FindPhotosArtifact };
   };
@@ -322,6 +323,45 @@ describe('find_photos', () => {
     await run([{ subject: 'garment factory' }]);
     expect(searched()).toEqual(['/pexels/search', '/openverse/images/']);
     expect(creditIn(saved[0]).source).toBe('Flickr');
+  });
+
+  it('never uses a photo from another field than the presentation', async () => {
+    const verdict = (suits: boolean) =>
+      JSON.stringify({
+        photos: [{ number: 1, shows: 'robots', field: 'car making', suits, fault: 'none' }],
+        pick: 1,
+        why: '',
+        alt: '',
+      });
+    picks = [verdict(false), verdict(true)];
+    await run([{ subject: 'factory robots' }], {}, {}, 'garment work');
+    expect(searched()).toEqual(['/pexels/search', '/openverse/images/']);
+    expect(creditIn(saved[0]).source).toBe('Flickr');
+  });
+
+  it('tells the model what the presentation and the slide are about', async () => {
+    await run(
+      [
+        { subject: 'robots in a factory', slide: 'রোবট এখন\nসেলাই করে', real: true },
+        { subject: 'workers at machines' },
+      ],
+      {},
+      {},
+      'automation in the garment industry',
+    );
+    const told = chats.map(({ messages }) => messages[0].content[0].text);
+    expect(told).toContain(
+      'Wanted subject: "robots in a factory" (real)\nTopic of the presentation: "automation in the garment industry"\nTitle of the slide: "রোবট এখন সেলাই করে"',
+    );
+    expect(told).toContain(
+      'Wanted subject: "workers at machines"\nTopic of the presentation: "automation in the garment industry"',
+    );
+  });
+
+  it('works without a topic or a slide title', async () => {
+    await run([{ subject: 'workers at machines' }]);
+    expect(chats[0].messages[0].content[0].text).toBe('Wanted subject: "workers at machines"');
+    expect(saved).toHaveLength(1);
   });
 
   it('goes on to the next source when one is down', async () => {
