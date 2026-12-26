@@ -9,6 +9,7 @@ import {
   LEGACY_WEBPAGE_READER_TOOL_NAME,
 } from '~/tools/reader/definitions';
 import { firecrawlToolkit } from '~/tools/firecrawl/definitions';
+import { findPhotosDefinition } from '~/tools/photos/definitions';
 import { institutionKbToolDefinition } from '~/kb/tool';
 import { institutionFormatToolDefinition } from '~/formats/tool';
 import { geminiToolkit } from '~/tools/toolkits/gemini';
@@ -413,6 +414,10 @@ export const toolDefinitions: Record<string, ToolRegistryDefinition> = {
   },
   read_web_page: {
     ...webpageReaderDefinitionFor(LEGACY_WEBPAGE_READER_TOOL_NAME),
+    toolType: 'builtin',
+  },
+  find_photos: {
+    ...findPhotosDefinition,
     toolType: 'builtin',
   },
   institution_kb: {

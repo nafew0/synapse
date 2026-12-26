@@ -9,6 +9,8 @@ const {
   createFirecrawlTool,
   isWebpageReaderTool,
   createWebpageReaderTool,
+  isFindPhotosTool,
+  createFindPhotosTool,
   resolveServicePricing,
   getEmbeddingBilling,
   INSTITUTION_KB_TOOL_NAME,
@@ -533,6 +535,21 @@ const loadTools = async ({
             })
           : createFirecrawlTool(tool, webToolOptions);
       };
+      continue;
+    } else if (isFindPhotosTool(tool)) {
+      requestedTools[tool] = async () =>
+        createFindPhotosTool({
+          budgetScope: resolveFirecrawlBudgetScope({
+            req: options.req,
+            userId: user,
+            streamId: options.req?._resumableStreamId,
+            jobCreatedAt: options.jobCreatedAt,
+          }),
+          saveImage:
+            options.req?.user?.id && options.sandboxCodeContext
+              ? createWebImageSaver(options.req, options.sandboxCodeContext)
+              : undefined,
+        });
       continue;
     } else if (tool === SET_MEMORY_TOOL_NAME || tool === DELETE_MEMORY_TOOL_NAME) {
       requestedTools[tool] = () =>

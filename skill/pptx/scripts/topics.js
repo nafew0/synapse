@@ -122,7 +122,7 @@ function chooseFigure(about, hint, seed, state, least = COVER) {
   return figure;
 }
 
-const isFigure = (block) => block?.type === 'figure';
+const isFigure = (block) => block?.type === 'figure' && !block.photo;
 
 /** The page with a figure beside its blocks, and a `plain` copy for when they need the room. */
 function withFigure(plain, figure, figureFirst) {
@@ -152,6 +152,7 @@ function illustrate(pages, deckTitle, seed, automatic = true) {
     return figure;
   };
   const settled = pages.map(({ number, page, subject }) => {
+    if (page.cover?.photo) return page;
     if (page.cover?.figure !== undefined) return { ...page, cover: { ...page.cover, figure: choose(page.cover.figure, page, number) } };
     if (page.cover) {
       const figure = automatic && number === 1 && subject && parseInt(hash(seed).slice(0, 2), 16) % 2 ? chooseFigure(subject, '', seed, state, COVER_UNASKED) : null;

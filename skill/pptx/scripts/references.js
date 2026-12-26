@@ -17,6 +17,7 @@ const AREA = { x: 0.65, w: 12.03, bottom: 6.8 };
 /** Columns and text size tried for the entries, easiest to read first. */
 const SETTINGS = [[1, 18], [1, 16], [1, 14], [2, 14], [2, 12]];
 const ROW_GAP = 0.22;
+const CREDIT_SIZE = 11;
 
 /** Wording a draft leaves where a detail is still missing. */
 const UNFINISHED = /\[[^\]]*\b(?:add|author|confirm|date|exact|full|insert|name|publisher|tbc|tbd|title|unknown|verify|year)\b[^\]]*(?:\]|$)/i;
@@ -180,12 +181,17 @@ const entryText = ({ title, by, date }) => {
 /** Every string the References slides will set, for the measuring call. */
 const referenceTexts = (references) => references.flatMap((reference) => [entryText(reference), ...(reference.url ? [printed(reference.url)] : [])]);
 
-/** The References slides: [{ page, numbers }], as hand-placed pages for compose.js to draw. */
-function referencePages(references, ruler, bn) {
+/**
+ * The References slides: [{ page, numbers }], as hand-placed pages for compose.js to draw. The photo
+ * credits, when there are any, close the last one.
+ */
+function referencePages(references, ruler, bn, credits = []) {
   if (!references.length) return [];
   const name = bn ? 'তথ্যসূত্র' : references.length > 1 ? 'References' : 'Reference';
   const top = 1.5;
-  const height = AREA.bottom - top;
+  const creditLine = credits.map(({ text: part }) => part).join('');
+  const creditHeight = creditLine ? ruler.height(creditLine, AREA.w, CREDIT_SIZE, 'body') + 0.05 : 0;
+  const height = AREA.bottom - top - (creditHeight && creditHeight + ROW_GAP);
 
   const place = (entries, first, [columns, size]) => {
     const gutter = 0.6;
@@ -242,7 +248,8 @@ function referencePages(references, ruler, bn) {
     numbers,
     page: {
       title: slides.length > 1 ? `${name} (${digits(i + 1, bn)}/${digits(slides.length, bn)})` : name,
-      heading: { box: [AREA.x, 0.45, AREA.w, 0.75], valign: 'top' }, elements,
+      heading: { box: [AREA.x, 0.45, AREA.w, 0.75], valign: 'top' },
+      elements: [...elements, ...(creditLine && i === slides.length - 1 ? [{ type: 'credits', runs: credits, size: CREDIT_SIZE, box: [AREA.x, AREA.bottom - creditHeight, AREA.w, creditHeight] }] : [])],
     },
   }));
 }

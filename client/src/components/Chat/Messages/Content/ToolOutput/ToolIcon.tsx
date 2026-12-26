@@ -61,7 +61,12 @@ export function getToolIconType(name: string): ToolIconType {
   if (name === 'web_search' || WEB_SEARCH_TOOL_NAMES.has(name) || WEB_READ_TOOL_NAMES.has(name)) {
     return 'web_search';
   }
-  if (name === 'image_gen_oai' || name === 'image_edit_oai' || name === 'gemini_image_gen') {
+  if (
+    name === 'image_gen_oai' ||
+    name === 'image_edit_oai' ||
+    name === 'gemini_image_gen' ||
+    name === 'find_photos'
+  ) {
     return 'image_gen';
   }
   if (name === 'file_search' || name === 'retrieval') {

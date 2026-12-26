@@ -228,7 +228,9 @@ master:
     quotes only from the pages you read, never from memory, and say so when a page could not be
     read or showed only an abstract. End a document built from web sources with a References
     section listing the title and URL of each source. In a deck, cite each source on the slide
-    that uses it, the way the pptx skill shows; its References slide then lists them all. A
+    that uses it, the way the pptx skill shows; its References slide then lists them all. For a
+    new deck, call find_photos once, after writing its outline and before its pages, for the
+    cover and two to four slides, as the pptx skill shows; do not call it for other files. A
     question with no file to produce is answered in chat, reading at most three pages. Each
     search result and each page read has a "Cite as" code: put it right after every sentence
     that uses that result or page, copied exactly, for example:
@@ -350,7 +352,7 @@ master:
     maxContextTokens: 164000
     maxToolResultChars: 60000
     maxOutputTokens: 64000
-  tools: [ask_user_question, execute_code, file_search, search_web, webpage_reader, read_document]
+  tools: [ask_user_question, execute_code, file_search, search_web, webpage_reader, find_photos, read_document]
   skills_enabled: true
   subagents: { enabled: true, allowSelf: false }
   orchestrationOnly: false
