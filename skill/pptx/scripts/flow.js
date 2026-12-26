@@ -687,7 +687,7 @@ function sideFrame(page, ruler) {
 
 const FIGURE_PANEL = 5.9;
 
-/** A drawing on a full-height pastel panel at one side, with the title and content beside it. */
+/** A drawing on a full-height pastel panel at one side, or a photo that fills it, with the title and content beside it. */
 function figureFrame(page, ruler) {
   const at = page.columns.findIndex(({ flow }) => flow.length === 1 && flow[0].type === 'figure');
   const x = at ? 40 / 3 - FIGURE_PANEL : 0;
@@ -696,10 +696,14 @@ function figureFrame(page, ruler) {
   if (!fit) return null;
   const { columns, ...rest } = page;
   const [figure] = columns[at].flow;
+  const kind = figure.photo ? 'photo' : 'pale';
+  const side = [x, 0, FIGURE_PANEL, 7.5];
   return {
     heading: { box: [area.x, 0.6, balanced(page.title, ruler, area.w, fit.size), fit.h], role: 'title', size: fit.size, valign: 'top' }, page: { ...rest, flow: columns[1 - at].flow },
-    area: { ...area, top: 0.6 + fit.h + 0.35 }, panel: { at: [x, FIGURE_PANEL], kind: 'pale' },
-    extra: [{ type: 'panel', box: [x, 0, FIGURE_PANEL, 7.5], kind: 'pale' }, { ...figure, box: [x + 0.2, 0.9, FIGURE_PANEL - 0.4, 5.7] }],
+    area: { ...area, top: 0.6 + fit.h + 0.35 }, panel: { at: [x, FIGURE_PANEL], kind },
+    // The page number would not read over a photo, so it stands beside one on the right.
+    ...(figure.photo && at ? { numberX: x - 0.95 } : {}),
+    extra: figure.photo ? [{ ...figure, box: side }] : [{ type: 'panel', box: side, kind }, { ...figure, box: [x + 0.2, 0.9, FIGURE_PANEL - 0.4, 5.7] }],
   };
 }
 
@@ -725,7 +729,7 @@ function withoutDesigns(page, unusable) {
  */
 function layoutFlow(given, ruler, previous = [], largest = Infinity) {
   readColumns(given).forEach((column) => checkFlow(column.flow));
-  const { heading, page, area, extra, panel } = frameFor(given, ruler);
+  const { heading, page, area, extra, panel, numberX } = frameFor(given, ruler);
   const { top } = area;
   const columns = readColumns(page);
   columns.forEach((column) => checkFlow(column.flow));
@@ -758,7 +762,7 @@ function layoutFlow(given, ruler, previous = [], largest = Infinity) {
       return drawn;
     });
   });
-  return { heading, elements: [...extra, ...drawnElements], panel, footX: area.x, names: best.plans.flatMap((plan) => plan.chosen.map((choice) => choice.name)), scale: best.t };
+  return { heading, elements: [...extra, ...drawnElements], panel, footX: area.x, numberX, names: best.plans.flatMap((plan) => plan.chosen.map((choice) => choice.name)), scale: best.t };
 }
 
 const half = (list) => Math.ceil(list.length / 2);
@@ -838,7 +842,8 @@ function placePages(page, ruler, previous, splittable) {
     const { plain, ...drawn } = page;
     try {
       const layout = layoutFlow(drawn, ruler, previous);
-      if (layout.scale >= (ruler.design ? WITH_LARGE_FIGURE : WITH_FIGURE)) return [{ page: drawn, layout }];
+      const photo = readColumns(drawn).some(({ flow }) => flow.some((block) => block.photo));
+      if (layout.scale >= (ruler.design && !photo ? WITH_LARGE_FIGURE : WITH_FIGURE)) return [{ page: drawn, layout }];
     } catch (error) {
       if (!(error instanceof TooMuch)) throw error;
     }

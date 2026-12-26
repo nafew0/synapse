@@ -27,6 +27,7 @@ const { backdrop } = require('./backdrop');
 const { strokes } = require('./icons');
 const { ARROW_POINT, Ruler, UNIT, dressPages, layoutPages, sharedTitleSize, splitTitles, textsOf, withoutDesigns } = require('./flow');
 const { illustrate, onTopic } = require('./topics');
+const { caption, creditRuns, crop, creditTexts, fullCredit, placePhotos, readPhotos } = require('./photos');
 const { echo, echoTones, frameSides, lightGround, varyGrounds } = require('./ground');
 const { checkContent } = require('./evidence');
 const { cite, isReferences, readReferences, referencePages, referenceTexts, uncited, usesBangla } = require('./references');
@@ -46,6 +47,11 @@ const roleStyles = {
 };
 const titleRoles = new Set(['hero', 'display', 'title']);
 const largeRoles = new Set(['hero', 'display', 'title', 'metric', 'subhead']);
+/** A picture for pptxgenjs. A .jpg goes in as data: named by its path, it is left out of the file's content types and the deck does not validate. */
+const picture = (file) => (/\.jpe?g$/i.test(file) ? { data: `image/jpeg;base64,${fs.readFileSync(file).toString('base64')}` } : { path: file });
+
+/** Height of the line that credits a photo, over the photo's foot. */
+const CREDIT_STRIP = 0.28;
 const cardRoles = { label: { fontSize: 12, bold: true }, heading: { fontSize: 20, bold: true }, body: { fontSize: 15 } };
 
 /** Fonts a deck style may name: each is on Windows and macOS Office and has a metric-compatible
@@ -402,9 +408,31 @@ function renderPage(deck, slide, page, theme, base, frame) {
     const file = path.resolve(base, data.path);
     fs.accessSync(file, fs.constants.R_OK);
     slide.addImage({
-      path: file, x: box.x, y: box.y, w: box.w, h: box.w * data.height / data.width,
+      ...picture(file), x: box.x, y: box.y, w: box.w, h: box.w * data.height / data.width,
       sizing: { type: 'cover', w: box.w, h: box.h }, altText: textValue(data.alt),
     });
+  }
+
+  /** A photo found by find_photos: cropped around its subject, with its credit over the foot of it. */
+  function creditedPhoto({ photo: found, box: given }) {
+    const box = bounds(given);
+    slide.addImage({ ...picture(found.file), x: box.x, y: box.y, ...crop(found, given), altText: found.alt, objectName: 'Photo' });
+    const value = caption(found, frame.bn);
+    const strip = { y: box.y + box.h - CREDIT_STRIP, h: CREDIT_STRIP };
+    slide.addShape(deck.ShapeType.rect, { ...strip, x: box.x, w: box.w, fill: { color: '000000', transparency: 40 }, line: { transparency: 100 }, objectName: 'Photo credit strip' });
+    slide.addText([{ text: value, options: { color: 'FFFFFF', ...(found.url ? { hyperlink: { url: found.url } } : {}) } }], {
+      ...strip, x: box.x + 0.15, w: box.w - 0.3, isTextBox: true, objectName: 'Photo credit',
+      ...runStyle({ fontSize: 9 }, theme.bodyFont, value), color: 'FFFFFF', align: 'left', valign: 'mid', margin: 0,
+    });
+    frame.credited.push({ photo: found, slide: frame.slideIndex });
+  }
+
+  /** The photo credits that close the References slide. */
+  function credits(data) {
+    const box = bounds(data.box);
+    slide.addText(data.runs.map(({ text: value, url }) => ({
+      text: value, options: { ...runStyle({ fontSize: data.size }, theme.bodyFont, value), color: readableColor(url ? 'primary' : 'muted', 'body', box), ...(url ? { hyperlink: { url } } : {}) },
+    })), { ...box, isTextBox: true, objectName: 'Photo credits', margin: 0, valign: 'top', align: 'left' });
   }
 
   const behind = frame.picture ? [] : frame.echo ?? [];
@@ -428,6 +456,10 @@ function renderPage(deck, slide, page, theme, base, frame) {
           break;
         }
         case 'figure':
+          if (item.photo) {
+            creditedPhoto(item);
+            break;
+          }
           frame.placements.push({ slide: frame.slideIndex, page: frame.number, box: item.box, figure: item.figure.id, alt: item.figure.title });
           break;
         case 'art':
@@ -465,6 +497,9 @@ function renderPage(deck, slide, page, theme, base, frame) {
         case 'image':
           photo(item);
           break;
+        case 'credits':
+          credits(item);
+          break;
         case 'bars': {
           bounds(item.box);
           const series = textValue(item.series);
@@ -484,16 +519,17 @@ function renderPage(deck, slide, page, theme, base, frame) {
   // Titles and source lines have one editable implementation across compositions.
   text({ ...page.heading, text: page.title, role: page.heading.role ?? 'title' });
   const footerColor = onDark ? 'secondary' : 'muted';
-  const foot = page.footX > 1 ? { x: page.footX, w: 11.9 - page.footX } : { x: 0.65, w: page.cover ? 7.6 : page.footX ? 7 : 11.3 };
+  const foot = page.footX > 1 ? { x: page.footX, w: 11.9 - page.footX } : { x: 0.65, w: page.cover ? 6.8 : page.numberX ? page.numberX - 0.85 : page.footX ? 7 : 11.3 };
   if (page.source) {
     text({ text: page.source, box: [foot.x, 7.07, foot.w, 0.27], role: 'caption', color: footerColor });
   }
   if (frame.pageNumber && !page.cover) {
-    text({ text: String(frame.pageNumber), box: [12.08, 7.07, 0.6, 0.27], role: 'caption', color: footerColor, align: 'right' });
+    text({ text: String(frame.pageNumber), box: [page.numberX ?? 12.08, 7.07, 0.6, 0.27], role: 'caption', color: footerColor, align: 'right' });
   }
   const urls = [...new Set([...(page.urls ?? []), ...page.elements.filter((e) => e.type === 'image').map((e) => e.url)].filter(Boolean))];
   const quoted = (page.evidence ?? []).map((quote) => `"${quote}"`);
-  const notes = [page.notes, quoted.length && `Evidence:\n${quoted.join('\n')}`, urls.length && `Sources:\n${urls.join('\n')}`].filter(Boolean);
+  const photos = page.elements.filter((e) => e.photo).map((e) => fullCredit(e.photo));
+  const notes = [page.notes, quoted.length && `Evidence:\n${quoted.join('\n')}`, urls.length && `Sources:\n${urls.join('\n')}`, ...photos].filter(Boolean);
   slide.addNotes(notes.join('\n\n'));
 }
 
@@ -662,11 +698,12 @@ async function behindPage(page, look, theme, ruler) {
   // A cover laid out for white paper names its quieter colours for paper.
   const recolour = page.cover && ground !== 'paper' && asked !== 'dark';
   const styled = { ...page, background: ground, ...(recolour ? { elements: page.elements.map((item) => (item.type === 'text' ? { ...item, color: item.color === 'primary' ? 'secondary' : 'white' } : item)) } : {}) };
-  const panel = drawing ? { at: [7.75, WIDTH - 7.75], kind: 'pale' } : page.panel;
+  const pale = drawing && !drawing.photo;
+  const panel = pale ? { at: [7.75, WIDTH - 7.75], kind: 'pale' } : page.panel;
   const around = page.cover || panel || (design.name === 'glow' && ground === 'paper') ? [] : echo(look.cover, styled, ruler, { seeThrough: design.sets[ground].glass > 0, least: 1.4 });
   const deepPaper = ground === 'paper' && design.dark ? 'dark' : ground === 'light' ? 'paper' : ground;
-  const picture = await backdrop(design, look.cover, { ground: deepPaper, panel, art: drawing ? [] : page.elements.filter(({ type }) => type === 'art'), echo: around });
-  return { page: drawing ? { ...styled, elements: styled.elements.flatMap((item) => (item.type === 'art' ? [{ type: 'panel', box: [7.75, 0, WIDTH - 7.75, HEIGHT], kind: 'pale' }] : [item])) } : styled, echo: around, picture };
+  const picture = await backdrop(design, look.cover, { ground: deepPaper, panel: panel?.kind === 'photo' ? undefined : panel, art: drawing ? [] : page.elements.filter(({ type }) => type === 'art'), echo: around });
+  return { page: pale ? { ...styled, elements: styled.elements.flatMap((item) => (item.type === 'art' ? [{ type: 'panel', box: [7.75, 0, WIDTH - 7.75, HEIGHT], kind: 'pale' }] : [item])) } : styled, echo: around, picture };
 }
 
 /** The page specs to build, each checked against its outline entry. */
@@ -733,6 +770,10 @@ async function main() {
     theme.notes.push(`compose.js made the References slide from "references"; page ${outline.slides.indexOf(own[0]) + 1} of the outline was left out.`);
   }
   const seed = `${outline.slides[0].title}:${look.palette}:${look.cover}`;
+  const found = outline.photos === false ? [] : readPhotos(base);
+  const photographed = placePhotos(pages, found);
+  photographed.pages.forEach((page, i) => { pages[i].page = page; });
+  theme.notes.push(...photographed.notes);
   const illustrated = illustrate(pages, outline.slides[0].title, seed, outline.figures !== false && selected === null);
   illustrated.pages.forEach((page, i) => { pages[i].page = page; });
   theme.notes.push(...illustrated.notes);
@@ -740,9 +781,10 @@ async function main() {
   if ((theme.light || theme.design) && selected === null) varyGrounds(pages.map(({ page }) => page), look.cover.endsWith('-dark')).forEach((page, i) => { pages[i].page = page; });
   if (theme.design) frameSides(styleGrounds(pages.map(({ page }) => page), theme.design)).forEach((page, i) => { pages[i].page = page; });
   const ruler = new Ruler(theme);
-  ruler.load([...pages.flatMap(({ page }) => [...textsOf(page), ...splitTitles(page.title), 'X']), ...referenceTexts(cited.references)]);
+  ruler.load([...pages.flatMap(({ page }) => [...textsOf(page), ...splitTitles(page.title), 'X']), ...referenceTexts(cited.references), ...creditTexts(photographed.used, bn)]);
   ruler.titleSize = sharedTitleSize(pages.filter(({ page }) => isFlow(page) && !page.frame).map(({ page }) => page.title), ruler);
-  const sources = selected === null ? referencePages(cited.references, ruler, bn) : [];
+  let sources = [];
+  let credited = [];
 
   // A design that turns out not to fit its text is drawn natively on a second pass.
   const native = new Set();
@@ -764,6 +806,7 @@ async function main() {
     deck.author = deck.company = 'Synapse';
     deck.theme = { headFontFace: theme.titleFont, bodyFontFace: theme.bodyFont };
     const placements = [];
+    credited = [];
     let previous = [];
     let slideIndex = 0;
     splits = [];
@@ -778,18 +821,19 @@ async function main() {
           previous = layout?.names ?? [];
           const last = number === pages.at(-1).number && part === slides.at(-1).page;
           const shown = selected === null ? slideIndex : number;
-          const drawn = layout ? { ...part, background: layout.background ?? part.background, heading: layout.heading, elements: layout.elements, ...(layout.panel ? { panel: layout.panel, footX: layout.footX } : {}) } : part;
+          const drawn = layout ? { ...part, background: layout.background ?? part.background, heading: layout.heading, elements: layout.elements, ...(layout.panel ? { panel: layout.panel, footX: layout.footX, numberX: layout.numberX } : {}) } : part;
           const behind = await behindPage(drawn, look, theme, ruler);
           renderPage(deck, deck.addSlide(), behind.page, theme, base, {
             echo: behind.echo, picture: behind.picture,
             pageNumber: numbered && shown > 1 && !last ? shown : null,
-            placements, slideIndex, number, flow: Boolean(layout), seed, subject,
+            placements, slideIndex, number, flow: Boolean(layout), seed, subject, credited, bn,
           });
         }
       } catch (error) {
         throw new Error(`Page ${number} (${file}): ${error.message}`, { cause: error });
       }
     }
+    sources = selected === null ? referencePages(cited.references, ruler, bn, creditRuns(credited, bn)) : [];
     const listed = {};
     for (const { page, numbers } of sources) {
       slideIndex += 1;
@@ -806,6 +850,9 @@ async function main() {
   const summary = `${outline.themeFamily}, palette ${look.palette} (${look.how})${look.style ? `, ${look.style} style` : ''}${theme.custom ? ' with the deck\'s own style' : ''}`;
   const counted = cited.references.length;
   console.log(`Composed ${pages.length + splits.length + sources.length} slide(s) with ${summary}.${sources.length ? ` ${counted} reference${counted > 1 ? 's' : ''} cited and listed on the last slide${sources.length > 1 ? 's' : ''}.` : ''}`);
+  const crowded = photographed.used.filter((photo) => !credited.some((one) => one.photo === photo) && !photographed.leftOut.includes(photo));
+  crowded.forEach(({ subject }) => theme.notes.push(`the photo for ${JSON.stringify(subject)} was left out: the text needs the whole slide. Shorten the text to show it, or leave it at that.`));
+  if (credited.length) console.log(`${credited.length} photo${credited.length > 1 ? 's' : ''} placed and credited, on slide${credited.length > 1 ? 's' : ''} ${credited.map(({ slide }) => slide).join(', ')}.`);
   [...theme.notes, ...splits, ...links].forEach((note) => console.log(`note: ${note}`));
 }
 

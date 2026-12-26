@@ -383,6 +383,15 @@ describe('Tool Handlers', () => {
       }
     });
 
+    it('loads find_photos', async () => {
+      const { loadedTools } = await loadTools({
+        user: fakeUser._id,
+        tools: ['find_photos'],
+        useSpecs: true,
+      });
+      expect(loadedTools.map((t) => t.name)).toEqual(['find_photos']);
+    });
+
     it('skips the Firecrawl tools when no API key is configured', async () => {
       delete process.env.FIRECRAWL_API_KEY;
       const { loadedTools } = await loadTools({

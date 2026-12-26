@@ -95,6 +95,8 @@ const artworks = {
 /** What a figure stands on: a pale disc on white, or a white panel beside the dark title. */
 const backdrop = { light: [[circle(10.55, 3.75, 2.75), 'faint']], dark: [[box(7.75, 0, WIDTH - 7.75, HEIGHT), 'paper']] };
 const FIGURE_BOX = [8.05, 1.1, 5, 5.3];
+/** A photo fills the same side to its edges. */
+const PHOTO_BOX = [7.75, 0, WIDTH - 7.75, HEIGHT];
 
 /** Cover designs: every artwork on the dark surface and on white. */
 const covers = Object.keys(artworks).flatMap((name) => [`${name}-dark`, `${name}-light`]);
@@ -133,8 +135,9 @@ function layoutCover(page, ruler, look) {
   const [drawn, ground] = look.split('-');
   // A source line sits at the foot of the slide, where a foot artwork would run under it.
   const name = page.source && artworks[drawn].area === 'foot' ? 'rings' : drawn;
+  const photo = given.photo ?? null;
   const figure = given.figure ?? null;
-  const { area, draw } = figure ? { area: 'figure', draw: () => backdrop[ground] } : artworks[name];
+  const { area, draw } = photo ? { area: 'figure', draw: () => [] } : figure ? { area: 'figure', draw: () => backdrop[ground] } : artworks[name];
   const { art, text } = areas[area];
   const dark = ground === 'dark';
   const parts = [['subtitle', given.subtitle, SUBTITLE_SIZES, 'body', 0.28], ['detail', given.detail, DETAIL_SIZES, 'body', 0.35]].filter(([, value]) => value);
@@ -155,7 +158,7 @@ function layoutCover(page, ruler, look) {
     return element;
   });
   const shapes = draw().map(([polygon, tone]) => ({ type: 'art', points: clip(polygon, art), tone })).filter(({ points }) => points.length > 2);
-  return { background: dark ? 'dark' : 'paper', heading, elements: [...shapes, ...(figure ? [{ type: 'figure', figure, box: FIGURE_BOX }] : []), ...lines] };
+  return { background: dark ? 'dark' : 'paper', heading, elements: [...shapes, ...(photo ? [{ type: 'figure', photo, box: PHOTO_BOX }] : figure ? [{ type: 'figure', figure, box: FIGURE_BOX }] : []), ...lines] };
 }
 
 module.exports = { clip, covers, layoutCover };

@@ -18,6 +18,8 @@ license: Proprietary. LICENSE.txt has complete terms
 
    **Give every slide a `subject`:** two to eight plain English words for what a photo on it would show, in English even for a Bangla deck. Name the people, the place and what they do ("farmers harvesting rice", "doctor vaccinating a child"), not an idea ("innovation", "next steps"). compose.js has 228 drawings of people at work, recoloured to the palette, and puts a matching one beside the text on the slides that have room. `"figures": false` in the outline turns them off when the user wants no pictures.
 
+   **Then get photos, before writing any page.** When you have the `find_photos` tool, call it once, right after writing the outline, for the cover and two to four content slides about people, places, work or things, spread over the deck: `{"photos":[{"subject":"engineers monitoring a campus network","search":"network engineers server room","real":false},{"subject":"students using laptops in a library","search":"university students library laptop","real":false}]}`. `subject` is the slide's `subject` from the outline, copied exactly: compose.js finds the photo by it, gives it half the slide, crops it around its subject, and prints its credit there and on the References slide. So write no `image` block, credit or reference for it. Choose slides whose content is a list, cards, steps or a few numbers; a chart, a table, a comparison or an infographic needs the whole slide. `"real": true` is for a named place, building, event or person, or a scene in a named country. Where no photo suits, the slide keeps its drawing: do not search again. Skip this when the user wants no pictures or supplied their own; `"photos": false` in the outline takes placed photos out.
+
    **Leave the look to compose.js.** Every new deck draws one of 60 tested colour sets, with its fonts, one of 4 page designs and one of 24 cover designs at random, so decks do not repeat from one user or request to the next. Rebuilding or editing a deck keeps its look. Every page carries it: painted backgrounds, titles set in a panel of colour on some slides, coloured cards with icons, an echo of the cover's artwork, and full-colour slides in the middle and at the end. Do not add decoration or set a page's `background` yourself unless the user asks. Do not choose colours because of the topic. Only when the user asks, add to the outline:
    - plain white slides without decoration: `"pages":"plain"`.
    - a colour, such as "make it green": `"palette":"green"`. Takes `blue`, `teal`, `green`, `yellow`, `orange`, `brown`, `red`, `pink`, `purple` or `grey`.
@@ -59,7 +61,7 @@ Give no positions, sizes or colours. A page of only `text` and `note` looks empt
 | `quote` | `text`, `by` | someone's words |
 | `text` | `text`; `"lead": true` for larger | a short paragraph beside or above another block |
 | `note` | `text` | the one-line takeaway, on a dark band; at most two slides in three |
-| `image` | `path`, `width`, `height` (pixels), `alt`, `url` | a verified photo |
+| `image` | `path`, `width`, `height` (pixels), `alt`, `url` | a picture the user gave, or one from a source page |
 | `figure` | `about` | a drawing of the subject beside the other blocks, see below |
 
 An item is `["Heading", "Detail"]`, a plain sentence, or `{"label", "head", "detail"}`. Headings take 1–4 words and details up to about 25; write the detail the audience needs, not a fragment. `"highlight": 2` on `cards` or `metrics`, or `"left"`/`"right"` on `compare`, makes one item the largest or puts it on a solid colour: use it for the item the slide is about. On `bars`, `"highlight": 4` colours the fourth bar; without it the largest is coloured, so give it whenever the title is about another one. **Give each item of `cards` and `list` an `icon`:** `{"head":"Campus Wi-Fi","detail":"Sign in once at any campus","icon":"wifi"}`, one or two plain English words for a thing you could draw (`school`, `money`, `phone`, `rice`, `calendar`), in English even for a Bangla deck. Icons are drawn only when every item of the block has an `icon` that matches. If the build says the content does not fit, shorten it or move part of it to another slide.
@@ -78,7 +80,7 @@ An item is `["Heading", "Detail"]`, a plain sentence, or `{"label", "head", "det
 {"title": "A national campus network", "cover": {"subtitle": "What it connects, and what comes next", "detail": "IT Services, December 2026"}}
 ```
 
-The artwork is abstract, or a drawing of the first slide's `subject`; `"figure": "engineers monitoring a network"` in the cover asks for a drawing.
+The artwork is abstract, or a photo or drawing of the first slide's `subject`; `"figure": "engineers monitoring a network"` in the cover asks for a drawing.
 
 `subtitle` and `detail` are optional: leave out a date, name or venue you were not given instead of writing `[Meeting date]`. compose.js sizes and places the text and draws the artwork beside it. Use it for the first slide, and for a closing slide that only says thank you or gives one contact line.
 

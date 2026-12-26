@@ -582,6 +582,42 @@ describe('ToolService - Action Capability Gating', () => {
       ]);
     });
 
+    it('should offer find_photos only with a photo source, its helpers and code execution', async () => {
+      const values = {
+        PEXELS_API_KEY: 'test-key',
+        OPENROUTER_KEY: 'test-key',
+        WEB_READER_URL: 'http://127.0.0.1:3088',
+      };
+      const saved = Object.keys(values).map((name) => [name, process.env[name]]);
+      const load = async (capabilities) => {
+        mockGetEndpointsConfig.mockResolvedValue(createEndpointsConfig(capabilities));
+        await loadAgentTools({
+          req: createMockReq(capabilities),
+          res: {},
+          agent: { id: 'agent_123', tools: [regularTool, 'find_photos'] },
+          definitionsOnly: true,
+        });
+        return mockLoadToolDefinitions.mock.calls.at(-1)[0].tools;
+      };
+      const withCode = [AgentCapabilities.tools, AgentCapabilities.execute_code];
+
+      try {
+        Object.assign(process.env, values);
+        expect(await load(withCode)).toEqual([regularTool, 'find_photos']);
+        expect(await load([AgentCapabilities.tools])).toEqual([regularTool]);
+        delete process.env.PEXELS_API_KEY;
+        expect(await load(withCode)).toEqual([regularTool]);
+      } finally {
+        saved.forEach(([name, value]) => {
+          if (value === undefined) {
+            delete process.env[name];
+          } else {
+            process.env[name] = value;
+          }
+        });
+      }
+    });
+
     it('should not filter MCP tools whose name contains _action (cross-delimiter collision)', async () => {
       const mcpToolWithAction = `get_action${Constants.mcp_delimiter}myserver`;
       const capabilities = [AgentCapabilities.tools];
