@@ -1,5 +1,6 @@
-const DEFAULT_MODEL = 'openai/gpt-6-luna';
-const DEFAULT_MODEL_API_URL = 'https://openrouter.ai/api/v1';
+import { AuthType } from 'librechat-data-provider';
+
+const DEFAULT_MODEL = 'claude-haiku-5-5';
 const DEFAULT_PEXELS_URL = 'https://api.pexels.com/v1';
 const DEFAULT_OPENVERSE_URL = 'https://api.openverse.org/v1';
 const DEFAULT_MAX_PER_TURN = 8;
@@ -15,11 +16,12 @@ export interface PexelsSettings {
   apiKey: string;
 }
 
-/** Looks at the photos found and picks one: an OpenAI-compatible API and a model that sees images. */
+/** Looks at the photos found and picks one: a Claude model on the Anthropic API. */
 export interface PhotoJudgeSettings {
-  apiUrl: string;
   apiKey: string;
   model: string;
+  baseUrl?: string;
+  proxy?: string;
 }
 
 export interface PhotoSettings {
@@ -39,8 +41,7 @@ export function getPhotoSettings(env: NodeJS.ProcessEnv = process.env): PhotoSet
   const pexelsKey = given(env.PEXELS_API_KEY);
   const clientId = given(env.OPENVERSE_CLIENT_ID);
   const clientSecret = given(env.OPENVERSE_CLIENT_SECRET);
-  const judgeKey =
-    given(env.PHOTO_SEARCH_MODEL_KEY) ?? given(env.OPENROUTER_KEY) ?? given(env.OPENROUTER_API_KEY);
+  const anthropicKey = given(env.ANTHROPIC_API_KEY);
   const max = Number.parseInt(env.PHOTO_SEARCH_MAX ?? '', 10);
   return {
     pexels: pexelsKey
@@ -54,13 +55,15 @@ export function getPhotoSettings(env: NodeJS.ProcessEnv = process.env): PhotoSet
             clientSecret,
           }
         : null,
-    judge: judgeKey
-      ? {
-          apiUrl: withoutSlash(given(env.PHOTO_SEARCH_MODEL_URL) ?? DEFAULT_MODEL_API_URL),
-          apiKey: judgeKey,
-          model: given(env.PHOTO_SEARCH_MODEL) ?? DEFAULT_MODEL,
-        }
-      : null,
+    judge:
+      anthropicKey && anthropicKey !== AuthType.USER_PROVIDED
+        ? {
+            apiKey: anthropicKey,
+            model: given(env.PHOTO_SEARCH_MODEL) ?? DEFAULT_MODEL,
+            baseUrl: given(env.ANTHROPIC_REVERSE_PROXY),
+            proxy: given(env.PROXY),
+          }
+        : null,
     maxPerTurn: Number.isFinite(max) && max > 0 ? max : DEFAULT_MAX_PER_TURN,
   };
 }

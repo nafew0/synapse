@@ -585,7 +585,7 @@ describe('ToolService - Action Capability Gating', () => {
     it('should offer find_photos only with a photo source, its helpers and code execution', async () => {
       const values = {
         PEXELS_API_KEY: 'test-key',
-        OPENROUTER_KEY: 'test-key',
+        ANTHROPIC_API_KEY: 'test-key',
         WEB_READER_URL: 'http://127.0.0.1:3088',
       };
       const saved = Object.keys(values).map((name) => [name, process.env[name]]);

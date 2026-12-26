@@ -51,6 +51,9 @@ export const plainLine = (value: string | null | undefined, most = 90): string =
   return line.length > most ? `${line.slice(0, most - 1).trimEnd()}…` : line;
 };
 
+export const isWikimedia = (url: string): boolean =>
+  url.startsWith('https://upload.wikimedia.org/');
+
 const isWebUrl = (value: string | null | undefined): value is string =>
   typeof value === 'string' && /^https?:\/\/\S+$/i.test(value);
 
@@ -166,7 +169,7 @@ export function resizedUrl(
   wanted: number = WIKIMEDIA_WIDTH,
 ): string {
   const match =
-    /^(https:\/\/upload\.wikimedia\.org\/wikipedia\/commons)\/(\w\/\w\w)\/([^/?#]+\.(?:jpe?g|png))$/i.exec(
+    /^(https:\/\/upload\.wikimedia\.org\/wikipedia\/commons)\/(\w\/\w\w)\/([^/?#]+\.(?:jpe?g|png))(?:\?[^#]*)?$/i.exec(
       url,
     );
   if (!match || !width || width <= wanted) {

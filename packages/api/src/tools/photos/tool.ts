@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { setTimeout as pause } from 'timers/promises';
 import { logger } from '@librechat/data-schemas';
 import { tool } from '@librechat/agents/langchain/tools';
 import type { DynamicStructuredTool } from '@librechat/agents/langchain/tools';
@@ -10,7 +11,7 @@ import type { WebReaderConfig } from '~/tools/reader/reader';
 import type { ImageSaver } from '~/tools/reader/images';
 import type { PhotoSettings } from './settings';
 import { SAVED_FILES_ARTIFACT_KEY } from '~/files/authoring/definitions';
-import { sourcesFor, plainLine } from './sources';
+import { isWikimedia, plainLine, sourcesFor } from './sources';
 import { findPhotosDefinition, MAX_PHOTOS_PER_CALL } from './definitions';
 import { fetchImage, getImageMaxBytes } from '~/tools/reader/images';
 import { getWebReaderConfig } from '~/tools/reader/reader';
@@ -22,6 +23,10 @@ import { judgePhotos } from './judge';
 const PREVIEW_EDGE = 512;
 const SLIDE_EDGE = 1920;
 const WISHES_AT_ONCE = 3;
+/** With fewer photos than this to choose from, the search is widened, at most twice. */
+const ENOUGH = 5;
+const SEARCHES = 3;
+const MOST_SHOWN = 8;
 /** Photo sites refuse a burst of downloads from one address. */
 const DOWNLOADS_AT_ONCE = 4;
 /** Marks the credit written into each photo's own metadata; the pptx skill's photos.js reads it. */
@@ -91,6 +96,22 @@ const queued = (most: number) => {
   };
 };
 
+/** Wikimedia asks for a second between downloads from one address, so all chats on this server share one queue. */
+const WIKIMEDIA_GAP_MS = 1000;
+const RETRY_MS = 2000;
+const wikimediaQueue = queued(1);
+let wikimediaFreeAt = 0;
+
+const fromWikimedia = <T>(job: () => Promise<T>): Promise<T> =>
+  wikimediaQueue(async () => {
+    await pause(Math.max(wikimediaFreeAt - Date.now(), 0));
+    try {
+      return await job();
+    } finally {
+      wikimediaFreeAt = Date.now() + WIKIMEDIA_GAP_MS;
+    }
+  });
+
 const slug = (subject: string): string =>
   subject
     .toLowerCase()
@@ -125,10 +146,46 @@ export async function preparePhoto(
   return { buffer, credit: full };
 }
 
-/** The search without its last word, for a site that wants every word to match; null for two words or fewer. */
+/**
+ * The search with one word fewer, for a site that wants every word to match; null for two words or
+ * fewer. Names of places, written with a capital, are kept longest.
+ */
 const broaderSearch = (search: string): string | null => {
   const words = search.split(' ');
-  return words.length > 2 ? words.slice(0, -1).join(' ') : null;
+  if (words.length <= 2) {
+    return null;
+  }
+  const plain = words.map((word, i) => i > 0 && !/^\p{Lu}/u.test(word)).lastIndexOf(true);
+  return words.filter((_, i) => i !== (plain < 0 ? words.length - 1 : plain)).join(' ');
+};
+
+/** What a source has for a search, closest matches first, widened while there is little to choose from. */
+const searchWidely = async (
+  source: PhotoSource,
+  search: string,
+  used: Set<string>,
+  signal?: AbortSignal,
+): Promise<PhotoCandidate[]> => {
+  const found = new Map<string, PhotoCandidate>();
+  let words: string | null = search;
+  for (let i = 0; words && i < SEARCHES && found.size < ENOUGH; i++) {
+    const more = await source.search(words, signal).catch((error: Error) => {
+      if (found.size === 0 || signal?.aborted) {
+        throw error;
+      }
+      return null;
+    });
+    if (!more) {
+      break;
+    }
+    for (const candidate of more) {
+      if (!used.has(candidate.id) && !found.has(candidate.id)) {
+        found.set(candidate.id, candidate);
+      }
+    }
+    words = broaderSearch(words);
+  }
+  return [...found.values()].slice(0, MOST_SHOWN);
 };
 
 const wishesOf = ({ photos }: FindPhotosInput): PhotoWish[] =>
@@ -153,7 +210,7 @@ export function createFindPhotosTool({
     if (!reader) {
       return null;
     }
-    const fetched = await inTurn(() =>
+    const fetched = await (isWikimedia(url) ? fromWikimedia : inTurn)(() =>
       fetchImage(reader, url, { maxBytes: getImageMaxBytes(), signal }),
     );
     if (!fetched.ok) {
@@ -187,11 +244,7 @@ export function createFindPhotosTool({
     used: Set<string>,
     signal?: AbortSignal,
   ): Promise<Found | null> => {
-    const found = await source.search(wish.search, signal);
-    const broader = found.length === 0 ? broaderSearch(wish.search) : null;
-    const candidates = (broader ? await source.search(broader, signal) : found).filter(
-      ({ id }) => !used.has(id),
-    );
+    const candidates = await searchWidely(source, wish.search, used, signal);
     const shown = (
       await Promise.all(candidates.map((candidate) => show(candidate, signal).catch(() => null)))
     ).filter((photo): photo is ShownPhoto => photo !== null);
@@ -199,17 +252,28 @@ export function createFindPhotosTool({
       logger.info(`[Photos] source=${source.name} found=${candidates.length} shown=0`);
       return null;
     }
-    const verdict: PhotoVerdict = await judgePhotos(settings.judge, wish, shown, signal);
-    logger.info(
-      `[Photos] source=${source.name} found=${candidates.length} shown=${shown.length} picked=${verdict.picked?.candidate.id ?? 'none'} cost=${verdict.costUsd} (platform, not charged) why=${plainLine(verdict.why)}`,
-    );
-    const chosen = verdict.picked?.candidate;
-    /** Checked again: another slide of this call may have taken it while the model looked. */
-    if (!chosen || used.has(chosen.id)) {
+    const judge = async (left: ShownPhoto[]): Promise<PhotoVerdict | null> => {
+      if (!settings.judge || left.length === 0) {
+        return null;
+      }
+      const verdict = await judgePhotos(settings.judge, wish, left, signal);
+      logger.info(
+        `[Photos] source=${source.name} found=${candidates.length} shown=${left.length} picked=${verdict.picked?.candidate.id ?? 'none'} tokens=${verdict.inputTokens}+${verdict.outputTokens} (platform, not charged) why=${plainLine(verdict.why)}`,
+      );
+      /** Another slide of this call may have taken the photo while the model looked. */
+      return verdict.picked && used.has(verdict.picked.candidate.id)
+        ? judge(left.filter(({ candidate }) => !used.has(candidate.id)))
+        : verdict;
+    };
+    const verdict = await judge(shown);
+    const chosen = verdict?.picked?.candidate;
+    if (!verdict || !chosen) {
       return null;
     }
     used.add(chosen.id);
-    const original = await download(chosen.imageUrl, signal);
+    const original =
+      (await download(chosen.imageUrl, signal)) ??
+      (await pause(RETRY_MS, undefined, { signal }).then(() => download(chosen.imageUrl, signal)));
     if (!original) {
       return null;
     }

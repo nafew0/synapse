@@ -774,6 +774,7 @@ async function main() {
   const photographed = placePhotos(pages, found);
   photographed.pages.forEach((page, i) => { pages[i].page = page; });
   theme.notes.push(...photographed.notes);
+  const coverChosen = pages[0]?.page.cover?.figure !== undefined;
   const illustrated = illustrate(pages, outline.slides[0].title, seed, outline.figures !== false && selected === null);
   illustrated.pages.forEach((page, i) => { pages[i].page = page; });
   theme.notes.push(...illustrated.notes);
@@ -797,6 +798,28 @@ async function main() {
     if (native.size) problems = await buildDeck();
   }
   if (problems) throw new Error(problems);
+
+  const unplaced = () => photographed.used.filter((photo) => !credited.some((one) => one.photo === photo));
+  const front = pages[0];
+  const [spare] = selected === null ? unplaced() : [];
+  if (spare && front.page.cover && !front.page.cover.photo && !coverChosen && await onCover(spare)) {
+    theme.notes.push(`the photo for ${JSON.stringify(spare.subject)} had no room on its slide, so it is on the cover, which had none.`);
+  }
+
+  /** Builds the deck again with the photo on its cover; false, with the deck as it was, when the title does not fit beside it. */
+  async function onCover(photo) {
+    const before = front.page;
+    front.page = { ...before, cover: { ...(before.cover === true ? {} : before.cover), figure: undefined, photo } };
+    try {
+      layoutCover(front.page, ruler, look.cover);
+    } catch {
+      front.page = before;
+      return false;
+    }
+    problems = await buildDeck();
+    if (problems) throw new Error(problems);
+    return true;
+  }
 
   async function buildDeck() {
     const deck = new PptxGenJS();
@@ -850,8 +873,10 @@ async function main() {
   const summary = `${outline.themeFamily}, palette ${look.palette} (${look.how})${look.style ? `, ${look.style} style` : ''}${theme.custom ? ' with the deck\'s own style' : ''}`;
   const counted = cited.references.length;
   console.log(`Composed ${pages.length + splits.length + sources.length} slide(s) with ${summary}.${sources.length ? ` ${counted} reference${counted > 1 ? 's' : ''} cited and listed on the last slide${sources.length > 1 ? 's' : ''}.` : ''}`);
-  const crowded = photographed.used.filter((photo) => !credited.some((one) => one.photo === photo) && !photographed.leftOut.includes(photo));
-  crowded.forEach(({ subject }) => theme.notes.push(`the photo for ${JSON.stringify(subject)} was left out: the text needs the whole slide. Shorten the text to show it, or leave it at that.`));
+  unplaced().forEach((photo) => {
+    const left = photographed.leftOut.find((one) => one.photo === photo);
+    theme.notes.push(left ? `page ${left.number}: its photo was left out, since its content needs the whole slide.` : `the photo for ${JSON.stringify(photo.subject)} was left out: the text needs the whole slide. Shorten the text to show it, or leave it at that.`);
+  });
   if (credited.length) console.log(`${credited.length} photo${credited.length > 1 ? 's' : ''} placed and credited, on slide${credited.length > 1 ? 's' : ''} ${credited.map(({ slide }) => slide).join(', ')}.`);
   [...theme.notes, ...splits, ...links].forEach((note) => console.log(`note: ${note}`));
 }

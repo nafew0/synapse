@@ -24,7 +24,7 @@ const findPhotosSchema: ExtendedJsonSchema = {
           search: {
             type: 'string',
             description:
-              'Two to four plain English words to search with, the most important first, such as "rice harvest Bangladesh". Add the country, last, only when the place matters.',
+              'Two to four plain English words to search with, the most important first, such as "rice harvest Bangladesh", for the same thing as the subject. Write only names with a capital letter. Add the country, last, only when the place matters.',
           },
           real: {
             type: 'boolean',
