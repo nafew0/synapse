@@ -10,6 +10,11 @@ export const isFindPhotosTool = (toolName: string): boolean => toolName === FIND
 const findPhotosSchema: ExtendedJsonSchema = {
   type: 'object',
   properties: {
+    topic: {
+      type: 'string',
+      description:
+        'What the whole presentation is about, in one line with its field and country, such as "automation and jobs in Bangladesh\'s garment industry". A photo from another field is refused.',
+    },
     photos: {
       type: 'array',
       description: `The photos wanted, 1 to ${MAX_PHOTOS_PER_CALL}, each for one slide.`,
@@ -20,6 +25,10 @@ const findPhotosSchema: ExtendedJsonSchema = {
             type: 'string',
             description:
               'What the photo must show, in English. For a deck, the slide\'s "subject" from outline.json, copied exactly: the photo is matched to the slide by it.',
+          },
+          slide: {
+            type: 'string',
+            description: 'The title of the slide the photo is for, as in outline.json.',
           },
           search: {
             type: 'string',

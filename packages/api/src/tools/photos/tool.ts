@@ -33,7 +33,8 @@ const DOWNLOADS_AT_ONCE = 4;
 export const PHOTO_MARK = 'synapse-photo:';
 
 export interface FindPhotosInput {
-  photos?: Array<{ subject?: string; search?: string; real?: boolean }>;
+  topic?: string;
+  photos?: Array<{ subject?: string; slide?: string; search?: string; real?: boolean }>;
 }
 
 export interface FindPhotosArtifact {
@@ -188,13 +189,23 @@ const searchWidely = async (
   return [...found.values()].slice(0, MOST_SHOWN);
 };
 
-const wishesOf = ({ photos }: FindPhotosInput): PhotoWish[] =>
-  (Array.isArray(photos) ? photos : []).flatMap((entry) => {
+const wishesOf = ({ topic, photos }: FindPhotosInput): PhotoWish[] => {
+  const about = plainLine(topic, 200);
+  return (Array.isArray(photos) ? photos : []).flatMap((entry) => {
     const subject = plainLine(entry?.subject, 200);
     return subject
-      ? [{ subject, search: plainLine(entry?.search, 80) || subject, real: entry?.real === true }]
+      ? [
+          {
+            subject,
+            search: plainLine(entry?.search, 80) || subject,
+            real: entry?.real === true,
+            topic: about,
+            slide: plainLine(entry?.slide, 200),
+          },
+        ]
       : [];
   });
+};
 
 /** Creates `find_photos`; the sources, the checking model and the limits come from the environment. */
 export function createFindPhotosTool({
