@@ -137,12 +137,14 @@ export async function preparePhoto(
     .rotate()
     .resize({ width: SLIDE_EDGE, height: SLIDE_EDGE, fit: 'inside', withoutEnlargement: true })
     .flatten({ background: '#ffffff' })
-    .jpeg({ quality: 85 })
+    .toColourspace('srgb')
+    .raw()
     .toBuffer({ resolveWithObject: true });
-  const full = { ...credit, width: info.width, height: info.height };
-  const buffer = await sharp(data)
+  const { width, height, channels } = info;
+  const full = { ...credit, width, height };
+  const buffer = await sharp(data, { raw: { width, height, channels } })
     .withExif({ IFD0: { ImageDescription: `${PHOTO_MARK}${asciiJson(full)}` } })
-    .jpeg({ quality: 88 })
+    .jpeg({ quality: 90 })
     .toBuffer();
   return { buffer, credit: full };
 }

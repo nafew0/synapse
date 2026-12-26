@@ -101,6 +101,23 @@ def test_the_photo_fills_one_side_and_the_text_stays_beside_it(tmp_path):
             assert shape.left + shape.width <= left + 9144 or shape.left >= right - 9144, shape.text_frame.text
 
 
+def shown_dpi(photo, size):
+    return size[0] * (1 - photo.crop_left - photo.crop_right) / (photo.width / 914400)
+
+
+@pytest.mark.parametrize('size', [(1024, 683), (1024, 638), (1000, 600)])
+def test_a_small_photo_is_shown_smaller_so_that_it_stays_sharp(tmp_path, size):
+    save_photo(tmp_path, RICE, size=size)
+    save_photo(tmp_path, STREET, size=size)
+    slides, _ = build(tmp_path, [cover(STREET), page(RICE), page('office meeting', CARDS, 'Next steps')])
+    for slide in (slides[0], slides[1]):
+        [photo], [credit] = named(slide, 'Photo'), named(slide, 'Photo credit')
+        assert shown_dpi(photo, size) >= 129
+        assert photo.left >= Inches(0.59) and photo.left + photo.width <= Inches(12.75)
+        assert photo.top >= Inches(0.59) and photo.top + photo.height <= Inches(6.91)
+        assert credit.left >= photo.left and credit.left + credit.width <= photo.left + photo.width
+
+
 @pytest.mark.parametrize('focus, side', [([0.05, 0.5], 'left'), ([0.95, 0.5], 'right'), ([0.5, 0.5], None)])
 def test_the_crop_follows_the_focus_and_never_stretches(tmp_path, focus, side):
     save_photo(tmp_path, RICE, focus=focus)
