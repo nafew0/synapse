@@ -19,7 +19,7 @@ interface Seen {
 
 interface ChatBody {
   model: string;
-  messages: Array<{ content: string | Array<{ type: string; text?: string }> }>;
+  messages: Array<{ content: Array<{ type: string; text?: string }> }>;
 }
 
 const pexelsPhoto = (id: number) => ({
@@ -58,6 +58,9 @@ describe('find_photos', () => {
   let pexelsStatus = 200;
   let busy = 0;
   let retryAfter = '';
+  let judgeBusy = 0;
+  let imagesNow = 0;
+  let mostAtOnce = 0;
   let picks: Array<number | string> = [];
   let photo: Buffer;
   let base: string;
@@ -91,28 +94,41 @@ describe('find_photos', () => {
         return json({ results: openverse });
       }
       if (url.pathname === '/image') {
-        res.writeHead(200, { 'content-type': 'image/jpeg' });
-        return res.end(photo);
+        imagesNow += 1;
+        mostAtOnce = Math.max(mostAtOnce, imagesNow);
+        setTimeout(() => {
+          imagesNow -= 1;
+          res.writeHead(200, { 'content-type': 'image/jpeg' });
+          res.end(photo);
+        }, 5);
+        return undefined;
+      }
+      judgeBusy -= 1;
+      if (judgeBusy >= 0) {
+        return json({ type: 'error', error: { type: 'rate_limit_error', message: 'busy' } }, 429);
       }
       chats.push(JSON.parse(body) as ChatBody);
       const pick = picks.shift() ?? 1;
       return json({
-        choices: [
+        type: 'message',
+        role: 'assistant',
+        stop_reason: pick === 'refused' ? 'refusal' : 'end_turn',
+        content: [
+          { type: 'thinking', thinking: '', signature: 's' },
           {
-            message: {
-              content:
-                typeof pick === 'string'
-                  ? pick
-                  : JSON.stringify({
-                      pick,
-                      focus: [0.3, 0.6],
-                      alt: 'Farmers cut rice.',
-                      why: 'ok',
-                    }),
-            },
+            type: 'text',
+            text:
+              typeof pick === 'string'
+                ? pick
+                : JSON.stringify({
+                    pick,
+                    focus: { x: 0.3, y: 0.6 },
+                    alt: 'Farmers cut rice.',
+                    why: 'ok',
+                  }),
           },
         ],
-        usage: { cost: 0.001 },
+        usage: { input_tokens: 2000, output_tokens: 90 },
       });
     });
   });
@@ -139,13 +155,15 @@ describe('find_photos', () => {
     pexelsStatus = 200;
     busy = 0;
     retryAfter = '';
+    judgeBusy = 0;
+    mostAtOnce = 0;
     picks = [];
   });
 
   const settings = (extra: Partial<PhotoSettings> = {}): PhotoSettings => ({
     pexels: { url: `${base}/pexels`, apiKey: 'pexels-key' },
     openverse: { url: `${base}/openverse`, clientId: 'id', clientSecret: 'secret' },
-    judge: { apiUrl: `${base}/model`, apiKey: 'model-key', model: 'vision' },
+    judge: { baseUrl: `${base}/model`, apiKey: 'model-key', model: 'vision' },
     maxPerTurn: 8,
     ...extra,
   });
@@ -243,8 +261,8 @@ describe('find_photos', () => {
     ];
     await run([{ subject: 'street in Dhaka', real: true }]);
     expect(creditIn(saved[0]).url).toBe('https://www.flickr.com/photos/good');
-    const content = chats[0].messages[1].content as Array<{ type: string }>;
-    expect(content.filter(({ type }) => type === 'image_url')).toHaveLength(1);
+    const { content } = chats[0].messages[0];
+    expect(content.filter(({ type }) => type === 'image')).toHaveLength(1);
   });
 
   it('tries the other source when the model likes none, and saves nothing when both fail', async () => {
@@ -257,6 +275,26 @@ describe('find_photos', () => {
     expect(saved).toHaveLength(0);
   });
 
+  it('gives two slides that want the same photo one each', async () => {
+    await run([{ subject: 'rice one' }, { subject: 'rice two' }]);
+    expect(saved).toHaveLength(2);
+    expect(new Set(saved.map((image) => creditIn(image).url)).size).toBe(2);
+    expect(chats).toHaveLength(3);
+  });
+
+  it('widens a search that finds little, and keeps the name of the place', async () => {
+    pexels = [];
+    openverse = [openversePhoto('a')];
+    await run([{ subject: 'rice', search: 'Satkhira farmer rice field' }]);
+    const asked = seen.flatMap(({ query }) => query.get('q') ?? []);
+    expect(asked).toEqual([
+      'Satkhira farmer rice field',
+      'Satkhira farmer rice',
+      'Satkhira farmer',
+    ]);
+    expect(saved).toHaveLength(1);
+  });
+
   it('searches once more with one word fewer when nothing has every word', async () => {
     pexels = [];
     openverse = [];
@@ -264,17 +302,26 @@ describe('find_photos', () => {
     const asked = seen.flatMap(({ query }) => query.get('query') ?? query.get('q') ?? []);
     expect(asked).toEqual([
       'rice harvest Bangladesh',
-      'rice harvest',
+      'rice Bangladesh',
       'rice harvest Bangladesh',
-      'rice harvest',
+      'rice Bangladesh',
     ]);
   });
 
   it('never uses a photo the model gave no clear answer on', async () => {
-    picks = ['I am not sure', '{"pick": 9}'];
+    picks = ['refused', '{"pick": 9}'];
     const { text } = await run([{ subject: 'garment factory' }]);
     expect(text).toContain('no suitable photo');
     expect(saved).toHaveLength(0);
+  });
+
+  it('never uses a photo the model picked although it found a fault in it', async () => {
+    const verdict = (fault: string) =>
+      JSON.stringify({ photos: [{ number: 1, shows: 'x', fault }], pick: 1, why: '', alt: '' });
+    picks = [verdict('black-and-white'), verdict('none')];
+    await run([{ subject: 'garment factory' }]);
+    expect(searched()).toEqual(['/pexels/search', '/openverse/images/']);
+    expect(creditIn(saved[0]).source).toBe('Flickr');
   });
 
   it('goes on to the next source when one is down', async () => {
@@ -286,7 +333,7 @@ describe('find_photos', () => {
 
   it('asks once more when a source says requests come too fast', async () => {
     busy = 1;
-    await run([{ subject: 'students in a library' }]);
+    await run([{ subject: 'library students' }]);
     expect(searched()).toEqual(['/pexels/search', '/pexels/search']);
     expect(creditIn(saved[0]).source).toBe('Pexels');
   });
@@ -294,8 +341,33 @@ describe('find_photos', () => {
   it("does not ask again when the day's searches are used up", async () => {
     busy = 1;
     retryAfter = '82599';
-    await run([{ subject: 'students in a library' }]);
+    await run([{ subject: 'library students' }]);
     expect(searched()).toEqual(['/pexels/search', '/openverse/images/']);
+  });
+
+  it('asks the model again when its service is only busy', async () => {
+    judgeBusy = 1;
+    await run([{ subject: 'students in a library' }]);
+    expect(creditIn(saved[0]).source).toBe('Pexels');
+  });
+
+  it('downloads a few at a time, and from Wikimedia one by one', async () => {
+    const at = (i: number) => ({
+      url: `https://upload.wikimedia.org/wikipedia/commons/a/ab/Dhaka_${i}.jpg?utm_source=x`,
+      source: 'wikimedia',
+      width: 4000,
+      height: 3000,
+    });
+    openverse = Array.from({ length: 6 }, (_, i) => openversePhoto(`w${i}`, at(i)));
+    await run([{ subject: 'street in Dhaka', real: true }]);
+    expect(mostAtOnce).toBe(1);
+    expect(creditIn(saved[0]).source).toBe('Wikimedia Commons');
+    expect(seen.find(({ path }) => path === '/image')?.query.get('url')).toBe(
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Dhaka_0.jpg/500px-Dhaka_0.jpg',
+    );
+    openverse = Array.from({ length: 8 }, (_, i) => openversePhoto(`f${i}`));
+    await run([{ subject: 'market in Dhaka', real: true }]);
+    expect(mostAtOnce).toBe(4);
   });
 
   it('gives two slides two different photos', async () => {
@@ -324,7 +396,7 @@ describe('find_photos', () => {
 });
 
 describe('photo settings', () => {
-  const ready = { WEB_READER_URL: 'http://reader', OPENROUTER_KEY: 'k' };
+  const ready = { WEB_READER_URL: 'http://reader', ANTHROPIC_API_KEY: 'k' };
 
   it('needs a source, a checking model and the web reader', () => {
     expect(isPhotoSearchConfigured({ ...ready, PEXELS_API_KEY: 'p' })).toBe(true);
@@ -333,14 +405,21 @@ describe('photo settings', () => {
     ).toBe(true);
     expect(isPhotoSearchConfigured({ ...ready, OPENVERSE_CLIENT_ID: 'i' })).toBe(false);
     expect(isPhotoSearchConfigured({ ...ready, PEXELS_API_KEY: '${PEXELS_API_KEY}' })).toBe(false);
-    expect(isPhotoSearchConfigured({ OPENROUTER_KEY: 'k', PEXELS_API_KEY: 'p' })).toBe(false);
+    expect(isPhotoSearchConfigured({ ANTHROPIC_API_KEY: 'k', PEXELS_API_KEY: 'p' })).toBe(false);
     expect(isPhotoSearchConfigured({ WEB_READER_URL: 'http://r', PEXELS_API_KEY: 'p' })).toBe(
       false,
     );
+    expect(
+      isPhotoSearchConfigured({
+        ...ready,
+        PEXELS_API_KEY: 'p',
+        ANTHROPIC_API_KEY: 'user_provided',
+      }),
+    ).toBe(false);
   });
 
-  it('checks photos with GPT-6 Luna unless another model is set', () => {
-    expect(getPhotoSettings(ready).judge?.model).toBe('openai/gpt-6-luna');
+  it('checks photos with Claude Haiku unless another model is set', () => {
+    expect(getPhotoSettings(ready).judge?.model).toBe('claude-haiku-5-5');
     expect(getPhotoSettings({ ...ready, PHOTO_SEARCH_MODEL: 'x' }).judge?.model).toBe('x');
   });
 

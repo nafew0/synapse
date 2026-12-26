@@ -160,20 +160,42 @@ def test_a_photo_replaces_the_drawing_a_page_asked_for(tmp_path):
 def test_a_table_keeps_the_whole_slide(tmp_path):
     save_photo(tmp_path, RICE)
     table = {'type': 'table', 'header': ['Year', 'Yield'], 'rows': [['2023', '4.1'], ['2024', '4.6']]}
-    slides, out = build(tmp_path, [cover(), page(RICE, table), page('office meeting', LIST, 'Next steps')])
-    assert not named(slides[1], 'Photo')
+    save_photo(tmp_path, STREET)
+    slides, out = build(tmp_path, [cover(STREET), page(RICE, table), page('office meeting', LIST, 'Next steps')])
+    assert named(slides[0], 'Photo') and not named(slides[1], 'Photo')
     assert 'page 2: its photo was left out' in out
-    assert not any(named(slide, 'Photo credits') for slide in slides)
+    assert '1 photo placed and credited, on slide 1.' in out
 
 
 @drawn_design
 def test_long_text_goes_without_the_photo_and_is_not_credited(tmp_path):
     save_photo(tmp_path, RICE)
-    long = {'type': 'list', 'items': [f'Item {i}: ' + 'farmers in the northern districts report steady gains in yield and income ' * 3 for i in range(6)]}
-    slides, out = build(tmp_path, [cover(), page(RICE, long), page('office meeting', LIST, 'Next steps')])
+    long = {'type': 'list', 'items': [f'Item {i}: ' + 'farmers in the northern districts report steady gains in yield and income ' * 3 for i in range(8)]}
+    subject, front = cover()
+    front['cover']['figure'] = False
+    slides, out = build(tmp_path, [(subject, front), page(RICE, long), page('office meeting', LIST, 'Next steps')])
     assert not any(named(slide, 'Photo') or named(slide, 'Photo credits') for slide in slides)
     assert 'placed and credited' not in out
     assert f'the photo for "{RICE}" was left out: the text needs the whole slide' in out
+
+
+def test_a_photo_without_room_on_its_slide_goes_on_a_cover_that_has_none(tmp_path):
+    save_photo(tmp_path, RICE)
+    table = {'type': 'table', 'header': ['Year', 'Yield'], 'rows': [['2023', '4.1 [@1]'], ['2024', '4.6']]}
+    slides, out = build(tmp_path, [cover(), page(RICE, table), page('office meeting', LIST, 'Next steps')])
+    assert named(slides[0], 'Photo') and not named(slides[0], 'Figure') and not named(slides[1], 'Photo')
+    assert 'so it is on the cover' in out and 'left out' not in out
+    assert 'slide 1: ' in named(slides[3], 'Photo credits')[0].text_frame.text
+
+
+@drawn_design
+def test_a_fuller_slide_keeps_its_photo_in_a_narrower_strip(tmp_path):
+    save_photo(tmp_path, RICE)
+    save_photo(tmp_path, STREET)
+    items = [[f'Reason number {i}', 'Farmers in the northern districts report steady gains in yield and income'] for i in range(5)]
+    slides, _ = build(tmp_path, [cover(STREET), page(RICE, {'type': 'list', 'items': items}), page('office meeting', LIST, 'Next steps')])
+    [photo] = named(slides[1], 'Photo')
+    assert Inches(3.6) - 20 <= photo.width <= Inches(4.3) + 20 and photo.height == pytest.approx(Inches(7.5), abs=20)
 
 
 @pytest.mark.parametrize('broken', [{'mark': 'someone-else:'}, {'width': 0}, {'subject': ''}])

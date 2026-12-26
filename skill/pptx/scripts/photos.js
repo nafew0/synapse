@@ -81,7 +81,8 @@ function matchPhotos(pages, photos) {
 /**
  * The pages with their photos: half of the cover, or one side of a content page with the content
  * beside it and a `plain` copy for when the content needs the room. Returns { pages, notes, used,
- * leftOut }: `used` are the photos that match a page, `leftOut` those of them it has no place for.
+ * leftOut }: `used` are the photos that match a page, in page order, and `leftOut` the { photo,
+ * number } of those whose page has no place for one.
  */
 function placePhotos(pages, photos) {
   const matched = matchPhotos(pages, photos);
@@ -95,8 +96,7 @@ function placePhotos(pages, photos) {
     const kept = (page.columns ?? [{ flow: page.flow }]).map(({ flow }) => (Array.isArray(flow) ? flow.filter((block) => block?.type !== 'figure') : [])).filter((flow) => flow.length);
     const blocks = kept.length === 1 ? kept[0] : [];
     if (!blocks.length || page.background === 'dark' || blocks.some(({ type }) => WIDE.has(type))) {
-      leftOut.push(photo);
-      notes.push(`page ${number}: its photo was left out, since its content needs the whole slide.`);
+      leftOut.push({ photo, number });
       return page;
     }
     const { flow: _flow, columns: _columns, ...rest } = page;
@@ -104,7 +104,7 @@ function placePhotos(pages, photos) {
     count += 1;
     return { ...rest, columns: count % 2 ? beside.reverse() : beside, plain: { ...rest, flow: blocks } };
   });
-  const used = [...matched.values()];
+  const used = [...matched].sort(([a], [b]) => a - b).map(([, photo]) => photo);
   notes.push(...photos.filter((photo) => !used.includes(photo)).map(({ file, subject }) => `${path.basename(file)} is on no slide: no outline entry has the subject ${JSON.stringify(subject)}.`));
   return { pages: placed, notes, used, leftOut };
 }

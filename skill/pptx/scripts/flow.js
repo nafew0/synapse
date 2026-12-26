@@ -686,21 +686,24 @@ function sideFrame(page, ruler) {
 }
 
 const FIGURE_PANEL = 5.9;
+/** Widths tried for a photo, so that fuller slides keep theirs, each with the smallest type accepted beside it. */
+const PHOTO_PANELS = [[FIGURE_PANEL, WITH_FIGURE], [4.3, WITH_FIGURE], [3.6, SCALES.at(-1)]];
 
 /** A drawing on a full-height pastel panel at one side, or a photo that fills it, with the title and content beside it. */
 function figureFrame(page, ruler) {
   const at = page.columns.findIndex(({ flow }) => flow.length === 1 && flow[0].type === 'figure');
-  const x = at ? 40 / 3 - FIGURE_PANEL : 0;
-  const area = { x: at ? PAGE.x : FIGURE_PANEL + 0.55, w: 40 / 3 - FIGURE_PANEL - PAGE.x - 0.55, bottom: PAGE.bottom };
+  const [figure] = page.columns[at].flow;
+  const wide = figure.panelWidth ?? FIGURE_PANEL;
+  const x = at ? 40 / 3 - wide : 0;
+  const area = { x: at ? PAGE.x : wide + 0.55, w: 40 / 3 - wide - PAGE.x - 0.55, bottom: PAGE.bottom };
   const fit = titleFit(page.title, ruler, area.w, titleSizes(ruler, Math.min(36, ruler.titleSize ?? 36)), 2);
   if (!fit) return null;
   const { columns, ...rest } = page;
-  const [figure] = columns[at].flow;
   const kind = figure.photo ? 'photo' : 'pale';
-  const side = [x, 0, FIGURE_PANEL, 7.5];
+  const side = [x, 0, wide, 7.5];
   return {
     heading: { box: [area.x, 0.6, balanced(page.title, ruler, area.w, fit.size), fit.h], role: 'title', size: fit.size, valign: 'top' }, page: { ...rest, flow: columns[1 - at].flow },
-    area: { ...area, top: 0.6 + fit.h + 0.35 }, panel: { at: [x, FIGURE_PANEL], kind },
+    area: { ...area, top: 0.6 + fit.h + 0.35 }, panel: { at: [x, wide], kind },
     // The page number would not read over a photo, so it stands beside one on the right.
     ...(figure.photo && at ? { numberX: x - 0.95 } : {}),
     extra: figure.photo ? [{ ...figure, box: side }] : [{ type: 'panel', box: side, kind }, { ...figure, box: [x + 0.2, 0.9, FIGURE_PANEL - 0.4, 5.7] }],
@@ -840,12 +843,17 @@ function placePages(page, ruler, previous, splittable) {
   }
   if (page.plain) {
     const { plain, ...drawn } = page;
-    try {
-      const layout = layoutFlow(drawn, ruler, previous);
-      const photo = readColumns(drawn).some(({ flow }) => flow.some((block) => block.photo));
-      if (layout.scale >= (ruler.design && !photo ? WITH_LARGE_FIGURE : WITH_FIGURE)) return [{ page: drawn, layout }];
-    } catch (error) {
-      if (!(error instanceof TooMuch)) throw error;
+    const photo = readColumns(drawn).some(({ flow }) => flow.some((block) => block.photo));
+    const tries = photo && ruler.design
+      ? PHOTO_PANELS.map(([panelWidth, smallest]) => [mapBlocks(drawn, (block) => (block.photo ? { ...block, panelWidth } : block)), smallest])
+      : [[drawn, ruler.design && !photo ? WITH_LARGE_FIGURE : WITH_FIGURE]];
+    for (const [one, smallest] of tries) {
+      try {
+        const layout = layoutFlow(one, ruler, previous);
+        if (layout.scale >= smallest) return [{ page: one, layout }];
+      } catch (error) {
+        if (!(error instanceof TooMuch)) throw error;
+      }
     }
     return placePages(plain, ruler, previous, splittable);
   }
