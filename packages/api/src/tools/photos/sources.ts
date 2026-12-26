@@ -5,7 +5,7 @@ import type { OpenverseSettings, PexelsSettings, PhotoSettings } from './setting
 
 const TIMEOUT_MS = 15000;
 const PER_SEARCH = 8;
-/** Half a slide is 5.9 × 7.5 inches; a narrower photo looks soft there. */
+/** The slide builder shows a photo smaller when its pixels are few; below this it would be too small. */
 const MIN_WIDTH = 1000;
 const MIN_HEIGHT = 600;
 /** Widths Wikimedia keeps ready; it refuses others, and many full-size downloads at once. */

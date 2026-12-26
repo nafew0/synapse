@@ -109,6 +109,24 @@ function placePhotos(pages, photos) {
   return { pages: placed, notes, used, leftOut };
 }
 
+/** Pixels an inch of slide needs for a photo to look sharp. */
+const SHARP = 130;
+const [SLIDE_W, SLIDE_H] = [40 / 3, 7.5];
+/** Between the slide's edge and a photo that does not reach it. */
+const MARGIN = 0.6;
+
+/**
+ * Where a photo goes in the box it was given: all of it, or, for one with too few pixels, a smaller
+ * box in its middle, clear of the slide's edges, at the size where it still looks sharp.
+ */
+function sharpBox(photo, [x, y, w, h]) {
+  if (Math.min(photo.width / w, photo.height / h) >= SHARP) return [x, y, w, h];
+  const [left, top] = [Math.max(x, MARGIN), Math.max(y, MARGIN)];
+  const [right, foot] = [Math.min(x + w, SLIDE_W - MARGIN), Math.min(y + h, SLIDE_H - MARGIN)];
+  const [wide, tall] = [Math.min(right - left, photo.width / SHARP), Math.min(foot - top, photo.height / SHARP)];
+  return [(left + right - wide) / 2, (top + foot - tall) / 2, wide, tall];
+}
+
 /** The full photo's size and the window onto it, in inches, that fills the box around the main subject. */
 function crop(photo, [, , w, h]) {
   const scale = Math.max(w / photo.width, h / photo.height);
@@ -143,4 +161,4 @@ function creditRuns(placed, bn) {
 /** Every string the credits will set, for the measuring call. */
 const creditTexts = (used, bn) => (used.length ? [creditRuns(used.map((photo) => ({ photo, slide: 1234567890 })), bn).map(({ text }) => text).join('')] : []);
 
-module.exports = { caption, creditRuns, creditTexts, crop, fullCredit, placePhotos, readCredit, readPhotos };
+module.exports = { caption, creditRuns, creditTexts, crop, fullCredit, placePhotos, readCredit, readPhotos, sharpBox };

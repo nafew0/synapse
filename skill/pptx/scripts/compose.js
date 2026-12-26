@@ -27,7 +27,7 @@ const { backdrop } = require('./backdrop');
 const { strokes } = require('./icons');
 const { ARROW_POINT, Ruler, UNIT, dressPages, layoutPages, sharedTitleSize, splitTitles, textsOf, withoutDesigns } = require('./flow');
 const { illustrate, onTopic } = require('./topics');
-const { caption, creditRuns, crop, creditTexts, fullCredit, placePhotos, readPhotos } = require('./photos');
+const { caption, creditRuns, crop, creditTexts, fullCredit, placePhotos, readPhotos, sharpBox } = require('./photos');
 const { echo, echoTones, frameSides, lightGround, varyGrounds } = require('./ground');
 const { checkContent } = require('./evidence');
 const { cite, isReferences, readReferences, referencePages, referenceTexts, uncited, usesBangla } = require('./references');
@@ -413,10 +413,11 @@ function renderPage(deck, slide, page, theme, base, frame) {
     });
   }
 
-  /** A photo found by find_photos: cropped around its subject, with its credit over the foot of it. */
+  /** A photo found by find_photos: as large as it stays sharp, cropped around its subject, with its credit over the foot of it. */
   function creditedPhoto({ photo: found, box: given }) {
-    const box = bounds(given);
-    slide.addImage({ ...picture(found.file), x: box.x, y: box.y, ...crop(found, given), altText: found.alt, objectName: 'Photo' });
+    const place = sharpBox(found, given);
+    const box = bounds(place);
+    slide.addImage({ ...picture(found.file), x: box.x, y: box.y, ...crop(found, place), altText: found.alt, objectName: 'Photo' });
     const value = caption(found, frame.bn);
     const strip = { y: box.y + box.h - CREDIT_STRIP, h: CREDIT_STRIP };
     slide.addShape(deck.ShapeType.rect, { ...strip, x: box.x, w: box.w, fill: { color: '000000', transparency: 40 }, line: { transparency: 100 }, objectName: 'Photo credit strip' });
