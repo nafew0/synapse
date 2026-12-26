@@ -338,11 +338,12 @@ master:
   model: claude-haiku-5-5
   # Claude Haiku 5.5 bills 5x above 100K prompt tokens. The prompt budget is
   # (maxContextTokens - maxOutputTokens) x 0.9 (summarization.reserveRatio 0.1), about 90K: older
-  # consumed tool results are masked at roughly 80% of it and older turns are summarised past it, so
-  # no call crosses 100K. (contextPruning does not run while summarization is on.) Change the two
-  # limits together: a larger output limit alone shrinks the prompt budget and brings back "This
-  # conversation is too long". maxToolResultChars caps one tool result; past it the middle is cut,
-  # so it must hold one webpage_reader call of five pages (WEB_READER_MAX_CHARS each).
+  # consumed tool results are masked at roughly 80% of it, and older turns and the older steps of one
+  # long turn are summarised past it, so no call crosses 100K. (contextPruning does not run while
+  # summarization is on.) Change the two limits together: a larger output limit alone shrinks the
+  # prompt budget and brings back "This conversation is too long". maxToolResultChars caps one tool
+  # result; past it the middle is cut, so it must hold one webpage_reader call of five pages
+  # (WEB_READER_MAX_CHARS each).
   # The output limit must be set: without it the usage quota caps output at its 4,096 default.
   # Thinking counts as output, and 32,000 ran out mid-file (trace 918c08c7…, 2026-12-23).
   # Direct Anthropic reads maxOutputTokens; maxTokens is the OpenRouter name and is ignored.

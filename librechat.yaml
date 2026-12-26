@@ -23,7 +23,8 @@ summarization:
   reserveRatio: 0.1
   # Room for the checkpoint itself. It has to carry file paths, applied-versus-pending work
   # and the user's accumulated corrections, and it is re-sent on every later turn.
-  maxSummaryTokens: 2500
+  # Thinking counts here too: a checkpoint with researched facts used up to 5,000 tokens.
+  maxSummaryTokens: 8000
   retainRecent:
     # Turns kept verbatim after a checkpoint is written (default 2). An editing session is a
     # back-and-forth of short corrections — "no, keep the heading" — and two turns loses the
@@ -63,14 +64,20 @@ summarization:
     ## Next steps
     Concrete remaining actions, in priority order.
 
+    ## Facts and sources
+    The facts, figures, dates, names and conditions still needed from web pages and searches,
+    each with its source URL. Those results are gone after this, so write the values themselves,
+    not that a page was read. Mark anything the source left unclear as unclear.
+
     ## Critical context
     Exact identifiers, paths, error messages and verification output to preserve verbatim.
 
     Rules:
     - Record what you did and observed, don't judge or re-evaluate it
     - For each tool call: the tool name, key inputs, and the outcome
-    - Do not retell what the documents say. They are on disk and can be reopened; a
-      checkpoint that spends its room on their contents loses the work instead.
+    - Do not retell what the files under /mnt/data say. They are on disk and can be reopened; a
+      checkpoint that spends its room on their contents loses the work instead. Web pages and
+      search results are not on disk: keep their facts.
     - Preserve exact identifiers, names, errors, and references verbatim
     - Short declarative sentences
     - Skip empty sections
@@ -92,6 +99,8 @@ summarization:
       was replaced or delivered, is wrong information if it is left standing
     - Move items from pending to applied when the file actually holds them
     - Compress older completed items into one-line entries
+    - Keep every entry in "Facts and sources" that is not yet in a finished file, values and URLs
+      included
     - Update "Next steps" to reflect current task priorities
     - For each new tool call: the tool name, key inputs, and the outcome
     - Preserve exact identifiers, names, errors, and references verbatim
