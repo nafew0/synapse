@@ -1,0 +1,42 @@
+{
+  "research-brief": {
+    "for": "Research, universities, institutions and evidence-led service briefings",
+    "titleFont": "Arial",
+    "colors": {
+      "dark": "112D36", "paper": "FAF7EF", "ink": "162F36", "muted": "486064",
+      "primary": "006C65", "secondary": "8ECAC3", "accent": "C4E67D", "rule": "D4DFD8"
+    },
+    "surfaces": {
+      "paper": "E0EFE6", "table": "EDF5EC", "panel": "164A50",
+      "wash": "CCE5D6", "chart": "F3F8F3"
+    },
+    "layouts": {
+      "cover": ["split", "type"], "rows": ["index", "table"], "bars": ["callout", "wide"],
+      "flow": ["sequence"], "metrics": ["spotlight", "hero", "photo"], "contact": ["contact"]
+    }
+  },
+  "technical-report": {
+    "for": "Engineering, infrastructure, operations, analytical reports and timelines",
+    "titleFont": "Arial",
+    "colors": {
+      "dark": "15243A", "paper": "F5F8FC", "ink": "142742", "muted": "435973",
+      "primary": "2559A7", "secondary": "A5BDEA", "accent": "FFD383", "rule": "CAD7E8"
+    },
+    "layouts": {
+      "cover": ["type", "split"], "rows": ["table", "index"], "bars": ["wide", "callout"],
+      "flow": ["sequence"], "metrics": ["hero", "spotlight", "photo"], "contact": ["contact"]
+    }
+  },
+  "public-guide": {
+    "for": "Teaching, public outreach, orientation and accessible introductions",
+    "titleFont": "Cambria",
+    "colors": {
+      "dark": "3A2233", "paper": "FFF7EB", "ink": "352339", "muted": "624D60",
+      "primary": "8B3E56", "secondary": "E2B8C4", "accent": "F8D383", "rule": "DFC9C9"
+    },
+    "layouts": {
+      "cover": ["centered", "split"], "rows": ["index", "table"], "bars": ["wide", "callout"],
+      "flow": ["sequence"], "metrics": ["hero", "spotlight", "photo"], "contact": ["contact"]
+    }
+  }
+}

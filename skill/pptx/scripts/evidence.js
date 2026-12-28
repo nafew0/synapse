@@ -1,0 +1,185 @@
+/**
+ * What a deck says, checked before it is drawn. Every online source carries the sentences the deck
+ * relies on, in `quotes`; a number shown with a citation must be in the source it cites. Points that
+ * only repeat their heading, or name a study without its finding, and pages without speaker notes
+ * are sent back too. All problems are listed at once, so one rewrite settles them.
+ */
+const { MARKER, readIds } = require('./references');
+
+const SCALES = { hundred: 1e2, thousand: 1e3, lakh: 1e5, lac: 1e5, million: 1e6, mn: 1e6, crore: 1e7, billion: 1e9, bn: 1e9, trillion: 1e12 };
+/** Bangla scale words take endings (হাজারের, কোটিরও), so they match from their start. */
+const BANGLA_SCALES = Object.entries({ শত: 1e2, হাজার: 1e3, লাখ: 1e5, লক্ষ: 1e5, মিলিয়ন: 1e6, কোটি: 1e7, বিলিয়ন: 1e9 }).map(([word, scale]) => [word.normalize('NFC'), scale]);
+const SPELLED = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13,
+  fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50,
+  sixty: 60, seventy: 70, eighty: 80, ninety: 90, half: 50, quarter: 25,
+};
+const MONTH = /^\s*(?:st|nd|rd|th)?\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|জানু|ফেব্রু|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|সেপ্টে|অক্টো|নভে|ডিসে)/iu;
+const NUMBER = /(?<![\p{L}\p{M}\d.])(?<![\p{L}\p{M}]-)(\d+(?:,\d+)*(?:\.\d+)?)(?![\d])\s*(%|percent|per cent|শতাংশ|[\p{L}\p{M}]+)?/giu;
+
+const STOP = new Set('a an and are as at be been by can for from has have in into is it its of on or that the their them they this to was were which will with'.split(' '));
+const STUDY_ONLY = /^(?:(?:the|this|one|two|three|several|some|many|recent|other|another|a|an|new|\d{4})\s+)*(?:stud(?:y|ies)|surveys?|reviews?|papers?|articles?|research(?:ers)?|reports?|assessments?)\s+(?:(?:has|have|also|of|on|about|into)\s+)*(?:examin|explor|investigat|look|assess|analy[sz]|stud(?:y|ied)|evaluat|discuss|cover|focus|consider|review|how\b|whether\b|the (?:impact|effect|adoption|role|use)\b)/i;
+const FINDING = /\d|\b(?:found|finds?|show(?:s|ed|n)?|conclud|report(?:s|ed)? that|reveal|because|higher|lower|more|less|fewer|increas|decreas|reduc|raise|improv|rose|fell|grew|doubl|halv)\w*/i;
+const MIN_NOTES = 12;
+
+const latin = (value) => String(value).replace(/[\u09E6-\u09EF]/g, (digit) => String(digit.charCodeAt(0) - 0x09E6));
+const plain = (value) => value.replace(MARKER, ' ');
+
+/** The numbers in a text: `value`, how finely it was `given`, and whether it is worth checking. */
+function numbersIn(value, { spelled = false } = {}) {
+  const source = latin(value).normalize('NFC');
+  const found = [];
+  for (const match of source.matchAll(NUMBER)) {
+    const [whole, digits, unit = ''] = match;
+    const bare = digits.replace(/,/g, '');
+    const word = unit.toLowerCase();
+    const percent = /^(?:%|per ?cent|শতাংশ)/i.test(unit);
+    const scale = percent ? 1 : SCALES[word] ?? BANGLA_SCALES.find(([start]) => word.startsWith(start))?.[1] ?? (word === 'k' ? 1e3 : unit === 'M' ? 1e6 : 1);
+    const decimals = bare.includes('.') ? bare.split('.')[1].length : 0;
+    const zeros = decimals ? 0 : bare.match(/0*$/)[0].length;
+    const number = Number(bare) * scale;
+    const after = source.slice(match.index + digits.length);
+    const year = /^(?:19|20)\d\d$/.test(digits) && !percent && scale === 1;
+    const previous = found.at(-1);
+    // "1 lakh 2 thousand" is one number written in two parts.
+    if (previous && previous.scale > scale && scale > 1 && /^\s*$/.test(source.slice(previous.end, match.index))) {
+      Object.assign(previous, { value: previous.value + number, given: scale, scale, end: match.index + whole.length, shown: `${previous.shown} ${whole.trim()}` });
+      continue;
+    }
+    found.push({
+      value: number, given: scale * 10 ** (scale > 1 || decimals ? -decimals : Math.min(zeros, Math.max(0, bare.length - 2))), scale, percent,
+      end: match.index + whole.trimEnd().length, shown: percent || scale > 1 ? whole.trim() : digits,
+      minor: year || MONTH.test(after) || (number <= 12 && !percent && scale === 1 && !decimals),
+    });
+  }
+  if (spelled) {
+    for (const [word] of source.toLowerCase().matchAll(/\b[a-z]+(?:-[a-z]+)?\b/g)) {
+      const parts = word.split('-').map((part) => SPELLED[part]);
+      if (parts.every((part) => part !== undefined)) found.push({ value: parts.reduce((sum, part) => sum + part, 0) });
+    }
+  }
+  return found;
+}
+
+/** Whether the source gives this number, or one that rounds to it. */
+const gives = (numbers, { value, given }) => numbers.some((one) => Math.abs(one.value - value) <= given / 2 + 1e-9 * Math.abs(value));
+
+const wordsOf = (value) => (plain(value).toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []).filter((word) => !STOP.has(word)).map((word) => (/^[a-z]+$/.test(word) ? word.replace(/(?:ies|es|s)$/, '') : word));
+
+function repeats(head, detail) {
+  const known = new Set(wordsOf(head));
+  const said = wordsOf(detail);
+  if (known.size < 2 && said.length > 2) return false;
+  const again = said.filter((word) => known.has(word)).length;
+  return said.length > 0 && again >= Math.min(2, said.length) && again / said.length >= 0.5;
+}
+
+const partsOf = (item) => {
+  if (typeof item === 'string') return ['', item];
+  if (Array.isArray(item)) return [String(item[0] ?? ''), String(item[1] ?? '')];
+  return [String(item?.head ?? item?.label ?? ''), String(item?.detail ?? item?.body ?? '')];
+};
+
+/** The page's statements: text that stands or falls together, with the ids it cites. */
+function statements(page) {
+  const found = [];
+  const add = (text, extra = {}) => {
+    const whole = `${text}`;
+    const cites = readIds(whole);
+    if (whole.trim()) found.push({ text: whole, cites, ...extra });
+  };
+  const blocks = [...(page.flow ?? []), ...(page.columns ?? []).flatMap((column) => column.flow ?? []), ...(page.elements ?? [])];
+  for (const block of blocks) {
+    if (!block || typeof block !== 'object') continue;
+    if (block.type === 'bars' || block.type === 'line') {
+      const series = typeof block.series === 'string' ? [block.series] : (block.series ?? []).map((one) => one?.name ?? '');
+      const values = block.type === 'bars' ? (block.items ?? []).map((one) => one?.value) : (block.series ?? []).flatMap((one) => one?.values ?? []);
+      found.push({ text: series.join(' '), cites: readIds(series.join(' ')), values: values.filter(Number.isFinite), chart: true });
+      continue;
+    }
+    if (block.type === 'compare') {
+      [block.left, block.right].forEach((side) => (side?.points ?? []).forEach((point) => add(point)));
+      continue;
+    }
+    if (block.type === 'table') {
+      (block.rows ?? []).forEach((row) => (Array.isArray(row) ? row : []).forEach((cell) => add(cell)));
+      continue;
+    }
+    if (Array.isArray(block.items)) {
+      block.items.forEach((item) => {
+        const [head, detail] = partsOf(item);
+        add(`${head} ${detail}`.trim(), { head, detail, metric: block.type === 'metrics', dated: block.type === 'timeline' });
+      });
+      continue;
+    }
+    if (typeof block.text === 'string') add(block.text);
+  }
+  return found;
+}
+
+/** "[add the warning signs here]": three or more words left in square brackets. */
+const UNFILLED = /\[[^\[\]@]*\p{L}+[^\[\]@]*\s[^\[\]@]*\s[^\[\]@]*\]/u;
+
+/** The numbers a page says the user gave, which need no source. */
+const fromUser = (page) => [page.fromUser ?? []].flat().flatMap((line) => numbersIn(String(line)));
+
+/** "0.3% = 427 / 136,929": what is worked out, and what from. */
+const workings = (page) => (Array.isArray(page.derived) ? page.derived : page.derived ? [page.derived] : []).map(String).filter((line) => line.includes('=')).map((line) => {
+  const [result, ...from] = line.split('=');
+  return { result: numbersIn(result), from: numbersIn(from.join('=')) };
+});
+
+const short = (value) => JSON.stringify(plain(value).trim().length > 60 ? `${plain(value).trim().slice(0, 60)}…` : plain(value).trim());
+
+/**
+ * Checks `pages` ([{ number, page }]) against the outline's references as written. Returns the
+ * quotes behind each page's numbers, for its notes; throws every problem found otherwise.
+ */
+function checkContent(pages, given) {
+  const problems = [];
+  const sources = new Map((Array.isArray(given) ? given : []).filter((entry) => entry && typeof entry === 'object').map((entry) => {
+    const quotes = (Array.isArray(entry.quotes) ? entry.quotes : [entry.quotes ?? entry.quote]).filter((one) => typeof one === 'string' && one.trim());
+    const about = [entry.title, entry.publisher, entry.date].filter(Boolean).join(' ');
+    return [String(entry.id ?? '').replace(/^@/, ''), { entry, quotes, numbers: [...quotes, about].flatMap((one) => numbersIn(one, { spelled: true })) }];
+  }));
+  for (const [id, { entry, quotes }] of sources) {
+    if (entry.url && !quotes.some((one) => wordsOf(one).length >= 4)) {
+      problems.push(`Reference ${JSON.stringify(id)} needs "quotes": the exact sentences on that page which the slides rely on. If you did not open the page, open it or drop the source and what it supports.`);
+    }
+  }
+
+  const evidence = pages.map(({ number, page }) => {
+    if (page.cover) return [];
+    const used = new Set();
+    const worked = workings(page);
+    const told = fromUser(page);
+    const explained = (one, known) => gives(known, one) || gives(told, one) || worked.some(({ result, from }) => gives(result, one) && from.length > 0 && from.every((part) => part.minor || gives([...known, ...told], part)));
+    for (const { text, cites, values, chart, metric, head, detail } of statements(page)) {
+      const cited = cites.map((id) => sources.get(id)).filter(Boolean);
+      const known = cited.flatMap(({ numbers }) => numbers);
+      const shown = values ? values.map((value) => ({ value, given: 10 ** -(String(value).split('.')[1]?.length ?? 0), shown: String(value) })) : numbersIn(plain(text)).filter((one) => !one.minor || (metric && numbersIn(plain(head)).some((first) => first.value === one.value)));
+      if (cited.length && cited.some(({ quotes }) => quotes.length)) {
+        const lost = shown.filter((one) => !explained(one, known));
+        if (lost.length) {
+          problems.push(`Page ${number}: ${chart ? 'the chart' : short(text)} shows ${lost.map((one) => one.shown).join(', ')}, which no quote from ${cites.map((id) => JSON.stringify(id)).join(', ')} gives. Quote the sentence that does, correct the number, or, if you worked it out, add "derived": ["result = the numbers it comes from"] to the page.`);
+        }
+        cited.forEach(({ quotes }) => quotes.filter((one) => shown.some((n) => gives(numbersIn(one, { spelled: true }), n))).forEach((one) => used.add(one.trim())));
+      } else if (sources.size && metric && !cites.length && shown.some((one) => !explained(one, []))) {
+        problems.push(`Page ${number}: the figure ${short(text)} has no citation. Add [@id] after its label, or, when the user gave it, list it in the page's "fromUser".`);
+      }
+      if (UNFILLED.test(plain(text))) problems.push(`Page ${number}: ${short(text)} is a placeholder. Write the content, or remove the point.`);
+      if (metric || chart) continue;
+      if (head && detail && repeats(head, detail)) problems.push(`Page ${number}: ${short(detail)} only repeats its heading ${short(head)}. Say what it does, for whom, how much or by when.`);
+      const claim = plain(detail || text).trim();
+      if (STUDY_ONLY.test(claim) && !FINDING.test(claim.replace(STUDY_ONLY, ''))) problems.push(`Page ${number}: ${short(claim)} names a study but not what it found. State the finding, or drop the point.`);
+    }
+    if ((page.flow || page.columns) && wordsOf(typeof page.notes === 'string' ? page.notes : '').length < MIN_NOTES) {
+      problems.push(`Page ${number} needs "notes": two to four sentences the presenter says aloud, adding what the slide leaves out.`);
+    }
+    return [...used];
+  });
+  if (problems.length) throw new Error(`The content needs work before the deck is built:\n${problems.map((problem) => `- ${problem}`).join('\n')}`);
+  return evidence;
+}
+
+module.exports = { checkContent, numbersIn, repeats };

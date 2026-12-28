@@ -33,6 +33,7 @@ export const TOOL_FRIENDLY_NAME_KEYS: Record<string, TranslationKeys> = {
   webpage_reader: 'com_ui_tool_name_read_web_page',
   read_web_page: 'com_ui_tool_name_read_web_page',
   firecrawl_scrape: 'com_ui_tool_name_read_web_page',
+  find_photos: 'com_ui_tool_name_find_photos',
   image_gen_oai: 'com_ui_tool_name_image_gen',
   image_edit_oai: 'com_ui_tool_name_image_edit',
   gemini_image_gen: 'com_ui_tool_name_image_gen',

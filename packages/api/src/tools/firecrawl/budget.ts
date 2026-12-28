@@ -1,5 +1,8 @@
-/** `image` counts image downloads by the page reader; they share the turn's scope with page reads. */
-export type FirecrawlCall = 'search' | 'scrape' | 'image';
+/**
+ * `image` counts image downloads by the page reader, and `photo` the photos looked for by
+ * `find_photos`; they share the turn's scope with page reads.
+ */
+export type FirecrawlCall = 'search' | 'scrape' | 'image' | 'photo';
 
 export interface FirecrawlLimits {
   maxSearches: number;
@@ -25,7 +28,7 @@ const PRUNE_THRESHOLD = 500;
 const usageByRequest = new WeakMap<object, FirecrawlUsage>();
 const usageByKey = new Map<string, KeyedUsage>();
 
-const emptyUsage = (): FirecrawlUsage => ({ search: 0, scrape: 0, image: 0 });
+const emptyUsage = (): FirecrawlUsage => ({ search: 0, scrape: 0, image: 0, photo: 0 });
 
 const pruneExpired = (now: number): void => {
   for (const [key, entry] of usageByKey) {
@@ -84,6 +87,7 @@ const CALL_LABELS: Readonly<Record<FirecrawlCall, string>> = {
   search: 'Web search',
   scrape: 'Reading web pages',
   image: 'Downloading images',
+  photo: 'Finding photos',
 };
 
 const limitFor = (limits: FirecrawlLimits, call: FirecrawlCall): number =>
