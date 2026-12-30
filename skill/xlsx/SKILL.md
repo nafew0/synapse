@@ -21,7 +21,7 @@ license: Proprietary. LICENSE.txt has complete terms
 ## Requirements for every output
 
 - **Professional font** (Arial, Times New Roman) throughout, unless the user says otherwise.
-- **Zero formula errors.** Never ship while `recalc.py` reports `errors_found`. If you think an error predates you, prove it: load the *original* with `data_only=True` and look at that cell. An error you introduced looks exactly like one you inherited.
+- **Zero formula errors.** Never ship while `check.py` reports a failure. If you think an error predates you, prove it: load the *original* with `data_only=True` and look at that cell. An error you introduced looks exactly like one you inherited.
 - **Use formulas, never hardcoded results.** Write `sheet['B10'] = '=SUM(B2:B9)'`, not the Python-computed total. The sheet must recalculate when its inputs change.
 - **Follow the user's spec literally.** Exact tab names, exact column headers, and the formula they spelled out. A redesign that computes something else fails, however elegant.
 - **Document every assumption and hardcoded number** where the reader will see it — a cell comment, or an adjacent cell at a table's end. Cite a real source when one exists (`Source: Company 10-K, FY2024, Page 45, Revenue Note, [SEC EDGAR URL]`); when the number came from the user, say so plainly.
@@ -43,7 +43,22 @@ python3 /mnt/data/skills/xlsx/scripts/check.py original-edited.xlsx --original o
 
 **Never work out an expected result in your head for `--expect`.** Use `--expect` only for a figure the user gave you, or one you computed with Python in the same call. `--formula` proves the cell holds a formula, and the report prints its value: read that, then quote it to the user. When you write a new formula beside others, copy the neighbour's formatting with `--style`; `outline.py` shows each cell's number format.
 
-It recalculates (writing only the computed values into your file), runs the calculation gate for each `--formula`/`--expect`, runs the structure preservation gate when `--original` is given (with your `--allow` and `--new-sheet` flags), and renders the first printed pages into one image. Exit 0 means every gate passed; 2 lists what failed. Read the report, then read the render image once. Fix every failure in one round, rerun the same line, and never deliver on exit 2. The sections below explain each gate; you do not run their commands separately.
+One call does everything, in this order:
+
+1. **Python checks, in a fraction of a second.** They read the formulas (a `--formula` cell that holds no formula, a missing sheet, text used as a number, a formula that includes itself, a function that cannot be calculated here, a simple total that differs from `--expect`) and, with `--original`, run the structure preservation gate with your `--allow` and `--new-sheet` flags. If something is wrong the check stops here and LibreOffice is not started.
+2. **LibreOffice, started once.** It computes every formula, only the computed values are written into your file, and the first printed pages are drawn into one image.
+3. **When only wording changed since the last run,** the saved results are put back and LibreOffice is not started. Add `--render` if you need to see the page again.
+
+Exit 0 means every gate passed; 2 lists what failed. Read the report, then read the render image once. Lines under `look at` are not failures: check that each is what you meant. Fix every failure in one round, rerun the same line, and never deliver on exit 2. The sections below explain each gate; **do not run `recalc.py`, `verify_calculations.py` or `verify_structure.py` as well**, because each extra run starts LibreOffice again or repeats a check already done.
+
+For a workbook you create, chain the build script and the check the same way, and let the script say where the total is instead of counting rows yourself:
+
+```bash
+cd /mnt/data && python3 qa/build.py && \
+python3 /mnt/data/skills/xlsx/scripts/check.py output.xlsx --formula "$(cat qa/total.txt)"
+```
+
+Here `build.py` ends with `Path("qa/total.txt").write_text(f"{ws.title}!E{total_row}")`. In notes and labels, name things by their heading ("the Total row"), never by a typed row number or column letter: it goes wrong as soon as a row is added.
 
 Special cases live in reference files, read only when the task needs them: `references/charts.md` before adding or changing a chart, `references/finance.md` for a financial model or a statement built from a source document.
 
@@ -156,10 +171,10 @@ and is what leaves the new tab broken. Copy the sheet itself, then fill it like 
 ## Mandatory structure preservation gate
 
 For any edit to a file the user provided, a clean recalculation is not completion. After saving
-under the new name, and after `recalc.py`:
+under the new name, give `check.py` the original and the ranges you meant to change:
 
 ```bash
-python /mnt/data/skills/xlsx/scripts/verify_structure.py /mnt/data/original.xlsx /mnt/data/original_updated.xlsx \
+python3 /mnt/data/skills/xlsx/scripts/check.py /mnt/data/original_updated.xlsx --original /mnt/data/original.xlsx \
   --allow 'Sheet 2!B12:D14' --allow 'Sheet 2!A19' --allow 'Sheet 2!B20'
 ```
 
@@ -183,8 +198,7 @@ python /mnt/data/skills/xlsx/scripts/verify_structure.py /mnt/data/original.xlsx
   tolerates what LibreOffice rewrites on save: rounded row heights, explicit default alignment,
   color alpha bytes, the automatic color (`indexed 64`) saved as `auto`, and page options the
   original left unset.
-- It prints JSON: `status: success` exits 0; `changes_found` exits 2 and lists every difference;
-  an `error` key exits 1 for bad arguments.
+- The report says `structure: success`, or `structure: FAILED` with the differences.
 - **Do not return or attach the workbook unless it reports `success`.** On failure, start again
   from the untouched original — do not patch the broken output.
 - **A `media` issue means part of the design was lost:** images, charts, text boxes, sparklines,
@@ -201,12 +215,12 @@ For any request involving totals, costs, quantities, subtotals, balances, percen
 
 1. Put formulas in every requested calculated cell; do not only calculate values in Python.
 2. Save the workbook to the final output path.
-3. Recalculate it with `python /mnt/data/skills/xlsx/scripts/recalc.py /mnt/data/output.xlsx`.
-4. Verify every requested result with `python /mnt/data/skills/xlsx/scripts/verify_calculations.py /mnt/data/output.xlsx --formula 'Sheet!F12' --expect 'Sheet!F12=150000'`.
-5. Do not return or attach the workbook unless both commands report success. A saved file with a blank, stale, or hardcoded total is a failed deliverable.
+3. Run `check.py` on it once, with `--formula` for every requested result: `python3 /mnt/data/skills/xlsx/scripts/check.py /mnt/data/output.xlsx --formula 'Sheet!F12'`.
+4. After any later change, run the same line again. It decides by itself whether LibreOffice is needed.
+5. Do not return or attach the workbook unless it exits 0. A saved file with a blank, stale, or hardcoded total is a failed deliverable.
 6. Keep the check results to yourself: the final response gives the values the user asked for, not how many were checked.
 7. When the workbook is an edit of a file the user provided, it must also pass the structure
-   preservation gate above, run after `recalc.py`.
+   preservation gate above: add `--original` and `--allow` to the same line.
 
 ## Recalculate (mandatory whenever the file contains formulas)
 
@@ -214,8 +228,11 @@ openpyxl writes formulas as strings with **no cached values**. Until you recalcu
 formula cell reads back as `None` to anything reading cached values — `pandas`,
 `load_workbook(data_only=True)`, and most previewers.
 
+`check.py` does this for you. Run `recalc.py` by itself only for a file you will not deliver, or with
+`--force` as described below:
+
 ```bash
-python /mnt/data/skills/xlsx/scripts/recalc.py /mnt/data/output.xlsx [timeout_seconds]   # default 30
+python3 /mnt/data/skills/xlsx/scripts/recalc.py /mnt/data/output.xlsx [timeout_seconds]   # default 30
 ```
 
 LibreOffice computes every formula on a copy; only the results are written into your file (its design, sparklines and shapes are untouched), and it is marked to recalculate when Excel opens it. You get JSON:

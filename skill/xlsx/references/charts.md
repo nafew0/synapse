@@ -53,8 +53,9 @@ openpyxl 3.1.5 through LibreOffice.
   see the structure gate above.
 
 **Look at the chart before delivering it.** A clean `recalc.py` says nothing about a chart —
-it only evaluates formulas. Render and read the page, in a subdirectory so nothing extra is
-delivered:
+it only evaluates formulas. `check.py` already draws the first four printed pages: read that image.
+Only when the chart is on a later page, or too small to judge there, render it larger, in a
+subdirectory so nothing extra is delivered:
 
 ```bash
 mkdir -p /mnt/data/qa && \

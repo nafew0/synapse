@@ -12,7 +12,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import zipfile
 from pathlib import Path
 
@@ -28,15 +27,38 @@ MAX_LOCATIONS = 100
 
 EXTERNAL_REF_RE = re.compile(r"""(?<![\w"\[])'?\[\d+\][^!"\[\]]*'?!""")
 
-RECALCULATE_MACRO = """<?xml version="1.0" encoding="UTF-8"?>
+MACRO = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE script:module PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "module.dtd">
 <script:module xmlns:script="http://openoffice.org/2000/script" script:name="Module1" script:language="StarBasic">
     Sub RecalculateAndSave()
       ThisComponent.calculateAll()
       ThisComponent.store()
-      ThisComponent.close(True)
+{export}      ThisComponent.close(True)
     End Sub
 </script:module>"""
+
+PDF_EXPORT = """      Dim options(0) As New com.sun.star.beans.PropertyValue
+      options(0).Name = "FilterName"
+      options(0).Value = "calc_pdf_Export"
+      ThisComponent.storeToURL("{url}", options())
+"""
+
+# The files LibreOffice writes on its first start. With them in place the macro runs in a brand-new
+# profile, so LibreOffice is started once instead of twice. Without the settings file it treats the
+# start as its first, never runs the macro and hangs.
+SETTINGS = """<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<item oor:path="/org.openoffice.Setup/L10N"><prop oor:name="ooLocale" oor:op="fuse"><value>en-US</value></prop></item>
+<item oor:path="/org.openoffice.Setup/Office"><prop oor:name="ooSetupInstCompleted" oor:op="fuse"><value>true</value></prop></item>
+</oor:items>"""
+LIBRARIES = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE library:libraries PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "libraries.dtd">
+<library:libraries xmlns:library="http://openoffice.org/2000/library" xmlns:xlink="http://www.w3.org/1999/xlink">
+ <library:library library:name="Standard" library:link="false"/>
+</library:libraries>"""
+LIBRARY = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE library:library PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "library.dtd">
+<library:library xmlns:library="http://openoffice.org/2000/library" library:name="Standard" library:readonly="false" library:passwordprotected="false">{element}</library:library>"""
 
 
 def has_gtimeout():
@@ -54,7 +76,25 @@ def _stamp(path):
     return st.st_mtime_ns, st.st_size
 
 
-def setup_libreoffice_macro(profile_dir: Path, timeout=30):
+def macro_text(pdf=None):
+    return MACRO.format(export=PDF_EXPORT.format(url=Path(pdf).as_uri()) if pdf else "")
+
+
+def seed_profile(profile_dir: Path, macro):
+    """A new profile that already holds the macro, so LibreOffice need not start just to make one."""
+    basic = profile_dir / "user" / "basic"
+    standard = basic / "Standard"
+    standard.mkdir(parents=True, exist_ok=True)
+    for kind, element in (("script", '<library:element library:name="Module1"/>'), ("dialog", "")):
+        (basic / f"{kind}.xlc").write_text(LIBRARIES)
+        (standard / f"{kind}.xlb").write_text(LIBRARY.format(element=element))
+    (standard / MACRO_FILENAME).write_text(macro)
+    (profile_dir / "user" / "registrymodifications.xcu").write_text(SETTINGS)
+    return profile_dir.as_uri()
+
+
+def setup_libreoffice_macro(profile_dir: Path, macro, timeout=30):
+    """Fallback: let LibreOffice create the profile in a start of its own, then add the macro."""
     url = profile_dir.as_uri()
     try:
         run_soffice(
@@ -72,7 +112,7 @@ def setup_libreoffice_macro(profile_dir: Path, timeout=30):
         return None, "LibreOffice did not create a usable profile; formulas were NOT recalculated"
 
     try:
-        (macro_dir / MACRO_FILENAME).write_text(RECALCULATE_MACRO)
+        (macro_dir / MACRO_FILENAME).write_text(macro)
     except OSError as e:
         return None, f"Could not install the recalculation macro: {e}"
 
@@ -122,7 +162,8 @@ def external_links_at_risk(filename):
         return at_risk
 
 
-def recalc(filename, timeout=30, force=False):
+def recalc(filename, timeout=30, force=False, pdf=None):
+    """Write every formula's result into the workbook. `pdf` also prints it there, in the same start."""
     if not Path(filename).exists():
         return {"error": f"File {filename} does not exist"}
 
@@ -164,7 +205,7 @@ def recalc(filename, timeout=30, force=False):
     ) as profile_dir, tempfile.TemporaryDirectory(prefix="recalc-copy-") as work:
         copy = Path(work) / Path(filename).name
         shutil.copy2(abs_path, copy)
-        result = _recalc_with_profile(str(copy), str(copy), timeout, Path(profile_dir))
+        result = _recalc_with_profile(str(copy), timeout, Path(profile_dir), macro_text(pdf))
         if "error" in result:
             return result
         try:
@@ -174,23 +215,16 @@ def recalc(filename, timeout=30, force=False):
         return result
 
 
-def _recalc_with_profile(filename, abs_path, timeout, profile_dir: Path):
-    started = time.monotonic()
-    profile_url, err = setup_libreoffice_macro(profile_dir, timeout=timeout)
-    if err:
-        return {"error": err}
-
-    timeout = max(5, int(timeout - (time.monotonic() - started)))
-
-    before = _stamp(abs_path)
-
+def _run_macro(path, timeout, profile_url):
+    """One LibreOffice start that recalculates and saves `path`. Returns an error message or None."""
+    before = _stamp(path)
     cmd = [
         "soffice",
         "--headless",
         "--norestore",
         f"-env:UserInstallation={profile_url}",
         "vnd.sun.star.script:Standard.Module1.RecalculateAndSave?language=Basic&location=application",
-        abs_path,
+        path,
     ]
 
     if platform.system() == "Linux" and shutil.which("timeout"):
@@ -205,24 +239,32 @@ def _recalc_with_profile(filename, abs_path, timeout, profile_dir: Path):
             cmd, capture_output=True, text=True, env=get_soffice_env(), timeout=timeout + 15
         )
     except subprocess.TimeoutExpired:
-        return {"error": timed_out}
+        return timed_out
     except FileNotFoundError:
-        return {"error": SOFFICE_MISSING}
+        return SOFFICE_MISSING
 
     if result.returncode == 124:
-        return {"error": timed_out}
+        return timed_out
 
     if result.returncode != 0:
         detail = (result.stderr or "").strip() or f"soffice exited {result.returncode}"
-        return {"error": f"LibreOffice failed to recalculate: {detail}"}
+        return f"LibreOffice failed to recalculate: {detail}"
 
-    if _stamp(abs_path) == before:
-        return {
-            "error": (
-                "LibreOffice exited cleanly but never rewrote the file, so nothing was "
-                "recalculated. Check that no other LibreOffice instance is running, then retry."
-            )
-        }
+    if _stamp(path) == before:
+        return (
+            "LibreOffice exited cleanly but never rewrote the file, so nothing was "
+            "recalculated. Check that no other LibreOffice instance is running, then retry."
+        )
+    return None
+
+
+def _recalc_with_profile(filename, timeout, profile_dir: Path, macro):
+    err = _run_macro(filename, timeout, seed_profile(profile_dir / "seeded", macro))
+    if err and err != SOFFICE_MISSING and "timed out" not in err:
+        profile_url, setup_err = setup_libreoffice_macro(profile_dir / "made", macro, timeout=timeout)
+        err = setup_err or _run_macro(filename, timeout, profile_url)
+    if err:
+        return {"error": err}
 
     try:
         wb = load_workbook(filename, data_only=True)
