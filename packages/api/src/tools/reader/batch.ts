@@ -1,11 +1,17 @@
 import { logger } from '@librechat/data-schemas';
 import type { ReadWebPageDeps, PageRead } from './page';
+import type { PageRecorder, ShownPage } from './record';
 import { assertHttpUrl } from '~/tools/firecrawl/client';
 import { MAX_URLS_PER_CALL } from './definitions';
 import { normalizeUrl, readPage } from './page';
 
 /** Separates the pages of one result, in the order they were asked for. */
 export const PAGE_SEPARATOR = '\n\n---\n\n';
+/**
+ * Characters of one result shared by its pages: an agent's own limit on a tool result (60,000 for
+ * the Office Assistant) would otherwise cut the middle out of five long pages.
+ */
+export const MAX_RESULT_CHARS = 56000;
 
 export interface ReadWebPagesOptions {
   /** What every page of the call shares; per-page charging comes from `chargeFor`. */
@@ -16,6 +22,8 @@ export interface ReadWebPagesOptions {
   reserve: () => string | null;
   /** Ledger and allowance hooks for the page at `index` in the call. */
   chargeFor?: (index: number) => Pick<ReadWebPageDeps, 'onCredits' | 'refusal'>;
+  /** Told which pages the call asked for and what the model was shown of each. */
+  record?: PageRecorder;
 }
 
 interface PlannedPage {
@@ -77,6 +85,33 @@ const failedRead = (url: string): PageRead => ({
   source: 'none',
   outcome: 'failed',
 });
+
+/** Shortens only the longest texts until all fit `room`; short pages leave theirs to the long ones. */
+export function shareRoom(texts: string[], room: number): string[] {
+  let left = room;
+  let limit = Infinity;
+  const lengths = texts.map(({ length }) => length).sort((a, b) => a - b);
+  for (const [index, length] of lengths.entries()) {
+    const share = Math.floor(left / (lengths.length - index));
+    if (length > share) {
+      limit = share;
+      break;
+    }
+    left -= length;
+  }
+  return texts.map((text) =>
+    text.length > limit
+      ? `${text.slice(0, limit).trimEnd()}\n\n[Cut here so that ${texts.length} pages fit one result.]`
+      : text,
+  );
+}
+
+const wasRead = ({ outcome }: PageRead): boolean => outcome === 'ok' || outcome === 'fallback';
+
+function pageText(url: string, text: string): ShownPage {
+  const shown = /^URL: (\S+)/m.exec(text)?.[1];
+  return { urls: shown && shown !== url ? [url, shown] : [url], text };
+}
 
 function skippedNote(skipped: string[], refusal: string | null, overflow: number): string {
   const lines = [
@@ -144,8 +179,18 @@ export async function readWebPages(
       }
       return failedRead(url);
     });
-    blocks.set(index, read.text);
     return read;
+  });
+  const shown = shareRoom(
+    reads.map(({ text }) => text),
+    MAX_RESULT_CHARS,
+  );
+  planned.forEach(({ index }, position) => blocks.set(index, shown[position]));
+  options.record?.({
+    asked: requested,
+    pages: planned.flatMap(({ url }, position) =>
+      wasRead(reads[position]) ? [pageText(url, shown[position])] : [],
+    ),
   });
 
   logBatch(reads, skipped.length, startedAt, now);

@@ -40,6 +40,10 @@ const numeric = /^[\s৳$€£+\-−~≈]*[\d\u09E6-\u09EF][\d\u09E6-\u09EF.,\s]
 const citation = /\[[\d\u09E6-\u09EF]{1,3}(?:,[\d\u09E6-\u09EF]{1,3})*\]/g;
 const link = /@|https?:|www\.|\.[a-z]{2,}\//i;
 
+/** A citation is set this much smaller than its text, unless the text is small already (references.py). */
+const RAISED = 0.66;
+const RAISED_ABOVE = 12;
+
 /** The size of a unit beside its number, as a share of the number's. */
 const UNIT = 0.42;
 
@@ -124,6 +128,35 @@ class Ruler {
   widest(text, width, size, style) {
     const lines = [width, width * SAFETY].map((room) => this.lines(text, room, size, style));
     return lines.includes(null) ? width : Math.min(width, Math.max(...lines.flat()));
+  }
+
+  /**
+   * A box width at which no line starts with a citation. LibreOffice wraps a linked [3] apart from
+   * its word when only the word fits, or nearly the whole; a box a little narrower takes the word along to the next line.
+   */
+  tucked(text, width, size, style) {
+    if (text.search(citation) < 0) return width;
+    const paragraphs = text.split('\n').map((paragraph) => paragraph.split(/\s+/).filter(Boolean).map((word) => ({ bare: word.replace(citation, ''), marks: (word.match(citation) ?? []).join('') })));
+    const pieces = paragraphs.flat().flatMap(({ bare, marks }) => [bare, marks]).filter(Boolean);
+    const face = this.measured(`${pieces.join(' ')} ${bangla.test(text) ? 'ক' : ''}`, style);
+    const unit = (this.size(text, size) / 100) * POINT;
+    const small = this.size(text, size) > RAISED_ABOVE ? RAISED : 1;
+    const wide = (piece) => (piece ? face.widths.get(piece) * unit : 0);
+    let longest = 0;
+    let narrow = width;
+    for (const words of paragraphs) {
+      let used = 0;
+      for (const { bare, marks } of words) {
+        const whole = wide(bare) + wide(marks) * small;
+        if (used && used + whole > (marks ? width / SAFETY : width)) {
+          if (marks && used + wide(bare) <= width) narrow = Math.min(narrow, used + wide(bare) - 0.03);
+          used = 0;
+        }
+        longest = Math.max(longest, used + whole);
+        used += whole + face.space * unit;
+      }
+    }
+    return narrow > longest + 0.03 ? narrow : width;
   }
 
   /** The width of each line of the wrapped text; null when a word would have to break. */
@@ -628,6 +661,16 @@ function stretch(chosen, spare) {
   return { heights, spare };
 }
 
+/** The elements with text boxes narrowed where a citation would otherwise start a line. */
+function tuckCitations(elements, ruler) {
+  return elements.map((item) => {
+    if (item.type !== 'text' || !item.size || item.unit || item.address || (item.align ?? 'left') !== 'left') return item;
+    const [x, y, w, h] = item.box;
+    const style = item.face ?? (item.role === 'label' ? 'strong' : 'body');
+    return { ...item, box: [x, y, ruler.tucked(item.text, w, item.size, style), h] };
+  });
+}
+
 function checkFlow(flow) {
   if (!Array.isArray(flow) || !flow.length || flow.length > 4) fail('flow takes 1–4 blocks.');
   flow.forEach((block) => {
@@ -942,4 +985,4 @@ function placePages(page, ruler, previous, splittable) {
   }
 }
 
-module.exports = { ARROW_POINT, Ruler, UNIT, dressPages, layoutPages, sharedTitleSize, splitTitles, textsOf, withoutDesigns };
+module.exports = { ARROW_POINT, Ruler, UNIT, dressPages, layoutPages, sharedTitleSize, splitTitles, textsOf, tuckCitations, withoutDesigns };

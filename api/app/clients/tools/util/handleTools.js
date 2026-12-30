@@ -72,7 +72,11 @@ const {
 const { getMCPRequestContext } = require('~/server/services/MCPRequestContext');
 const { createFileSearchTool, primeFiles: primeSearchFiles } = require('./fileSearch');
 const { createServiceMeter } = require('~/server/services/serviceMeter');
-const { createChatFileTool, createWebImageSaver } = require('~/server/services/Files/authoring');
+const {
+  createChatFileTool,
+  createWebImageSaver,
+  createWebPageRecorder,
+} = require('~/server/services/Files/authoring');
 const { createDocumentReader } = require('~/server/services/Files/documents');
 const { primeFiles: primeCodeFiles } = require('~/server/services/Files/Code/process');
 const { getUserPluginAuthValue } = require('~/server/services/PluginService');
@@ -502,6 +506,10 @@ const loadTools = async ({
                 ? createWebImageSaver(options.req, options.sandboxCodeContext)
                 : undefined,
               sandboxPaths: !!options.sandboxCodeContext,
+              recordPages:
+                options.req?.user?.id && options.sandboxCodeContext
+                  ? createWebPageRecorder(options.req, options.sandboxCodeContext)
+                  : undefined,
             })
           : createFirecrawlTool(tool, webToolOptions);
       };

@@ -1,6 +1,7 @@
 import type { TFile } from 'librechat-data-provider';
 import type { CodeFileUpload } from './deferred';
 import {
+  deferCodeCopy,
   deferCodeFiles,
   isDeferredCodeFile,
   hasDeferredCodeFiles,
@@ -71,5 +72,29 @@ describe('deferred code files', () => {
 
     expect(await bringDeferredCodeFiles(request)).toEqual([]);
     expect((await bringDeferredCodeFiles(request)).map((file) => file.name)).toEqual(['a.jpg']);
+  });
+
+  it('copies each file its own way when several callers defer on one request', async () => {
+    const request = {};
+    const first = mounting();
+    const second = mounting();
+    deferCodeFiles(request, [image('a')], first);
+    deferCodeFiles(request, [image('b')], second);
+    deferCodeCopy(request, {
+      id: 'page',
+      filename: 'qa/read/page.json',
+      copy: async () => ({
+        id: 'sandbox-page',
+        resource_id: 'user-1',
+        storage_session_id: 'sess-2',
+        name: 'qa/read/page.json',
+        kind: 'user' as const,
+      }),
+    });
+
+    const mounted = await bringDeferredCodeFiles(request);
+    expect(mounted.map((file) => file.name)).toEqual(['a.jpg', 'b.jpg', 'qa/read/page.json']);
+    expect(first.mock.calls.map(([file]) => file.file_id)).toEqual(['a']);
+    expect(second.mock.calls.map(([file]) => file.file_id)).toEqual(['b']);
   });
 });

@@ -5,9 +5,15 @@ import type { TFile } from 'librechat-data-provider';
 /** Copies one file into the sandbox; `bytes`, when the caller already holds them, saves a download. */
 export type CodeFileUpload = (file: TFile, bytes?: Buffer) => Promise<CodeEnvFile>;
 
+/** Something to copy in at the next code call: a chat file, or bytes that are no file of the chat. */
+export interface DeferredCopy {
+  id: string;
+  filename: string;
+  copy: (bytes?: Buffer) => Promise<CodeEnvFile>;
+}
+
 interface DeferredFiles {
-  files: Map<string, TFile>;
-  upload: CodeFileUpload;
+  files: Map<string, DeferredCopy>;
   copies: Map<string, Promise<CodeEnvFile | null>>;
 }
 
@@ -22,36 +28,43 @@ const deferredByRequest = new WeakMap<object, DeferredFiles>();
 export const isDeferredCodeFile = (file: Pick<TFile, 'type' | 'width' | 'height'>): boolean =>
   file.type?.startsWith('image/') === true && !!file.width && !!file.height;
 
-export function deferCodeFiles(request: object, files: TFile[], upload: CodeFileUpload): void {
-  if (files.length === 0) {
-    return;
-  }
+export function deferCodeCopy(request: object, deferred: DeferredCopy): void {
   const entry = deferredByRequest.get(request) ?? {
-    files: new Map<string, TFile>(),
-    upload,
+    files: new Map<string, DeferredCopy>(),
     copies: new Map<string, Promise<CodeEnvFile | null>>(),
   };
-  entry.upload = upload;
-  for (const file of files) {
-    entry.files.set(file.file_id, file);
-  }
+  entry.files.set(deferred.id, deferred);
   deferredByRequest.set(request, entry);
+}
+
+export function deferCodeFiles(request: object, files: TFile[], upload: CodeFileUpload): void {
+  for (const file of files) {
+    deferCodeCopy(request, {
+      id: file.file_id,
+      filename: file.filename,
+      copy: (bytes) => upload(file, bytes),
+    });
+  }
 }
 
 export const hasDeferredCodeFiles = (request: object): boolean =>
   (deferredByRequest.get(request)?.files.size ?? 0) > 0;
 
-function copyOnce(entry: DeferredFiles, file: TFile, bytes?: Buffer): Promise<CodeEnvFile | null> {
-  const started = entry.copies.get(file.file_id);
+function copyOnce(
+  entry: DeferredFiles,
+  file: DeferredCopy,
+  bytes?: Buffer,
+): Promise<CodeEnvFile | null> {
+  const started = entry.copies.get(file.id);
   if (started) {
     return started;
   }
-  const copy = entry.upload(file, bytes).catch((error: unknown) => {
+  const copy = file.copy(bytes).catch((error: unknown) => {
     logger.warn(`[deferredCodeFiles] Could not copy "${file.filename}" to the sandbox:`, error);
-    entry.copies.delete(file.file_id);
+    entry.copies.delete(file.id);
     return null;
   });
-  entry.copies.set(file.file_id, copy);
+  entry.copies.set(file.id, copy);
   return copy;
 }
 

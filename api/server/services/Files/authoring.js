@@ -2,13 +2,15 @@ const {
   deferCodeFiles,
   getStorageSource,
   createImageSaver,
+  createPageRecorder,
   isDeferredCodeFile,
   getStorageMetadata,
   createFileAuthoringDeps,
   createFileAuthoringTool,
 } = require('@librechat/api');
+const { Constants } = require('librechat-data-provider');
 const { getFileStrategy } = require('~/server/utils/getFileStrategy');
-const { copyDeferredFile } = require('./Code/process');
+const { copyDeferredFile, uploadToSandbox } = require('./Code/process');
 const { getStrategyFunctions } = require('./strategies');
 const { getRetentionExpiry } = require('./retention');
 const db = require('~/models');
@@ -141,4 +143,22 @@ function createWebImageSaver(req, codeExecution) {
   };
 }
 
-module.exports = { createChatFileTool, createWebImageSaver };
+/**
+ * Leaves the text of the pages `webpage_reader` reads in the sandbox, where the slide builder
+ * compares its quotes with them.
+ *
+ * @param {ServerRequest} req
+ * @param {{ baseUrl?: string; executionProfile: string }} codeExecution
+ */
+const createWebPageRecorder = (req, codeExecution) =>
+  createPageRecorder({
+    request: req,
+    complete: req.body?.parentMessageId === Constants.NO_PARENT && !req.path?.endsWith('/resume'),
+    upload: uploadToSandbox({
+      req,
+      codeApiBaseUrl: codeExecution.baseUrl,
+      executionProfile: codeExecution.executionProfile,
+    }),
+  });
+
+module.exports = { createChatFileTool, createWebImageSaver, createWebPageRecorder };

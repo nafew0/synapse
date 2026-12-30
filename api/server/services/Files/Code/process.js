@@ -922,6 +922,32 @@ const getReuploadFailureCategory = (error) => {
  * }>}
  */
 /**
+ * Puts bytes that are no chat file into the sandbox, under the path given in `filename`.
+ *
+ * @param {object} params
+ * @param {ServerRequest} params.req
+ * @param {string} [params.codeApiBaseUrl]
+ * @param {string} params.executionProfile
+ * @returns {(filename: string, content: NodeJS.ReadableStream | Buffer) => Promise<object>} The mounted file's ref.
+ */
+const uploadToSandbox =
+  ({ req, codeApiBaseUrl, executionProfile }) =>
+  async (filename, content) => {
+    const { handleFileUpload } = getStrategyFunctions(FileSources.execute_code);
+    const id = req.user.id;
+    const { file_id, storage_session_id } = await handleFileUpload({
+      req,
+      stream: Buffer.isBuffer(content) ? Readable.from(content) : content,
+      filename,
+      kind: 'user',
+      id,
+      codeApiBaseUrl,
+      executionProfile,
+    });
+    return { id: file_id, resource_id: id, storage_session_id, name: filename, kind: 'user' };
+  };
+
+/**
  * Copies an attached image into the sandbox the first time a call needs it (see `deferCodeFiles`),
  * from the bytes the caller holds or from storage, and records the copy on the file so later
  * turns prime it like any other sandbox file.
@@ -932,32 +958,20 @@ const getReuploadFailureCategory = (error) => {
  * @param {string} params.executionProfile
  * @returns {(file: MongoFile, bytes?: Buffer) => Promise<object>} The mounted file's ref.
  */
-const copyDeferredFile =
-  ({ req, codeApiBaseUrl, executionProfile }) =>
-  async (file, bytes) => {
-    const { handleFileUpload: uploadCodeEnvFile } = getStrategyFunctions(FileSources.execute_code);
-    let stream;
-    if (bytes) {
-      stream = Readable.from(bytes);
-    } else {
+const copyDeferredFile = ({ req, codeApiBaseUrl, executionProfile }) => {
+  const upload = uploadToSandbox({ req, codeApiBaseUrl, executionProfile });
+  return async (file, bytes) => {
+    let content = bytes;
+    if (!content) {
       const { getDownloadStream } = getStrategyFunctions(getStorageSource(file));
-      stream = await getDownloadStream(req, file.filepath);
+      content = await getDownloadStream(req, file.filepath);
     }
-    const id = req.user.id;
-    const uploaded = await uploadCodeEnvFile({
-      req,
-      stream,
-      filename: file.filename,
-      kind: 'user',
-      id,
-      codeApiBaseUrl,
-      executionProfile,
-    });
+    const mounted = await upload(file.filename, content);
     const newRef = {
       kind: 'user',
-      id,
-      storage_session_id: uploaded.storage_session_id,
-      file_id: uploaded.file_id,
+      id: mounted.resource_id,
+      storage_session_id: mounted.storage_session_id,
+      file_id: mounted.id,
       executionProfile,
     };
     const updatedRefs = mergeCodeEnvRef(file.metadata, newRef);
@@ -967,16 +981,11 @@ const copyDeferredFile =
       [`metadata.codeEnvRefs.${executionProfile}`]: newRef,
     });
     logger.debug(
-      `[primeCodeFiles] file=${file.file_id} path=deferred-copy storage_session_id=${uploaded.storage_session_id}`,
+      `[primeCodeFiles] file=${file.file_id} path=deferred-copy storage_session_id=${mounted.storage_session_id}`,
     );
-    return {
-      id: uploaded.file_id,
-      resource_id: id,
-      storage_session_id: uploaded.storage_session_id,
-      name: file.filename,
-      kind: 'user',
-    };
+    return mounted;
   };
+};
 
 const primeFiles = async (options) => {
   const {
@@ -1702,6 +1711,7 @@ async function writeSandboxFile({
 module.exports = {
   CodeResourceRecoveryError,
   copyDeferredFile,
+  uploadToSandbox,
   primeFiles,
   checkIfActive,
   getSessionInfo,

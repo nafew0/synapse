@@ -128,6 +128,82 @@ def test_an_unfilled_placeholder_stops_the_build(tmp_path, text):
     assert result.returncode == 2 and 'is a placeholder' in result.stderr
 
 
+def read(folder, *pages, complete=True, asked=()):
+    """The pages as webpage_reader leaves them beside the outline."""
+    (folder / 'read').mkdir(exist_ok=True)
+    saved = {'complete': complete, 'asked': [*[url for url, _ in pages], *asked], 'pages': [{'urls': [url], 'text': text} for url, text in pages]}
+    (folder / 'read' / 'one.json').write_text(json.dumps(saved))
+
+
+SURVEY_PAGE = """# Student survey 2025
+URL: https://www.example.org/survey/
+
+Of the **95,513 students** asked, 39.7% used the [library](https://example.org/library) every week. Two-thirds lived off campus; costs reached Tk 1.36 lakh a year.
+
+105
+
+Total staff
+
+(2025)
+
+Call +88 09612-223736 for help."""
+
+
+def test_a_number_alone_is_no_quote(tmp_path):
+    bare = {**SURVEY, 'quotes': [*SURVEY['quotes'], '105']}
+    result = build(tmp_path, metrics(['105', 'Library staff [@survey]']), [bare])
+    assert result.returncode == 2 and 'a number alone is not a quote' in result.stderr
+    labelled = {**SURVEY, 'quotes': [*SURVEY['quotes'], '105 Total staff']}
+    assert build(tmp_path, metrics(['105', 'Library staff [@survey]']), [labelled]).returncode == 0
+
+
+def test_quotes_are_compared_with_the_page(tmp_path):
+    read(tmp_path, (SURVEY['url'], SURVEY_PAGE))
+    page = metrics(['39.7%', 'Weekly library users [@survey]'])
+    result = build(tmp_path, page)
+    assert result.returncode == 0, result.stderr
+    altered = {**SURVEY, 'quotes': ['Of the 95,513 students asked, 49.7% used the library every week.']}
+    result = build(tmp_path, metrics(['49.7%', 'Weekly library users [@survey]']), [altered])
+    assert result.returncode == 2 and 'the page does not say' in result.stderr and '39.7% used the library' in result.stderr
+    invented = {**SURVEY, 'quotes': [*SURVEY['quotes'], 'The dean promised twelve new reading rooms by summer.']}
+    result = build(tmp_path, page, [invented])
+    assert result.returncode == 2 and 'the page does not say' in result.stderr
+
+
+def test_a_figure_the_page_gives_with_its_label_needs_no_more_quotes(tmp_path):
+    read(tmp_path, (SURVEY['url'], SURVEY_PAGE))
+    result = build(tmp_path, metrics(['105', 'Total staff in 2025 [@survey]']))
+    assert result.returncode == 0, result.stderr
+    notes = Presentation(tmp_path / 'deck.pptx').slides[1].notes_slide.notes_text_frame.text
+    assert '"105 Total staff' in notes
+    assert build(tmp_path, metrics(['105', 'Reading rooms opened [@survey]'])).returncode == 2
+    assert build(tmp_path, metrics(['165', 'Total staff in 2025 [@survey]'])).returncode == 2
+
+
+def test_a_wrong_telephone_number_stops_the_build(tmp_path):
+    read(tmp_path, (SURVEY['url'], SURVEY_PAGE))
+    lines = [points(['Helpdesk', f'Call +88 {number} for help [@survey]'], ['Hours', 'Doors close at dusk']) for number in ('09612-223736', '09666-223736')]
+    assert [build(tmp_path, page).returncode for page in lines] == [0, 2]
+
+
+@pytest.mark.parametrize('complete, asked, passes', [(True, (), False), (True, (SURVEY['url'],), True), (False, (), True)])
+def test_a_source_nobody_opened_is_refused(tmp_path, complete, asked, passes):
+    """A page that was asked for and failed, or that an earlier turn may have read, is given the benefit of the doubt."""
+    read(tmp_path, ('https://example.org/other', 'Another page about campuses.'), complete=complete, asked=asked)
+    result = build(tmp_path, metrics(['39.7%', 'Weekly library users [@survey]']))
+    assert (result.returncode == 0) is passes, result.stderr
+    assert passes or 'was never opened' in result.stderr
+
+
+def test_a_bangla_page_is_compared_in_either_script(tmp_path):
+    bangla = {**SURVEY, 'quotes': ['মোট ৯৫,৫১৩ জন শিক্ষার্থী এই জরিপে অংশ নেন।']}
+    read(tmp_path, (SURVEY['url'], 'জরিপ ২০২৫\n\nমোট **৯৫,৫১৩ জন** শিক্ষার্থী এই\nজরিপে অংশ নেন।'))
+    page = metrics(['95,513', 'Students asked [@survey]'])
+    assert build(tmp_path, page, [bangla]).returncode == 0
+    changed = {**SURVEY, 'quotes': ['মোট ৯৬,৫১৩ জন শিক্ষার্থী এই জরিপে অংশ নেন।']}
+    assert build(tmp_path, metrics(['96,513', 'Students asked [@survey]']), [changed]).returncode == 2
+
+
 def test_every_problem_is_listed_at_once(tmp_path):
     result = build(tmp_path, metrics(['7,777', 'Books [@survey]'], ['88%', 'Seats [@survey]']), notes='Short.')
     assert result.returncode == 2

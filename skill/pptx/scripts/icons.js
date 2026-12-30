@@ -9,14 +9,16 @@ const { stemsOf } = require('./topics');
 
 const library = Object.entries(icons).map(([name, { words }]) => {
   const list = words.split(/\s+/);
-  return { name, first: stemsOf(list.slice(0, 3).join(' ')), all: stemsOf(`${words} ${name.replace(/-/g, ' ').replace(/\d/g, '')}`) };
+  return { name, words: new Set(list), first: stemsOf(list.slice(0, 3).join(' ')), all: stemsOf(`${words} ${name.replace(/-/g, ' ').replace(/\d/g, '')}`) };
 });
 const SIZE = 24;
 
+/** The library's icon for a text. The word itself counts for more than its stem: a building is not something to build. */
 function best(text, weight, taken) {
   const stems = [...stemsOf(text)];
-  return library.filter(({ name }) => !taken.has(name)).map(({ name, first, all }) => ({
-    name, points: stems.reduce((sum, stem, i) => sum + (all.has(stem) ? weight * (first.has(stem) ? 1.5 : 1) * (1 - 0.04 * i) : 0), 0),
+  const said = text.toLowerCase().split(/[^\p{L}\p{M}]+/u);
+  return library.filter(({ name }) => !taken.has(name)).map(({ name, words, first, all }) => ({
+    name, points: stems.reduce((sum, stem, i) => sum + (all.has(stem) ? weight * (first.has(stem) ? 1.5 : 1) * (1 - 0.04 * i) : 0), 0) * (said.some((word) => words.has(word)) ? 1.6 : 1),
   })).reduce((top, one) => (one.points > (top?.points ?? 0) ? one : top), null);
 }
 

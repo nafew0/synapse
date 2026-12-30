@@ -9,6 +9,7 @@ import type { FirecrawlLedger } from '~/tools/firecrawl/ledger';
 import type { WebpageReaderSettings } from './settings';
 import type { WebReaderConfig } from './reader';
 import type { WebReaderStore } from './store';
+import type { PageRecorder } from './record';
 import type { ImageSaver } from './images';
 import { getWebpageReaderSettings, hasFirecrawlFallback } from './settings';
 import { WEBPAGE_READER_TOOL_NAME, webpageReaderDefinitionFor } from './definitions';
@@ -52,6 +53,8 @@ export interface WebpageReaderToolOptions {
   saveImage?: ImageSaver;
   /** `saveImage` also sends images to the code sandbox; the result then names their path there. */
   sandboxPaths?: boolean;
+  /** Keeps what the model was shown of each page, for a build that checks its quotes. */
+  recordPages?: PageRecorder;
 }
 
 /** What the attachment callback reads: the images the model sees, and the stored originals. */
@@ -123,6 +126,7 @@ export function createWebpageReaderTool({
   ledger,
   saveImage,
   sandboxPaths = false,
+  recordPages,
 }: WebpageReaderToolOptions = {}): DynamicStructuredTool {
   const fallback = settings.fallback ? firecrawl : null;
   const usedNames = new Set<string>();
@@ -142,6 +146,7 @@ export function createWebpageReaderTool({
               {
                 deps: { firecrawl: fallback, reader, store, maxChars: settings.maxChars },
                 parallel: settings.parallel,
+                record: recordPages,
                 reserve: () => reserveCall(budgetScope, 'scrape', settings.maxReads),
                 chargeFor: (index) => ({
                   onCredits: reporterFor(ledger, 'scrape', `${callId}:${index}`),
