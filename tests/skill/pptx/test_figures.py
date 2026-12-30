@@ -169,7 +169,7 @@ def test_a_deck_is_illustrated_from_the_subjects_in_its_outline(tmp_path):
     pages = [{'title': 'Farming in 2027', 'cover': {}}] + [{'title': f'Point {n}', 'flow': [LIST]} for n in range(6)]
     slides, output = build_subjects(tmp_path, pages, ['farm', *FARM])
     where = [n for n, slide in enumerate(slides) if drawn(slide) and n]
-    assert len(where) == 2 and where[1] - where[0] > 1
+    assert len(where) == 3 and all(after - before > 1 for before, after in zip(where, where[1:]))
     assert all(found.startswith('agriculture') for found in ids(slides)) and 'note:' not in output
 
 
@@ -208,3 +208,8 @@ def test_a_money_design_goes_only_to_a_page_about_money():
         return [design['id'] for design in library.choose('process', items, None, Area([0.6, 1.6, 12, 5]), 'seed', set(), tolerance=9, on_topic=on_topic)]
     assert topical and not topical & set(choose(()))
     assert choose(tuple(topical))[0] in topical
+
+
+def test_a_subject_about_cables_or_connections_gets_a_network_figure():
+    for about in ('fibre optic cables in a data centre', 'internet connectivity for campuses'):
+        assert choose([[about, 'deck']])[0], about

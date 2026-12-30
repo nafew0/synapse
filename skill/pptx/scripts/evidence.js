@@ -120,10 +120,34 @@ function statements(page) {
 /** "[add the warning signs here]": three or more words left in square brackets. */
 const UNFILLED = /\[[^\[\]@]*\p{L}+[^\[\]@]*\s[^\[\]@]*\s[^\[\]@]*\]/u;
 
+/** A label that places something in time without a number: a month, a part of the day or year, now, next, a phase. */
+const WHEN = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(?:spring|summer|autumn|winter|monsoon|today|tomorrow|now|next|then|later|soon|currently?|present|ongoing|future|early|mid|late|morning|noon|afternoon|evening|night|before|after|during|start|finish|end|launch|first|second|third|final|last|phase|stage|week|month|quarter|year|decade|century|since|until)\b|জানু|ফেব্রু|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|সেপ্টে|অক্টো|নভে|ডিসে|আজ|এখন|বর্তমান|পরে|পরবর্তী|আগে|আগামী|ভবিষ্যৎ|সকাল|দুপুর|বিকাল|বিকেল|সন্ধ্যা|রাত|শুরু|শেষ|প্রথম|দ্বিতীয়|তৃতীয়|ধাপ|পর্যায়|সপ্তাহ|মাস|বছর|দশক|চলমান|শীত|গ্রীষ্ম|বর্ষা/iu;
+
+/** Timeline labels that are no point in time, on a timeline whose other labels are dates. */
+function undated(block) {
+  const labels = (Array.isArray(block.items) ? block.items : []).map((item) => plain(String((Array.isArray(item) ? item[0] : item?.label ?? item?.head) ?? '')).normalize('NFC').trim()).filter(Boolean);
+  const dated = labels.filter((label) => /\d/.test(latin(label)));
+  return dated.length ? labels.filter((label) => !dated.includes(label) && !WHEN.test(label)) : [];
+}
+
+const blocksOf = (page) => [...(page.flow ?? []), ...(page.columns ?? []).flatMap((column) => column?.flow ?? [])].filter((block) => block && typeof block === 'object');
+
+/** Content slides from which a deck built on web pages needs more than a couple of them, and how many. */
+const RESEARCHED = { pages: 3, sources: 4 };
+
+/** Why a deck written from the web rests on too few pages, or null. `reason` is the outline's own explanation. */
+function thinResearch(pages, given, reason) {
+  const entries = (Array.isArray(given) ? given : []).filter((entry) => entry && typeof entry === 'object');
+  const content = pages.filter(({ page }) => !page.cover).length;
+  if (content < RESEARCHED.pages || !entries.length || entries.length >= RESEARCHED.sources || entries.some((entry) => !entry.url)) return null;
+  if (typeof reason === 'string' && wordsOf(reason).length >= 3) return null;
+  return `The deck rests on ${entries.length} web page${entries.length > 1 ? 's' : ''}. Search again and read at least ${RESEARCHED.sources} pages, looking for figures, dates, names and results the slides do not have yet, then use what you find in place of general statements. If the user asked for these sources only, or there are no more, say so in the outline: "fewSources": "why".`;
+}
+
 /** The numbers a page says the user gave, which need no source. */
 const fromUser = (page) => [page.fromUser ?? []].flat().flatMap((line) => numbersIn(String(line)));
 
-/** "0.3% = 427 / 136,929": what is worked out, and what from. */
+/** "0.3% = 427 / 136,929": what is worked out, and what from. The 100 of "60.3% = 100 - 39.7" is the whole, so no source has to give it. */
 const workings = (page) => (Array.isArray(page.derived) ? page.derived : page.derived ? [page.derived] : []).map(String).filter((line) => line.includes('=')).map((line) => {
   const [result, ...from] = line.split('=');
   return { result: numbersIn(result), from: numbersIn(from.join('=')) };
@@ -135,8 +159,9 @@ const short = (value) => JSON.stringify(plain(value).trim().length > 60 ? `${pla
  * Checks `pages` ([{ number, page }]) against the outline's references as written. Returns the
  * quotes behind each page's numbers, for its notes; throws every problem found otherwise.
  */
-function checkContent(pages, given) {
-  const problems = [];
+function checkContent(pages, given, { fewSources } = {}) {
+  const thin = thinResearch(pages, given, fewSources);
+  const problems = thin ? [thin] : [];
   const sources = new Map((Array.isArray(given) ? given : []).filter((entry) => entry && typeof entry === 'object').map((entry) => {
     const quotes = (Array.isArray(entry.quotes) ? entry.quotes : [entry.quotes ?? entry.quote]).filter((one) => typeof one === 'string' && one.trim());
     const about = [entry.title, entry.publisher, entry.date].filter(Boolean).join(' ');
@@ -150,10 +175,13 @@ function checkContent(pages, given) {
 
   const evidence = pages.map(({ number, page }) => {
     if (page.cover) return [];
+    for (const label of blocksOf(page).filter(({ type, kind }) => type === 'timeline' || kind === 'timeline').flatMap(undated)) {
+      problems.push(`Page ${number}: the timeline label ${short(label)} is not a date or a phase. Keep the timeline to things that happened, and say this in a note, a list or on another slide.`);
+    }
     const used = new Set();
     const worked = workings(page);
     const told = fromUser(page);
-    const explained = (one, known) => gives(known, one) || gives(told, one) || worked.some(({ result, from }) => gives(result, one) && from.length > 0 && from.every((part) => part.minor || gives([...known, ...told], part)));
+    const explained = (one, known) => gives(known, one) || gives(told, one) || worked.some(({ result, from }) => gives(result, one) && from.length > 0 && from.every((part) => part.minor || part.value === 100 || gives([...known, ...told], part)));
     for (const { text, cites, values, chart, metric, head, detail } of statements(page)) {
       const cited = cites.map((id) => sources.get(id)).filter(Boolean);
       const known = cited.flatMap(({ numbers }) => numbers);

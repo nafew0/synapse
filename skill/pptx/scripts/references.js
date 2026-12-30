@@ -17,6 +17,8 @@ const AREA = { x: 0.65, w: 12.03, bottom: 6.8 };
 /** Columns and text size tried for the entries, easiest to read first. */
 const SETTINGS = [[1, 18], [1, 16], [1, 14], [2, 14], [2, 12]];
 const ROW_GAP = 0.22;
+/** A few entries stand on cards beside a colour panel, since on a page of their own they leave most of it empty. */
+const BESIDE = { most: 5, panel: 4.35, x: 4.95, w: 7.73, top: 0.7, bottom: 6.8, pad: 0.3, settings: [20, 18, 16] };
 const CREDIT_SIZE = 11;
 
 /** Wording a draft leaves where a detail is still missing. */
@@ -193,9 +195,9 @@ function referencePages(references, ruler, bn, credits = []) {
   const creditHeight = creditLine ? ruler.height(creditLine, AREA.w, CREDIT_SIZE, 'body') + 0.05 : 0;
   const height = AREA.bottom - top - (creditHeight && creditHeight + ROW_GAP);
 
-  const place = (entries, first, [columns, size]) => {
+  const place = (entries, first, [columns, size], area = { x: AREA.x, y: top, w: AREA.w, height, gap: ROW_GAP }) => {
     const gutter = 0.6;
-    const width = (AREA.w - gutter * (columns - 1)) / columns;
+    const width = (area.w - gutter * (columns - 1)) / columns;
     const mark = size > 12 ? 0.65 : 0.55;
     const inner = width - mark;
     const small = Math.max(11, size - 3);
@@ -210,16 +212,16 @@ function referencePages(references, ruler, bn, credits = []) {
     });
     const half = columns === 1 ? rows.length : Math.ceil(rows.length / 2);
     const stacks = [rows.slice(0, half), rows.slice(half)].filter((stack) => stack.length);
-    const need = Math.max(...stacks.map((stack) => stack.reduce((sum, row) => sum + row.tall, 0) + ROW_GAP * (stack.length - 1)));
-    if (need > height) return null;
+    const need = Math.max(...stacks.map((stack) => stack.reduce((sum, row) => sum + row.tall, 0) + area.gap * (stack.length - 1)));
+    if (need > area.height) return null;
     return stacks.flatMap((stack, c) => {
-      const x = AREA.x + c * (width + gutter);
-      let y = top;
+      const x = area.x + c * (width + gutter);
+      let { y } = area;
       return stack.flatMap((row, i) => {
         const at = y;
-        y += row.tall + ROW_GAP;
+        y += row.tall + area.gap;
         return [
-          ...(i ? [{ type: 'rule', box: [x, at - ROW_GAP / 2, width, 0], color: 'rule' }] : []),
+          ...(i ? [{ type: 'rule', box: [x, at - area.gap / 2, width, 0], color: 'rule' }] : []),
           { type: 'text', role: 'label', text: `[${digits(row.number, bn)}]`, size, color: 'primary', valign: 'top', box: [x, at, mark - 0.05, row.h] },
           { type: 'text', text: row.value, size, valign: 'top', box: [x + mark, at, inner, row.tall], ...(row.address ? { address: { text: row.address, url: row.reference.url, size: small } } : {}) },
         ];
@@ -240,6 +242,34 @@ function referencePages(references, ruler, bn, credits = []) {
     }
     return { slides };
   };
+  /** The one slide as a panel with its title beside a card for each entry; null when the entries need more room. */
+  const besidePanel = () => {
+    if (!ruler.design || references.length > BESIDE.most) return null;
+    const { panel, x, w, pad } = BESIDE;
+    const foot = creditLine ? ruler.height(creditLine, w, CREDIT_SIZE, 'body') + 0.05 : 0;
+    const room = BESIDE.bottom - BESIDE.top - (foot && foot + ROW_GAP);
+    for (const size of BESIDE.settings) {
+      const rows = place(references, 1, [1, size], { x: x + pad, y: BESIDE.top + pad, w: w - 2 * pad, height: room - pad, gap: 2 * pad + ROW_GAP });
+      if (!rows) continue;
+      const elements = rows.flatMap((item) => {
+        if (item.type === 'rule') return [];
+        if (item.role !== 'label') return [item];
+        const entry = rows[rows.indexOf(item) + 1];
+        return [ruler.design.card === 'none' ? { type: 'rule', box: [x, item.box[1] - pad, w, 0], color: 'rule', width: 1.25 } : { type: 'card', box: [x, item.box[1] - pad, w, entry.box[3] + 2 * pad], tone: 0 }, item];
+      });
+      return [{
+        numbers: references.map((_, i) => i + 1),
+        page: {
+          title: name, heading: { box: [0.6, 0.75, 3.35, 0.8], valign: 'top' }, panel: { at: [0, panel], kind: 'bold', room: 5.5 },
+          elements: [{ type: 'panel', box: [0, 0, panel, 7.5], kind: 'bold' }, ...elements, ...(creditLine ? [{ type: 'credits', runs: credits, size: CREDIT_SIZE, box: [x, BESIDE.bottom - foot, w, foot] }] : [])],
+        },
+      }];
+    }
+    return null;
+  };
+  const beside = besidePanel();
+  if (beside) return beside;
+
   const { slides: fewest, long } = fill(references.length, SETTINGS.at(-1));
   if (long) throw new Error(`Reference ${JSON.stringify(long.id)} is too long for a slide: shorten its title.`);
   const share = Math.ceil(references.length / fewest.length);

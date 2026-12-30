@@ -555,10 +555,10 @@ function dataTable(ruler, header, rows, width, t) {
 
 /**
  * Pages that hold only a set of steps or dates, with or without a note under it, asked to use a library design instead. The
- * first of each kind in a deck gets one; `designs: false` in the outline keeps them all plain.
+ * first of each kind in a deck gets one; dates stay as they are where the style sets them large itself (`drawsDates`); `designs: false` in the outline keeps them all plain.
  */
-function dressPages(pages, hasDesign) {
-  const kinds = { steps: 'process', timeline: 'timeline' };
+function dressPages(pages, hasDesign, drawsDates) {
+  const kinds = { steps: 'process', ...(drawsDates ? {} : { timeline: 'timeline' }) };
   const used = new Set(pages.flatMap((page) => (page.flow ?? []).filter((block) => block.type === 'infographic').map((block) => block.kind)));
   return pages.map((page) => {
     const [block, ...others] = page.flow ?? [];
@@ -593,6 +593,11 @@ const arrangements = (block, ruler, width, t) => ((ruler.design && !ruler.dense 
 /** Every way to pick one arrangement per block. */
 const combinations = (lists) => lists.reduce((all, list) => all.flatMap((chosen) => list.map((next) => [...chosen, next])), [[]]);
 
+/** Arrangements that look the same everywhere, so using one again is no repetition. */
+const PLAIN = new Set(['note', 'text']);
+/** Before the first page: no arrangement has been used, on the page before or on any other. */
+const UNSEEN = { last: [], seen: new Map() };
+
 /** The best arrangement of one column at one type scale, or null when none fits. */
 function arrange(flow, ruler, width, t, height, previous) {
   const lists = flow.map((block) => arrangements(block, ruler, width, t).filter((choice) => Number.isFinite(choice.h)));
@@ -602,7 +607,7 @@ function arrange(flow, ruler, width, t, height, previous) {
     const natural = sum(chosen.map((choice) => choice.h)) + gaps;
     if (natural > height) continue;
     const fill = Math.min(1, (sum(chosen.map((choice) => choice.max)) + gaps) / height);
-    const repeat = chosen.some((choice) => previous.includes(choice.name)) ? 0.12 : 0;
+    const repeat = Math.max(0, ...chosen.filter(({ name }) => !PLAIN.has(name)).map(({ name }) => Math.min(0.6, 0.16 * (previous.seen.get(name) ?? 0)) + (previous.last.includes(name) ? 0.1 : 0)));
     const score = 0.5 * t + 1.1 * fill + sum(chosen.map((choice) => choice.pref)) / chosen.length - repeat;
     if (!best || score > best.score) best = { chosen, natural, gaps, score };
   }
@@ -664,14 +669,16 @@ function topFrame(page, ruler) {
 
 const SIDE = { panel: 4.35, x: 4.95, w: 7.73, top: 0.7, bottom: 6.8, text: { x: 0.6, y: 0.75, w: 3.35, bottom: 6.7 } };
 
-/** A colour panel down the left with the title on it, and a closing note under the title when there is room. */
-function sideFrame(page, ruler) {
-  const { x, y, w, bottom } = SIDE.text;
+/** A colour panel down one side with the title on it, and a closing note under the title when there is room. */
+function sideFrame(page, ruler, right = false) {
+  const edge = right ? 40 / 3 - SIDE.panel : 0;
+  const { y, w, bottom } = SIDE.text;
+  const x = edge + (right ? 0.5 : SIDE.text.x);
   const fit = titleFit(page.title, ruler, w, [38, 36, 34, 32, 30, 28, 26, 24], 3.9);
   if (!fit) return null;
   const heading = { box: [x, y, w, fit.h], role: 'title', size: fit.size, valign: 'top' };
   const last = page.flow.at(-1);
-  const extra = [{ type: 'panel', box: [0, 0, SIDE.panel, 7.5], kind: 'bold' }];
+  const extra = [{ type: 'panel', box: [edge, 0, SIDE.panel, 7.5], kind: 'bold' }];
   let end = y + fit.h;
   let shown = page;
   if (page.flow.length > 1 && ['note', 'text'].includes(last.type)) {
@@ -682,12 +689,34 @@ function sideFrame(page, ruler) {
       shown = { ...page, flow: page.flow.slice(0, -1) };
     }
   }
-  return { heading, page: shown, area: { x: SIDE.x, w: SIDE.w, top: SIDE.top, bottom: SIDE.bottom }, extra, panel: { at: [0, SIDE.panel], kind: 'bold', room: 7.5 - end - 0.35 } };
+  return {
+    heading, page: shown, area: { x: right ? PAGE.x : SIDE.x, w: SIDE.w, top: SIDE.top, bottom: SIDE.bottom }, extra,
+    ...(right ? { numberX: edge - 0.95 } : {}), panel: { at: [edge, SIDE.panel], kind: 'bold', room: 7.5 - end - 0.35 },
+  };
 }
+
+const BAND = { title: 9.3, above: 0.5, below: 0.45, least: 1.75 };
+
+/** A colour band across the top with the title on it. */
+function bandFrame(page, ruler) {
+  const fit = titleFit(page.title, ruler, BAND.title, titleSizes(ruler, ruler.titleSize ?? 38), DESIGNED_TITLE);
+  if (!fit) return null;
+  const tall = Math.max(BAND.least, BAND.above + fit.h + BAND.below);
+  return {
+    heading: { box: [HEADING.x, (tall - fit.h) / 2, balanced(page.title, ruler, BAND.title, fit.size), fit.h], role: 'title', size: fit.size, valign: 'top' }, page,
+    area: { x: PAGE.x, w: PAGE.w, top: tall + 0.4, bottom: PAGE.bottom }, extra: [{ type: 'panel', box: [0, 0, 40 / 3, tall], kind: 'bold' }],
+    panel: { at: [0, 40 / 3], tall, kind: 'bold', room: tall },
+  };
+}
+
+const frames = { side: sideFrame, band: bandFrame, right: (page, ruler) => sideFrame(page, ruler, true) };
 
 const FIGURE_PANEL = 5.9;
 /** Widths tried for a photo, so that fuller slides keep theirs, each with the smallest type accepted beside it. */
 const PHOTO_PANELS = [[FIGURE_PANEL, WITH_FIGURE], [4.3, WITH_FIGURE], [3.6, SCALES.at(-1)]];
+
+/** The same for a drawing, which needs more width to be worth its place. */
+const FIGURE_PANELS = [[FIGURE_PANEL, WITH_LARGE_FIGURE], [4.7, WITH_FIGURE]];
 
 /** A drawing on a full-height pastel panel at one side, or a photo that fills it, with the title and content beside it. */
 function figureFrame(page, ruler) {
@@ -706,12 +735,12 @@ function figureFrame(page, ruler) {
     area: { ...area, top: 0.6 + fit.h + 0.35 }, panel: { at: [x, wide], kind },
     // The page number would not read over a photo, so it stands beside one on the right.
     ...(figure.photo && at ? { numberX: x - 0.95 } : {}),
-    extra: figure.photo ? [{ ...figure, box: side }] : [{ type: 'panel', box: side, kind }, { ...figure, box: [x + 0.2, 0.9, FIGURE_PANEL - 0.4, 5.7] }],
+    extra: figure.photo ? [{ ...figure, box: side }] : [{ type: 'panel', box: side, kind }, { ...figure, box: [x + 0.2, 0.9, wide - 0.4, 5.7] }],
   };
 }
 
 function frameFor(page, ruler) {
-  const framed = ruler.design && ((page.frame === 'side' && sideFrame(page, ruler)) || (page.columns?.length === 2 && page.columns.some(({ flow }) => flow?.length === 1 && flow[0].type === 'figure') && figureFrame(page, ruler)));
+  const framed = ruler.design && ((page.frame && frames[page.frame](page, ruler)) || (page.columns?.length === 2 && page.columns.some(({ flow }) => flow?.length === 1 && flow[0].type === 'figure') && figureFrame(page, ruler)));
   return framed || topFrame(page, ruler);
 }
 
@@ -728,9 +757,9 @@ function withoutDesigns(page, unusable) {
 
 /**
  * Positions a flow page. Returns its heading and elements, and the arrangement names used, which
- * the next page avoids repeating.
+ * later pages avoid repeating. `previous` holds the names on the page before, and how many pages so far used each.
  */
-function layoutFlow(given, ruler, previous = [], largest = Infinity) {
+function layoutFlow(given, ruler, previous = UNSEEN, largest = Infinity) {
   readColumns(given).forEach((column) => checkFlow(column.flow));
   const { heading, page, area, extra, panel, numberX } = frameFor(given, ruler);
   const { top } = area;
@@ -742,17 +771,26 @@ function layoutFlow(given, ruler, previous = [], largest = Infinity) {
 
   let best = null;
   for (const t of SCALES.filter((scale) => scale <= largest)) {
-    const plans = columns.map((column, i) => arrange(column.flow, ruler, widths[i], t, height, previous));
+    const plans = columns.map((column, i) => arrange(columns.length > 1 && !i ? column.flow.map((block) => (block.type === 'metrics' ? { ...block, first: true } : block)) : column.flow, ruler, widths[i], t, height, previous));
     if (plans.includes(null)) continue;
     const score = sum(plans.map((plan) => plan.score)) / plans.length;
     if (!best || score > best.score) best = { plans, score, t };
   }
   if (!best) throw new TooMuch('The content does not fit one slide even at the smallest readable size: shorten it, or move part to another slide.');
 
-  const settled = best.plans.map((plan) => stretch(plan.chosen, height - plan.natural));
+  // A panel beside other content is as tall as that content, not as tall as the page.
+  const matching = best.plans.map(({ chosen }) => columns.length > 1 && chosen.some(({ match }) => match));
+  const open = best.plans.map((plan) => stretch(plan.chosen, height - plan.natural));
+  const reach = Math.max(0, ...open.flatMap(({ spare }, i) => (matching[i] ? [] : [height - spare])));
+  const settled = best.plans.map((plan, i) => {
+    if (!matching[i] || !reach) return open[i];
+    const target = Math.max(plan.natural, reach);
+    const { heights, spare } = stretch(plan.chosen.map((choice) => (choice.match ? { ...choice, max: 99 } : choice)), target - plan.natural);
+    return { heights, spare: spare + height - target };
+  });
   // Text beside a picture or a chart is centred against it.
   const pictures = ruler.design ? ['figure', 'image', 'bars', 'line'] : ['figure'];
-  const beside = columns.length > 1 && columns.some((column) => pictures.includes(column.flow[0].type) && (ruler.design || column.flow.length === 1));
+  const beside = columns.length > 1 && columns.some((column) => pictures.includes(column.flow[0].type) && (ruler.design || column.flow.length === 1)) || matching.includes(true);
   const least = Math.min(...settled.map((column) => column.spare)) * (panel?.kind === 'bold' ? 0.5 : 0.4);
   let x = area.x;
   const drawnElements = settled.flatMap(({ heights }, c) => {
@@ -830,6 +868,22 @@ function layoutPages(page, ruler, previous, splittable) {
   }
 }
 
+/** Blocks that read well in the wider column next to one or two large numbers, with the most items each may have there. */
+const NEXT_TO_NUMBER = { timeline: 5, list: 4, cards: 4, steps: 5, bars: 8, line: 16, table: 1 };
+
+/** The page with its one or two numbers on a panel beside its other block, instead of alone on a line; null when it has no such pair. */
+function besideNumber({ flow, ...rest }) {
+  if (!flow) return null;
+  const main = flow.filter(({ type }) => !PLAIN.has(type));
+  const closing = flow.slice(-1).filter(({ type }) => PLAIN.has(type));
+  if (main.length !== 2 || main.length + closing.length !== flow.length) return null;
+  const at = main.findIndex((block) => block.type === 'metrics' && block.items?.length <= 2);
+  const other = main[1 - at];
+  if (at < 0 || !Object.hasOwn(NEXT_TO_NUMBER, other.type) || (other.items?.length ?? 1) > NEXT_TO_NUMBER[other.type]) return null;
+  const columns = [{ width: 7.7, flow: [other, ...closing] }, { width: 4.2, flow: [main[at]] }];
+  return { ...rest, columns: at ? columns : columns.reverse() };
+}
+
 function placePages(page, ruler, previous, splittable) {
   if (page.frame) {
     const { frame, ...top } = page;
@@ -844,9 +898,9 @@ function placePages(page, ruler, previous, splittable) {
   if (page.plain) {
     const { plain, ...drawn } = page;
     const photo = readColumns(drawn).some(({ flow }) => flow.some((block) => block.photo));
-    const tries = photo && ruler.design
-      ? PHOTO_PANELS.map(([panelWidth, smallest]) => [mapBlocks(drawn, (block) => (block.photo ? { ...block, panelWidth } : block)), smallest])
-      : [[drawn, ruler.design && !photo ? WITH_LARGE_FIGURE : WITH_FIGURE]];
+    const tries = ruler.design
+      ? (photo ? PHOTO_PANELS : FIGURE_PANELS).map(([panelWidth, smallest]) => [mapBlocks(drawn, (block) => (block.type === 'figure' ? { ...block, panelWidth } : block)), smallest])
+      : [[drawn, WITH_FIGURE]];
     for (const [one, smallest] of tries) {
       try {
         const layout = layoutFlow(one, ruler, previous);
@@ -856,6 +910,15 @@ function placePages(page, ruler, previous, splittable) {
       }
     }
     return placePages(plain, ruler, previous, splittable);
+  }
+  const beside = ruler.design && !ruler.dense && besideNumber(page);
+  if (beside) {
+    try {
+      const layout = layoutFlow(beside, ruler, previous);
+      if (layout.scale >= WITH_FIGURE) return [{ page: beside, layout }];
+    } catch (error) {
+      if (!(error instanceof TooMuch)) throw error;
+    }
   }
   try {
     return [{ page, layout: layoutFlow(page, ruler, previous) }];
@@ -875,7 +938,7 @@ function placePages(page, ruler, previous, splittable) {
       }
     }
     if (!best) throw error;
-    return best.pages.map((part) => ({ page: part, layout: layoutFlow(part, ruler, [], best.scale) }));
+    return best.pages.map((part) => ({ page: part, layout: layoutFlow(part, ruler, UNSEEN, best.scale) }));
   }
 }
 

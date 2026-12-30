@@ -170,15 +170,24 @@ function varyGrounds(pages, coverIsDark) {
 /** Blocks that sit well beside a title panel, with the most items each may have there. */
 const BESIDE = { cards: 6, list: 5, steps: 5, metrics: 4, bars: 8, timeline: 5, line: 16, quote: 1, compare: 1 };
 
-/** Gives about half the ordinary pages a colour panel with the title on it, never two in a row. */
+/** Where the title's colour panel stands, in turn: down the left, across the top, down the right. */
+const FRAMES = ['side', 'band', 'right'];
+
+/** Gives about half the ordinary pages a colour panel with the title on it, never two in a row and each in another place than the last. */
 function frameSides(pages) {
   let last = false;
-  return pages.map((page) => {
+  let count = 0;
+  return pages.map((given) => {
+    // A page with a drawing or photo has its own panel. Its plain copy is shown when that finds no room.
+    const page = given.plain ?? given;
     const main = page.flow?.filter(({ type }) => !['note', 'text'].includes(type)) ?? [];
     const suits = !page.cover && !page.columns && !page.elements && (page.background ?? 'paper') === 'paper' && main.length === 1 && page.flow.length <= 2 &&
       Object.hasOwn(BESIDE, main[0].type) && (main[0].items?.length ?? 1) <= BESIDE[main[0].type];
     last = suits && !last;
-    return last ? { ...page, frame: 'side' } : page;
+    if (!last) return given;
+    count += 1;
+    const framed = { ...page, frame: FRAMES[(count - 1) % FRAMES.length] };
+    return given.plain ? { ...given, plain: framed } : framed;
   });
 }
 

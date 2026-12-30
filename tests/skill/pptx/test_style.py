@@ -295,3 +295,49 @@ def test_steps_with_a_note_always_fit(tmp_path, design):
     page = {'title': "A visitor's login is checked at home, not at the venue", 'flow': [{'type': 'steps', 'items': items}, {'type': 'note', 'text': 'eduroam does not share credentials with the site being visited.'}]}
     build(tmp_path, [page], design=design, palette='harbour', slideCount=1)
     assert layout_report(tmp_path / 'deck.pptx').startswith('clean')
+
+
+def text_shape(slide, text):
+    return next(shape for shape in slide.shapes if shape.has_text_frame and text in shape.text_frame.text)
+
+
+DATED = {'type': 'timeline', 'items': [['2009', 'A project under the grants commission'], ['2019', 'A trust with its own board'], ['2026', 'Every public university connected']]}
+
+
+@pytest.mark.parametrize('style', STYLES)
+@pytest.mark.parametrize('other', [
+    DATED, {'type': 'list', 'items': [['Fast', 'Ten gigabits to each campus'], ['Safe', 'Watched day and night']]},
+    {'type': 'bars', 'series': 'Members', 'items': [{'label': '2019', 'value': 40}, {'label': '2026', 'value': 78}]}])
+def test_a_lone_number_stands_beside_its_neighbour(tmp_path, style, other):
+    build(tmp_path, [{'title': 'Built on fibre', 'flow': [other, {'type': 'metrics', 'items': [['78', 'Member universities']]}, {'type': 'note', 'text': 'It leases two cores'}]}], design=style)
+    slide = Presentation(tmp_path / 'deck.pptx').slides[0]
+    number, closing = text_shape(slide, '78'), text_shape(slide, 'It leases')
+    assert number.left > closing.left + closing.width * 0.8 and number.top < closing.top
+    assert layout_report(tmp_path / 'deck.pptx').startswith('clean')
+
+
+@pytest.mark.parametrize('style', STYLES)
+@pytest.mark.parametrize('lang', ['en', 'bn'])
+@pytest.mark.parametrize('count', [2, 4, 6, 8])
+def test_timelines_and_single_numbers_fit(tmp_path, style, lang, count):
+    head, detail, second, _ = WORDS[lang]
+    labels = [f'{2019 + i}' if lang == 'en' else f'২০{19 + i}'.translate(str.maketrans('0123456789', '০১২৩৪৫৬৭৮৯')) for i in range(count)]
+    pages = [
+        {'title': head, 'flow': [{'type': 'timeline', 'items': [[label, detail] for label in labels]}]},
+        {'title': f'{head} 2', 'flow': [{'type': 'timeline', 'items': [{'label': label, 'head': second, 'detail': second} for label in labels]}, {'type': 'note', 'text': detail}]},
+        {'title': f'{head} 3', 'flow': [{'type': 'metrics', 'items': [['68,362 Mbps', detail]]}]},
+        {'title': f'{head} 4', 'columns': [{'width': 7, 'flow': [{'type': 'timeline', 'items': [[label, second] for label in labels[:4]]}]}, {'width': 4, 'flow': [{'type': 'metrics', 'items': [['1.056 million', detail]]}]}]},
+    ]
+    build(tmp_path, pages, design=style, designs=False)
+    report = layout_report(tmp_path / 'deck.pptx')
+    assert report.startswith('clean'), report
+
+
+@pytest.mark.parametrize('style', STYLES)
+def test_title_panels_change_place_through_the_deck(tmp_path, style):
+    cards = {'type': 'cards', 'items': [['Fast', 'Ten gigabits to each campus'], ['Safe', 'Watched day and night'], ['Shared', 'One bill for every member'], ['Open', 'Any college can join']]}
+    build(tmp_path, [{'title': 'Cover', 'cover': {}}] + [{'title': f'Reason {n}', 'flow': [cards]} for n in range(6)], design=style)
+    slides = list(Presentation(tmp_path / 'deck.pptx').slides)[1:]
+    assert layout_report(tmp_path / 'deck.pptx').startswith('clean')
+    places = {(round(one.left / 914400, 1), round(one.top / 914400, 1), round(one.width / 914400, 1)) for one in (text_shape(slide, 'Fast') for slide in slides)}
+    assert len(places) >= 4, places
