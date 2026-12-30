@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from openpyxl import Workbook, load_workbook
+from openpyxl.chart import BarChart, Reference
 from openpyxl.styles import Font
 
 SCRIPT = Path(__file__).resolve().parents[3] / 'skill' / 'xlsx' / 'scripts' / 'check.py'
@@ -150,3 +151,56 @@ def test_a_failed_first_start_falls_back_to_a_profile_libreoffice_makes(tmp_path
     result = recalc.recalc(str(tmp_path / 'costs.xlsx'), timeout=60)
     assert result['status'] == 'success', result
     assert total_in(tmp_path / 'costs.xlsx') == 3500
+
+
+def plain(width=30):
+    """A list with nothing to compute."""
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = 'List'
+    sheet.append(['Name', 'Number'])
+    sheet.append(['Md. Shahidul Islam', 9666110228])
+    sheet.column_dimensions['A'].width = width
+    sheet.column_dimensions['B'].width = width
+    return workbook
+
+
+def test_a_sheet_without_formulas_never_starts_libreoffice(tmp_path, starts):
+    plain().save(tmp_path / 'costs.xlsx')
+    before = (tmp_path / 'costs.xlsx').read_bytes()
+    result = check_costs(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert starts() == 0
+    assert (tmp_path / 'costs.xlsx').read_bytes() == before
+    assert result.stdout.strip().endswith('without another command.')
+
+
+def test_a_sheet_without_formulas_still_says_what_does_not_fit(tmp_path):
+    plain(width=6).save(tmp_path / 'costs.xlsx')
+    result = check_costs(tmp_path)
+    assert 'List!B2' in result.stdout and '####' in result.stdout
+    assert 'Write your reply now' not in result.stdout
+
+
+def test_a_chart_or_render_flag_still_draws_the_page(tmp_path, starts):
+    plain().save(tmp_path / 'costs.xlsx')
+    assert check_costs(tmp_path, '--render').returncode == 0
+    assert starts() == 1
+    workbook = plain()
+    chart = BarChart()
+    chart.add_data(Reference(workbook['List'], min_col=2, min_row=1, max_row=2), titles_from_data=True)
+    workbook['List'].add_chart(chart, 'D2')
+    workbook.save(tmp_path / 'costs.xlsx')
+    assert 'Read the image once' in check_costs(tmp_path).stdout
+    assert starts() == 2
+
+
+def test_an_edit_without_formulas_still_passes_the_structure_gate(tmp_path, starts):
+    plain().save(tmp_path / 'source.xlsx')
+    workbook = plain()
+    workbook['List']['A2'] = 'Alam Ahmed'
+    workbook.save(tmp_path / 'costs.xlsx')
+    assert check_costs(tmp_path, '--original', 'source.xlsx', '--allow', 'List!A2').returncode == 0
+    refused = check_costs(tmp_path, '--original', 'source.xlsx', '--allow', 'List!B2')
+    assert refused.returncode == 2 and 'structure: FAILED' in refused.stdout
+    assert starts() == 0
