@@ -276,6 +276,9 @@ export default function useChatFunctions({
     ({ snapshot }) =>
       (convoId: string): FileMark[] => {
         const startupConfig = queryClient.getQueryData<TStartupConfig>(startupConfigKey(true));
+        if (startupConfig?.interface?.fileMarks !== true) {
+          return [];
+        }
         const marks = snapshot.getLoadable(store.pendingMarksByConvoId(convoId)).getValue();
         const isSendable = canSendMarks(marks, {
           startupConfig,

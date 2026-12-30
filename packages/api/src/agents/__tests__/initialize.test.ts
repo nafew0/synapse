@@ -2697,9 +2697,9 @@ describe('initializeAgent - maxToolResultChars precedence', () => {
   }
 
   it('prefers the agent value over provider and all', async () => {
-    expect(await resolveToolChars({ agentValue: 10000, providerValue: 20000, allValue: 30000 })).toBe(
-      10000,
-    );
+    expect(
+      await resolveToolChars({ agentValue: 10000, providerValue: 20000, allValue: 30000 }),
+    ).toBe(10000);
   });
 
   it('falls back to the provider endpoint, then to all', async () => {

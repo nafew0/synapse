@@ -150,7 +150,10 @@ function addComment(from: [number, number], to: [number, number], note: string) 
 const { fetch } = global;
 beforeAll(() => {
   /** The dialog asks for the size of the picture; no test here needs the answer. */
-  global.fetch = jest.fn(() => new Promise<Response>(() => undefined));
+  global.fetch = Object.assign(
+    jest.fn(() => new Promise<Response>(() => undefined)),
+    { preconnect: jest.fn() },
+  );
 });
 afterAll(() => {
   global.fetch = fetch;
