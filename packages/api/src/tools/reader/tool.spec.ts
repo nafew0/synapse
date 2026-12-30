@@ -257,4 +257,18 @@ describe('webpage_reader settings', () => {
       getWebpageReaderSettings({ WEB_READER_MAX_READS: '3', FIRECRAWL_MAX_SCRAPES: '7' }).maxReads,
     ).toBe(3);
   });
+
+  it('lets a deck read ten pages; the limit on paid scrapes does not count for the own reader', () => {
+    expect(getWebpageReaderSettings({}).maxReads).toBe(10);
+    expect(
+      getWebpageReaderSettings({ WEB_READER_URL: 'http://r', FIRECRAWL_MAX_SCRAPES: '3' }).maxReads,
+    ).toBe(10);
+    expect(
+      getWebpageReaderSettings({
+        WEB_READER_URL: 'http://r',
+        WEB_READER_MAX_READS: '4',
+        FIRECRAWL_MAX_SCRAPES: '3',
+      }).maxReads,
+    ).toBe(4);
+  });
 });

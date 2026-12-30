@@ -132,6 +132,41 @@ module.exports = function styledBlocks(kit) {
     }, { pref: pref + side.pref, max: Math.max(need * 1.3, side.max) });
   }
 
+  /** Short items as full-width rows: a large heading, and its detail in a column of its own, so that the lines reach across the page. */
+  function ledger(ruler, items, width, t, { start: count = 0, highlight = 0 }) {
+    const sizes = { heading: clamp(24 * t, 18, 30), detail: clamp(18 * t, 15, 22) };
+    const boxed = boxedIn(ruler);
+    const pad = boxed ? 0.32 : 0;
+    const mark = 0.74 * Math.min(1.2, t);
+    const headX = pad + mark + 0.32;
+    const longest = Math.max(...items.map(({ head }) => ruler.width(head, sizes.heading, 'title')));
+    const headW = Math.min(width * 0.36, longest + 0.1);
+    const detailX = Math.max(headX + headW + 0.5, width * 0.3);
+    const detailW = width - detailX - pad;
+    const parts = items.map(({ head, detail }) => [ruler.height(head, headW, sizes.heading, 'title'), ruler.height(detail, detailW, sizes.detail, 'body')]);
+    const each = Math.max(mark, ...parts.flat()) + (boxed ? 0.44 : 0.4);
+    const between = (boxed ? GUTTER * 0.7 : 0) * (items.length - 1);
+    return option('ledger', each * items.length + between, (x, y, _w, h) => {
+      const row = (h - between) / items.length;
+      return items.flatMap((item, i) => {
+        const top = y + i * (row + between / Math.max(1, items.length - 1));
+        return [
+          boxed ? { type: 'card', box: [x, top, width, row], ...(highlight === i + 1 ? { filled: true } : { tone: i % 3 }) } : { type: 'rule', box: [x, top, width, 0], color: 'rule', width: 1.25 },
+          badge(item, i, [x + pad, top + (row - mark) / 2, mark, mark], count),
+          { type: 'text', role: 'subhead', face: 'title', text: item.head, size: sizes.heading, box: [x + headX, top, headW, row] },
+          { type: 'text', text: item.detail, size: sizes.detail, box: [x + detailX, top, detailW, row] },
+        ];
+      });
+    }, { pref: 0.02 - cramped(ruler, items, items.map(() => detailW), sizes.detail), max: each * items.length * (boxed ? 1.35 : 1.6) + between });
+  }
+
+  /** How far one-column rows fall short, on average, of two thirds of its width, where the right half of the page would stay empty. */
+  const shortfall = (ruler, items, width, t) => {
+    const sizes = sizesAt(t);
+    const reach = items.map(({ head, detail }) => Math.min(width, 1 + Math.max(head ? ruler.width(head, sizes.heading, 'title') : 0, detail ? ruler.width(detail, sizes.detail, 'body') : 0)));
+    return Math.max(0, 0.66 - reach.reduce((a, b) => a + b, 0) / items.length / width);
+  };
+
   const columnsOf = (counts) => Math.max(...counts);
   const perRow = (count, columns) => Array.from({ length: Math.ceil(count / columns) }, (_, row) => Math.min(columns, count - row * columns));
   const even = (n) => [Math.ceil(n / 2), Math.floor(n / 2)];
@@ -146,7 +181,9 @@ module.exports = function styledBlocks(kit) {
     if (boxedIn(ruler) && n >= 3 && n <= 4 && !items[key] && spread(width, n, GUTTER) >= 2.5) out.push(tiles('open-row', ruler, items, [n], width, t, { ...options, open: true, pref: (options.row ?? 0) - 0.05 }));
     if (n >= 4 && spread(width, even(n)[0], GUTTER) >= 2.4) out.push(tiles('tiles-grid', ruler, items, even(n), width, t, { ...options, pref: options.grid ?? 0 }));
     if (n >= 5 && n % 2 === 0 && width >= 7) out.push(tiles('tiles-pairs', ruler, items, perRow(n, 2), width, t, { ...options, pref: -0.06 }));
-    if (n <= 5) out.push(tiles('tiles-stack', ruler, items, perRow(n, 1), width, t, { ...options, pref: options.stack ?? (width > 9 ? -0.14 : 0) }));
+    const short = width > 9 && n <= 5 ? shortfall(ruler, items, width, t) : 0;
+    if (short && items.every(({ head, detail }) => head && detail)) out.push(ledger(ruler, items, width, t, options));
+    if (n <= 5) out.push(tiles('tiles-stack', ruler, items, perRow(n, 1), width, t, { ...options, pref: (options.stack ?? (width > 9 ? -0.14 : 0)) - 0.6 * short }));
     return out;
   }
 

@@ -5,7 +5,7 @@ import { tryLibreOfficePreview } from './libreoffice';
 import { workbookGridHtml } from './grid';
 import { SHEET_MAX_ROWS } from './grid/model';
 import { assertSafeZipSize } from './zipSafety';
-import { previewChartTitles } from './charts';
+import { previewDeck } from './deck';
 
 /**
  * Maximum decompressed size we'll accept from a single PPTX entry. Mirrors the
@@ -1273,6 +1273,18 @@ html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); fon
    * centring is wanted. */
   margin: 0 !important;
 }
+/* pptx-preview sets a picture background's size without a unit, so the
+ * browser ignores it and shows a crop of the picture. */
+.slide-background {
+  background-size: 100% 100% !important;
+  background-position: 0 0 !important;
+}
+/* Stand-ins for deck fonts the reader may not have, scaled to the same
+ * width so text wraps where it does in PowerPoint. */
+@font-face { font-family: "lc-calibri"; size-adjust: 92%; src: local("Arial"), local("ArialMT"), local("Liberation Sans"), local("Roboto"); }
+@font-face { font-family: "lc-calibri"; font-weight: bold; size-adjust: 87%; src: local("Arial Bold"), local("Arial-BoldMT"), local("Liberation Sans Bold"), local("Roboto Bold"); }
+@font-face { font-family: "lc-nikosh"; size-adjust: 78%; src: local("Noto Sans Bengali"), local("NotoSansBengali-Regular"), local("Nirmala UI"), local("Kohinoor Bangla"), local("KohinoorBangla-Regular"), local("Bangla Sangam MN"); }
+@font-face { font-family: "lc-nikosh"; font-weight: bold; size-adjust: 78%; src: local("Noto Sans Bengali Bold"), local("NotoSansBengali-Bold"), local("Nirmala UI Bold"), local("Kohinoor Bangla Semibold"), local("KohinoorBangla-Semibold"), local("Bangla Sangam MN Bold"); }
 #lc-fallback { padding: 16px; font-size: 14px; line-height: 1.5; color: var(--fg); }
 #lc-fallback-notice { font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); padding-bottom: 8px; margin: 0 0 16px; }
 .lc-pptx-loading { display: flex; align-items: center; justify-content: center; height: 60vh; color: var(--muted); font-size: 14px; }
@@ -1399,6 +1411,21 @@ ${PPTX_SLIDE_LIST_CSS}
       return availableWidth() / (nativeW || SLIDE_W);
     }
 
+    /* pptx-preview names one font per run and no fallback, so a reader
+     * without that font gets the browsers serif default. */
+    var FONT_STAND_INS = { calibri: 'Carlito, "lc-calibri", ', nikosh: '"lc-nikosh", ' };
+    var SERIF_FONT = /times|georgia|cambria|garamond|palatino|bookman|schoolbook/;
+    function addFontFallbacks(slide) {
+      var runs = slide.querySelectorAll('[style*="font-family"]');
+      for (var i = 0; i < runs.length; i++) {
+        var family = runs[i].style.fontFamily;
+        if (!family || family.indexOf(',') !== -1) { continue; }
+        var name = family.replace(/["']/g, '').toLowerCase();
+        var generic = SERIF_FONT.test(name) ? 'serif' : 'Arial, sans-serif';
+        runs[i].style.fontFamily = family + ', ' + (FONT_STAND_INS[name] || '') + generic;
+      }
+    }
+
     /* Wrap each rendered slide and apply the scale. Called ONCE,
      * after pptx-preview is done — wrapping during streaming would
      * move slides out from under the librarys references and break
@@ -1420,6 +1447,7 @@ ${PPTX_SLIDE_LIST_CSS}
       );
       for (var i = 0; i < slides.length; i++) {
         var slide = slides[i];
+        addFontFallbacks(slide);
         /* Cache the slides actual rendered size BEFORE applying any
          * transform — measurements after a CSS scale no longer reflect
          * native pixels and would feed back into wrong sizing on
@@ -1595,7 +1623,7 @@ export async function pptxToHtml(buffer: Buffer): Promise<string> {
    * the empty-render case and reveals this slide-list fallback so the
    * user always gets readable content. Manual e2e on PR #12934. */
   const slideListBody = await renderPptxSlidesBodyForBuffer(buffer);
-  const cdnDoc = await pptxToHtmlViaCdn(await previewChartTitles(buffer), slideListBody);
+  const cdnDoc = await pptxToHtmlViaCdn(await previewDeck(buffer), slideListBody);
   /* Combined size budget: if base64 binary + slide-list fallback +
    * wrapper would exceed the cache cap, drop CDN entirely and ship
    * the slide-list standalone. Same pattern as the DOCX dispatcher's

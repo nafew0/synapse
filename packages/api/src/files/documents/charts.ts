@@ -1,6 +1,3 @@
-import JSZip from 'jszip';
-
-const CHART_PART = /^ppt\/charts\/chart\d+\.xml$/;
 const CHART_OPEN = /<c:chart(?=[\s>])[^>]*>/;
 const CHART_TITLE = /^\s*<c:title>[\s\S]*?<\/c:title>/;
 const TITLE_DELETED = /<c:autoTitleDeleted\s+val="(?:1|true)"\s*\/>/;
@@ -34,30 +31,40 @@ export function blankHiddenChartTitle(xml: string): string {
   return xml.slice(0, start) + BLANK_TITLE + body;
 }
 
+const LEVELED_LABELS = /<c:multiLvlStrRef>([\s\S]*?)<\/c:multiLvlStrRef>/g;
+const LABEL_FORMULA = /<c:f>[\s\S]*?<\/c:f>/;
+const INNER_LEVEL = /<c:lvl>([\s\S]*?)<\/c:lvl>/;
+
 /**
- * Copy of a .pptx for the pptx-preview renderer, with titles PowerPoint
- * hides blanked out. Returns the original buffer when no chart changes.
- * The delivered file is never touched; this only feeds the preview.
+ * Write a chart's category names as the plain list pptx-preview reads.
+ *
+ * pptxgenjs stores them as `c:multiLvlStrRef`, which the renderer ignores, so
+ * the axis counts 0, 1, 2. Of nested labels, the level next to the axis stays.
  */
-export async function previewChartTitles(buffer: Buffer): Promise<Buffer> {
-  const zip = await JSZip.loadAsync(buffer);
-  const parts = Object.keys(zip.files).filter((name) => CHART_PART.test(name));
-  if (parts.length === 0) {
-    return buffer;
-  }
-  const edits = await Promise.all(
-    parts.map(async (name) => {
-      const xml = (await zip.file(name)?.async('string')) ?? '';
-      const next = blankHiddenChartTitle(xml);
-      return next === xml ? null : { name, next };
-    }),
-  );
-  const changed = edits.filter((edit): edit is { name: string; next: string } => edit != null);
-  if (changed.length === 0) {
-    return buffer;
-  }
-  for (const { name, next } of changed) {
-    zip.file(name, next);
-  }
-  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+export function flattenChartLabels(xml: string): string {
+  return xml.replace(LEVELED_LABELS, (whole: string, body: string) => {
+    const level = INNER_LEVEL.exec(body);
+    if (!level) {
+      return whole;
+    }
+    const formula = LABEL_FORMULA.exec(body)?.[0] ?? '';
+    return `<c:strRef>${formula}<c:strCache>${level[1]}</c:strCache></c:strRef>`;
+  });
 }
+
+const LEGEND = /<c:legend[\s>]/;
+const ROUND_PLOT = /<c:(?:pie|pie3D|doughnut|ofPie)Chart[\s>]/;
+const SERIES_NAME =
+  /(<c:ser>\s*(?:<c:idx [^>]*\/>\s*)?(?:<c:order [^>]*\/>\s*)?)<c:tx>[\s\S]*?<\/c:tx>/g;
+
+/**
+ * Take the series names out of a chart without a legend: pptx-preview draws a
+ * legend for every named series. Round charts keep theirs, as it is their title.
+ */
+export function dropUnusedLegend(xml: string): string {
+  return LEGEND.test(xml) || ROUND_PLOT.test(xml) ? xml : xml.replace(SERIES_NAME, '$1');
+}
+
+/** A chart part as pptx-preview has to receive it to draw what PowerPoint shows. */
+export const previewChart = (xml: string): string =>
+  dropUnusedLegend(flattenChartLabels(blankHiddenChartTitle(xml)));

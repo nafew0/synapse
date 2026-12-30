@@ -8,3 +8,4 @@ export * from './page';
 export * from './batch';
 export * from './tool';
 export * from './images';
+export * from './record';

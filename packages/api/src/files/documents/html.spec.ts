@@ -454,6 +454,16 @@ describe('Office HTML producers', () => {
         expect(decoded.equals(original)).toBe(true);
       });
 
+      test('feeds the renderer a copy with the backgrounds it can load', async () => {
+        const zip = await JSZip.loadAsync(await buildPptx([{ title: 'Test' }]));
+        zip.file('ppt/media/Slide-1-image-1.png', 'painted background');
+        const html = await pptxToHtml(await zip.generateAsync({ type: 'nodebuffer' }));
+        const data = /type="application\/octet-stream;base64">([^<]*)</.exec(html)?.[1] ?? '';
+        const shown = await JSZip.loadAsync(Buffer.from(data, 'base64'));
+        expect(Object.keys(shown.files)).toContain('ppt/media/image-Slide-1-image-1.png');
+        expect(html).toContain('background-size: 100% 100% !important');
+      });
+
       test('pins pptx-preview to a specific version with SRI integrity', async () => {
         const pptx = await buildPptx([{ title: 'X' }]);
         const html = await _internal.pptxToHtmlViaCdn(

@@ -1,6 +1,7 @@
 import { MAX_URLS_PER_CALL } from './definitions';
 
-const DEFAULT_MAX_READS = 5;
+/** A researched presentation or report reads six to ten pages. */
+const DEFAULT_MAX_READS = 10;
 const DEFAULT_PARALLEL = 3;
 const DEFAULT_MAX_CHARS = 20000;
 
@@ -24,16 +25,19 @@ const positiveInt = (value: string | undefined): number | undefined => {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 };
 
-/** Reads the settings; each falls back to its former `FIRECRAWL_*` name so current installs keep working. */
+/**
+ * Reads the settings; each falls back to its former `FIRECRAWL_*` name. `FIRECRAWL_MAX_SCRAPES`
+ * limits paid scrapes, so it counts only where every page is one: with no self-hosted reader.
+ */
 export function getWebpageReaderSettings(
   env: NodeJS.ProcessEnv = process.env,
 ): WebpageReaderSettings {
   const parallel = positiveInt(env.WEB_READER_PARALLEL) ?? DEFAULT_PARALLEL;
+  const paidReads = isUnsetEnv(env.WEB_READER_URL)
+    ? positiveInt(env.FIRECRAWL_MAX_SCRAPES)
+    : undefined;
   return {
-    maxReads:
-      positiveInt(env.WEB_READER_MAX_READS) ??
-      positiveInt(env.FIRECRAWL_MAX_SCRAPES) ??
-      DEFAULT_MAX_READS,
+    maxReads: positiveInt(env.WEB_READER_MAX_READS) ?? paidReads ?? DEFAULT_MAX_READS,
     parallel: Math.min(parallel, MAX_URLS_PER_CALL),
     maxChars:
       positiveInt(env.WEB_READER_MAX_CHARS) ??
