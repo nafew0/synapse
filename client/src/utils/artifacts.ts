@@ -848,6 +848,7 @@ export function fileToArtifact(
         | 'createdAt'
         | 'source'
         | 'user'
+        | 'currentVersion'
       >
   >,
   options?: FileToArtifactOptions,
@@ -912,6 +913,7 @@ export function fileToArtifact(
       source: attachment.source,
       user: attachment.user,
     },
+    ...(attachment.currentVersion && { currentVersion: attachment.currentVersion }),
   };
 }
 

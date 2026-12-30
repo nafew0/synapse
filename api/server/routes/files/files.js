@@ -31,6 +31,13 @@ const {
   processDeleteRequest,
   processAgentFileUpload,
 } = require('~/server/services/Files/process');
+const {
+  listVersions,
+  restoreVersion,
+  previewVersion,
+  getPreviewVersion,
+  refreshStoredPreview,
+} = require('~/server/services/Files/versions');
 const { fileAccess } = require('~/server/middleware/accessResources/fileAccess');
 const { getStrategyFunctions } = require('~/server/services/Files/strategies');
 const { getOpenAIClient } = require('~/server/controllers/assistants/helpers');
@@ -438,10 +445,11 @@ router.get('/:file_id/preview', fileAccess, async (req, res) => {
         }
       }
     }
+    file = await refreshStoredPreview(req, file);
     /* Default to 'ready' for back-compat: legacy records pre-date the
      * field, and non-office files never get a status set on persist. */
     const status = file.status ?? 'ready';
-    const payload = { file_id, status };
+    const payload = { file_id, status, ...getPreviewVersion(req, file) };
     if (status === 'ready') {
       const withText = await db.findFileById(file_id);
       if (withText?.text != null) {
@@ -459,6 +467,38 @@ router.get('/:file_id/preview', fileAccess, async (req, res) => {
       .json({ error: 'Internal Server Error', message: 'Failed to fetch preview status' });
   }
 });
+
+/** Sends what a version handler resolves to, or a 500 with `message`. */
+const sendVersionResult = (handler, message) => async (req, res) => {
+  try {
+    const { status, body } = await handler(req);
+    return res.status(status).json(body);
+  } catch (error) {
+    logger.error(`[/files/:file_id/versions] ${message}:`, error);
+    return res.status(500).json({ error: 'Internal Server Error', message });
+  }
+};
+
+/** @route GET /files/:file_id/versions */
+router.get(
+  '/:file_id/versions',
+  fileAccess,
+  sendVersionResult(listVersions, 'Failed to list versions'),
+);
+
+/** @route GET /files/:file_id/versions/:version/preview */
+router.get(
+  '/:file_id/versions/:version/preview',
+  fileAccess,
+  sendVersionResult(previewVersion, 'Failed to render version preview'),
+);
+
+/** Owner only. @route POST /files/:file_id/versions/:version/restore */
+router.post(
+  '/:file_id/versions/:version/restore',
+  fileAccess,
+  sendVersionResult(restoreVersion, 'Failed to restore version'),
+);
 
 /**
  * Returns a strategy-managed signed URL for an already-authorized file record.

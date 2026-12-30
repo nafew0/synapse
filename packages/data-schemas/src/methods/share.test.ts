@@ -74,6 +74,7 @@ describe('Share Methods', () => {
         manualSkills: [String],
         alwaysAppliedSkills: [String],
         quotes: [String],
+        marks: [mongoose.Schema.Types.Mixed],
         parentMessageId: String,
         attachments: [mongoose.Schema.Types.Mixed],
         files: [mongoose.Schema.Types.Mixed],
@@ -670,6 +671,17 @@ describe('Share Methods', () => {
         manualSkills: ['research'],
         alwaysAppliedSkills: ['brand-voice'],
         quotes: ['the quoted excerpt'],
+        marks: [
+          {
+            kind: 'cells',
+            file_id: 'file123',
+            sheet: 'Sheet1',
+            range: 'B2',
+            note: 'Round this',
+            label: 'Sheet1!B2',
+            filename: 'plan.xlsx',
+          },
+        ],
         files: [
           {
             file_id: 'file123',
@@ -725,6 +737,7 @@ describe('Share Methods', () => {
       expect(shared?.alwaysAppliedSkills).toEqual(['brand-voice']);
       // Quoted excerpts are non-sensitive UI metadata and should still render in the share view.
       expect(shared?.quotes).toEqual(['the quoted excerpt']);
+      expect(shared?.marks).toEqual([{ kind: 'cells', label: 'Sheet1!B2', note: 'Round this' }]);
 
       // Render metadata (filename/type/dims) is kept, storage internals dropped. The
       // file isn't snapshotted (no backing File record), so its original render URL is

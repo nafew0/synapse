@@ -2,6 +2,7 @@ const express = require('express');
 const { logger } = require('@librechat/data-schemas');
 const {
   createMessageFilterPii,
+  createFileMarkIntake,
   generateCheckAccess,
   skipAgentCheck,
   applyResumeContext,
@@ -22,7 +23,8 @@ const guardSubagentThreadTurn = require('~/server/middleware/validate/subagentTh
 const AgentController = require('~/server/controllers/agents/request');
 const ResumeController = require('~/server/controllers/agents/resume');
 const addTitle = require('~/server/services/Endpoints/agents/title');
-const { getRoleByName } = require('~/models');
+const { getStrategyFunctions } = require('~/server/services/Files/strategies');
+const { getRoleByName, getFiles, getMessages } = require('~/models');
 
 const router = express.Router();
 
@@ -79,6 +81,8 @@ router.use(validateConvoAccess);
 router.use(guardSubagentThreadTurn);
 router.use(buildEndpointOption);
 
+const checkFileMarks = createFileMarkIntake({ getFiles, getMessages, getStrategyFunctions });
+
 const controller = async (req, res, next) => {
   await AgentController(req, res, next, initializeClient, addTitle);
 };
@@ -106,7 +110,7 @@ router.post('/resume', resumeController);
  * @param {express.Response} res - The response object, used to send back a response.
  * @returns {void}
  */
-router.post('/', controller);
+router.post('/', checkFileMarks, controller);
 
 /**
  * @route POST /:endpoint (ephemeral agents)
@@ -116,6 +120,6 @@ router.post('/', controller);
  * @param {express.Response} res - The response object, used to send back a response.
  * @returns {void}
  */
-router.post('/:endpoint', controller);
+router.post('/:endpoint', checkFileMarks, controller);
 
 module.exports = router;

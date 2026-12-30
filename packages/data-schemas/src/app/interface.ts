@@ -44,6 +44,7 @@ export async function loadDefaultInterface({
     contextUsage: interfaceConfig?.contextUsage ?? defaults.contextUsage,
     contextCost: interfaceConfig?.contextCost ?? defaults.contextCost,
     toolDetails: interfaceConfig?.toolDetails ?? defaults.toolDetails,
+    fileMarks: interfaceConfig?.fileMarks ?? defaults.fileMarks,
     currency: interfaceConfig?.currency ?? defaults.currency,
 
     // Permissions and related settings - only include if explicitly configured

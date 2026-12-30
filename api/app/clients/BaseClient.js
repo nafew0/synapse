@@ -478,6 +478,11 @@ class BaseClient {
       if (referencedQuotes != null) {
         userMessage.quotes = referencedQuotes;
       }
+      /** Set only by the marks intake middleware; `req.body.marks` is unchecked. */
+      const fileMarks = this.options.req?.fileMarks;
+      if (fileMarks?.length) {
+        userMessage.marks = fileMarks;
+      }
     }
 
     if (typeof opts?.getReqData === 'function') {

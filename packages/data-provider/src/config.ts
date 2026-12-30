@@ -1508,6 +1508,8 @@ export const interfaceSchema = z
     contextCost: z.boolean().optional(),
     /** Show tool arguments, code and raw output when a tool step is expanded. */
     toolDetails: z.boolean().optional(),
+    /** Let users mark parts of a file preview and ask the assistant to change only those. */
+    fileMarks: z.boolean().optional(),
     currency: z
       .object({
         code: z.string(),
@@ -1589,6 +1591,7 @@ export const interfaceSchema = z
     contextUsage: true,
     contextCost: false,
     toolDetails: true,
+    fileMarks: false,
     peoplePicker: {
       users: true,
       groups: true,
@@ -2920,6 +2923,10 @@ export enum ErrorTypes {
    * The user's institution has ended chat access (e.g. a free trial is over).
    */
   CHAT_ACCESS_ENDED = 'chat_access_ended',
+  /**
+   * A part marked in a file preview cannot be used, e.g. the file changed since it was marked.
+   */
+  INVALID_FILE_MARK = 'invalid_file_mark',
 }
 
 /**
@@ -3320,6 +3327,8 @@ export enum LocalStorageKeys {
   TEXT_DRAFT = 'textDraft_',
   /** Key for saving file drafts */
   FILES_DRAFT = 'filesDraft_',
+  /** Prefix key for comments on parts of a file that wait to be sent, per conversation ID */
+  PENDING_MARKS = 'pendingMarks_',
   /** Key for last Selected Prompt Category */
   LAST_PROMPT_CATEGORY = 'lastPromptCategory',
   /** Key for rendering User Messages as Markdown */

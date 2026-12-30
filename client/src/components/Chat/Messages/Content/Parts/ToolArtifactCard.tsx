@@ -11,8 +11,10 @@ import type { TAttachment, TFile, TAttachmentMetadata } from 'librechat-data-pro
 import type { Artifact } from '~/common';
 import FilePreview from '~/components/Chat/Input/Files/FilePreview';
 import { PendingDownload, useDownloadReady } from './delivery';
+import { countOutsideChanges } from '~/utils/versions';
 import { isCodeOnlyArtifact } from '~/utils/artifacts';
 import { displayFilename } from './attachmentTypes';
+import OutsideNotice from './OutsideNotice';
 import { useAttachmentLink } from './LogLink';
 import { cn, getFileType } from '~/utils';
 import { useLocalize } from '~/hooks';
@@ -148,7 +150,8 @@ const ToolArtifactCard = memo(({ attachment, artifact }: ToolArtifactCardProps) 
       existingEntry != null &&
       existingEntry.content === artifact.content &&
       existingEntry.type === artifact.type &&
-      existingEntry.title === artifact.title
+      existingEntry.title === artifact.title &&
+      existingEntry.currentVersion === artifact.currentVersion
     ) {
       return;
     }
@@ -201,16 +204,20 @@ const ToolArtifactCard = memo(({ attachment, artifact }: ToolArtifactCardProps) 
     source: file.source,
   });
 
+  const openPanel = () => {
+    // Registration already happened in the mount effect; the click only
+    // needs to focus + reveal the panel for users who have closed it.
+    setCurrentArtifactId(artifact.id);
+    setVisible(true);
+  };
+
   const handleOpen = () => {
     if (isSelected) {
       resetCurrentArtifactId();
       setVisible(false);
       return;
     }
-    // Registration already happened in the mount effect; the click only
-    // needs to focus + reveal the panel for users who have closed it.
-    setCurrentArtifactId(artifact.id);
-    setVisible(true);
+    openPanel();
   };
 
   // Another card with the same artifact id has the active claim — render
@@ -229,7 +236,7 @@ const ToolArtifactCard = memo(({ attachment, artifact }: ToolArtifactCardProps) 
   // showing the collision-suffixed name.
   const visibleTitle = displayFilename(artifact.title);
 
-  return (
+  const card = (
     <div className="group relative my-2 inline-flex max-w-fit items-stretch gap-px overflow-hidden rounded-xl text-sm text-text-primary shadow-sm">
       <button
         type="button"
@@ -272,6 +279,20 @@ const ToolArtifactCard = memo(({ attachment, artifact }: ToolArtifactCardProps) 
       ) : (
         <PendingDownload />
       )}
+    </div>
+  );
+
+  const { currentVersion } = artifact;
+  const isFromThisReply =
+    currentVersion?.messageId != null && currentVersion.messageId === attachment.messageId;
+  const outsideCount = isFromThisReply ? countOutsideChanges(currentVersion) : 0;
+  if (outsideCount === 0) {
+    return card;
+  }
+  return (
+    <div className="flex flex-col items-start">
+      {card}
+      <OutsideNotice count={outsideCount} onOpen={openPanel} />
     </div>
   );
 });

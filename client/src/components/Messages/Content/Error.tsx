@@ -99,6 +99,11 @@ const chatErrors: Record<string, TChatErrorCopy> = {
     'com_error_resource_recovery_required',
     false,
   ),
+  [ErrorTypes.INVALID_FILE_MARK]: copy(
+    'com_error_title_files',
+    'com_error_invalid_file_mark',
+    false,
+  ),
   [ErrorTypes.STREAM_EXPIRED]: copy('com_error_title_interrupted', 'com_error_stream_expired'),
   [ViolationTypes.BAN]: access('com_error_ban'),
   [ViolationTypes.TOKEN_BALANCE]: limit('com_error_token_balance'),

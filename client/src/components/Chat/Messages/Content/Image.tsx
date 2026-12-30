@@ -1,6 +1,7 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { Skeleton } from '@librechat/client';
 import { apiBaseUrl } from 'librechat-data-provider';
+import type { FileVersionInfo } from 'librechat-data-provider';
 import { triggerDownload, toDownloadFilename } from '~/utils/downloadFile';
 import DialogImage from './DialogImage';
 import { cn } from '~/utils';
@@ -32,6 +33,10 @@ const Image = ({
   args,
   width,
   height,
+  fileId,
+  type,
+  currentVersion,
+  caption,
 }: {
   imagePath: string;
   altText: string;
@@ -45,6 +50,13 @@ const Image = ({
   };
   width?: number;
   height?: number;
+  /** With `type`, lets the user mark areas of the picture in its dialog. */
+  fileId?: string;
+  type?: string;
+  /** What became of the comments that asked for this picture. */
+  currentVersion?: FileVersionInfo;
+  /** Goes under the picture; it can open the dialog. */
+  caption?: (openDialog: () => void) => React.ReactNode;
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -121,6 +133,7 @@ const Image = ({
           )}
         />
       </button>
+      {caption?.(() => setIsOpen(true))}
       <DialogImage
         isOpen={isOpen}
         onOpenChange={setIsOpen}
@@ -128,6 +141,9 @@ const Image = ({
         downloadImage={downloadImage}
         args={args}
         triggerRef={triggerRef}
+        fileId={fileId}
+        type={type}
+        currentVersion={currentVersion}
       />
     </div>
   );

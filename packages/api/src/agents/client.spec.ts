@@ -1,12 +1,14 @@
 import { ContentTypes } from 'librechat-data-provider';
-import type { TMessage } from 'librechat-data-provider';
+import type { FileMark, TMessage } from 'librechat-data-provider';
 import {
+  prependMarks,
   prependQuotes,
   prependFileContext,
   applyAttachmentOnlyText,
   type FormattedMessageWithContent,
 } from './client';
 import { ATTACHMENT_ONLY_TEXT } from '~/files/context';
+import { formatMarks } from '~/files/marks/prompt';
 
 describe('prependFileContext', () => {
   it('prepends file context to string content', () => {
@@ -118,6 +120,61 @@ describe('prependQuotes', () => {
 
     prependQuotes(message, null);
     expect(message.content).toBe('Explain this.');
+  });
+});
+
+describe('prependMarks', () => {
+  const marks: FileMark[] = [
+    {
+      kind: 'cells',
+      file_id: 'f1',
+      sheet: 'Sheet1',
+      range: 'B2:D9',
+      note: 'Round to whole numbers',
+      filename: 'plan.xlsx',
+    },
+  ];
+  const block = formatMarks(marks);
+
+  it('puts the block before string content', () => {
+    const message: FormattedMessageWithContent = { content: 'Keep the colours.' };
+
+    prependMarks(message, marks);
+
+    expect(block).toContain('cells B2:D9 → "Round to whole numbers"');
+    expect(message.content).toBe(`${block}\n\nKeep the colours.`);
+  });
+
+  it('is the whole content of a message with no text', () => {
+    const message: FormattedMessageWithContent = { role: 'user', content: '' };
+
+    prependMarks(message, marks);
+    applyAttachmentOnlyText(message, [{ file_id: 'f1' }] as TMessage['files']);
+
+    expect(message.content).toBe(block);
+  });
+
+  it('puts the block in the first text part, or adds one', () => {
+    const image = { type: ContentTypes.IMAGE_URL, image_url: { url: 'data:image/png;base64,abc' } };
+    const withText: FormattedMessageWithContent = {
+      content: [image, { type: ContentTypes.TEXT, text: 'Go.' }],
+    };
+    const withoutText: FormattedMessageWithContent = { content: [image] };
+
+    prependMarks(withText, marks);
+    prependMarks(withoutText, marks);
+
+    expect(withText.content).toEqual([image, { type: ContentTypes.TEXT, text: `${block}\n\nGo.` }]);
+    expect(withoutText.content).toEqual([{ type: ContentTypes.TEXT, text: block }, image]);
+  });
+
+  it('leaves content unchanged without marks', () => {
+    const message: FormattedMessageWithContent = { content: 'Hi.' };
+
+    prependMarks(message, []);
+    prependMarks(message, null);
+
+    expect(message.content).toBe('Hi.');
   });
 });
 

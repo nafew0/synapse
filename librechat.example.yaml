@@ -203,6 +203,9 @@ interface:
   marketplace:
     use: false
   fileCitations: true
+  # Let users mark parts of a file preview (Excel for now) and ask an agent that can run
+  # code to change only those parts. Off by default.
+  # fileMarks: true
   # Tools pinned to the prompt bar by default for all users.
   # Only seeds the initial state — once a user pins/unpins a tool, their choice is kept.
   # Valid tool keys: artifacts, execute_code, web_search, file_search, skills.

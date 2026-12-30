@@ -353,6 +353,11 @@ export type Agent = {
    * so a capability holder can edit agents this flag reports as not editable.
    */
   isEditable?: boolean;
+  /**
+   * Whether the agent has the code tool. Set by the single-agent VIEW response, which leaves
+   * `tools` out; a response with `tools` omits it.
+   */
+  can_run_code?: boolean;
   version?: number;
   category?: string;
   support_contact?: SupportContact;

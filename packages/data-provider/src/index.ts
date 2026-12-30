@@ -13,6 +13,9 @@ export * from './runSteps';
 export * from './artifacts';
 /* drafts */
 export * from './drafts';
+/* marks on file previews */
+export * from './marks';
+export * from './changes';
 /* schema helpers  */
 export * from './parsers';
 /* custom/dynamic configurations  */

@@ -310,6 +310,7 @@ export default function useQueueDrain(
       {
         overrideFiles: next.files ?? [],
         overrideQuotes: next.quotes ?? [],
+        overrideMarks: [],
         overrideManualSkills: next.manualSkills ?? [],
         overrideClientRequestId: next.clientRequestId,
         overrideRecoverySteerId: next.recoverySteerId,

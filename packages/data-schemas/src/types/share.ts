@@ -1,3 +1,4 @@
+import type { FileMark } from 'librechat-data-provider';
 import type { Types } from 'mongoose';
 import type { IMessage } from './message';
 
@@ -62,6 +63,9 @@ export interface ShareServiceError extends Error {
  */
 export type SharedFile = Record<string, unknown>;
 
+/** What a shared link shows of a mark: no file id, file name or text taken from the file. */
+export type SharedMark = Pick<FileMark, 'kind' | 'label' | 'note'>;
+
 /**
  * Public, anonymized projection of a message returned by a shared link. Only
  * render-relevant fields are surfaced; internal fields (user, endpoint,
@@ -87,6 +91,7 @@ export type SharedMessage = Pick<
   | 'alwaysAppliedSkills'
   | 'quotes'
 > & {
+  marks?: SharedMark[];
   model?: string;
   files?: SharedFile[];
   attachments?: SharedFile[];

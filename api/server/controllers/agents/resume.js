@@ -834,6 +834,9 @@ const ResumeAgentController = async (req, res, next, initializeClient, addTitle)
   // the user message id.
   req.body.parentMessageId = job.metadata.userMessage?.parentMessageId ?? Constants.NO_PARENT;
 
+  // The marks were checked when the paused turn started; delivery compares edits against them.
+  req.fileMarks = job.metadata.userMessage?.marks;
+
   // Rebuild the same persistence/retention mode as the paused turn. The resume body is
   // not authoritative here: image/code tools inspect `req.body.isTemporary` during
   // initializeClient, and a missing or crafted value must not make a temporary chat's

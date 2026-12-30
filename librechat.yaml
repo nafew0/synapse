@@ -218,6 +218,9 @@ interface:
   # Tool steps show a short label (and sources for web reads), never their code,
   # arguments or raw output.
   toolDetails: false
+  # Dev only: comment on parts of an Excel, Word or picture preview and have only
+  # those parts changed. Off in production until it is released.
+  fileMarks: true
   # Stated explicitly on purpose. `create` is only written to the role when this key is
   # present, or on a role's first seed (packages/api/src/app/permissions.ts). A role that
   # once had CREATE turned off keeps it until an explicit key overrides it, so omitting
@@ -684,6 +687,8 @@ modelSpecs:
       hideBadgeRow: true
       skills: false
       drafts: false
+      # Users may mark areas of a picture and ask for changes there; needs interface.fileMarks.
+      imageMarks: true
       preset:
         endpoint: OpenRouter Image
         model: google/gemini-3.1-flash-lite-image

@@ -10,6 +10,7 @@ import type {
 import type { MessageFilterPiiConfig } from 'librechat-data-provider';
 import { serializeAskUserAnswerVariants } from '../agents/hitl/resume';
 import { getReferencedQuotes, mergeQuotedText } from '../utils/quotes';
+import { getMarkFilterTexts } from '../files/marks/prompt';
 
 /**
  * Wire the messageFilter PII config validator to the linear-time engine (RE2) so a custom
@@ -187,6 +188,7 @@ export function createMessageFilterPii(options: CreateMessageFilterPiiOptions): 
       candidates.push(...quotes);
       candidates.push(mergeQuotedText(text, quotes));
     }
+    candidates.push(...getMarkFilterTexts(req.body?.marks, text));
     /**
      * The shared `/agents/chat/resume` route carries user-authored text in different
      * fields than a typed message: an ask-user `answer`, and a tool-approval decision's

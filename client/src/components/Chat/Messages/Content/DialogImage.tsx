@@ -2,7 +2,12 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Button, TooltipAnchor } from '@librechat/client';
 import { X, ArrowDownToLine, PanelLeftOpen, PanelLeftClose, RotateCcw } from 'lucide-react';
+import type { FileVersionInfo } from 'librechat-data-provider';
+import type { MarkingState } from './ImageMarks';
+import ImageMarks, { NOT_MARKING } from './ImageMarks';
 import { useLocalize } from '~/hooks';
+
+const SIDE_PANEL_WIDTH = 320;
 
 const imageSizeCache = new Map<string, string>();
 
@@ -23,6 +28,9 @@ export default function DialogImage({
   downloadImage,
   args,
   triggerRef,
+  fileId,
+  type,
+  currentVersion,
 }: {
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
@@ -35,6 +43,9 @@ export default function DialogImage({
     [key: string]: unknown;
   };
   triggerRef?: React.RefObject<HTMLButtonElement>;
+  fileId?: string;
+  type?: string;
+  currentVersion?: FileVersionInfo;
 }) {
   const localize = useLocalize();
   const [isPromptOpen, setIsPromptOpen] = useState(false);
@@ -50,6 +61,12 @@ export default function DialogImage({
   const containerRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  /** Where the last press began: a drag off the picture must not count as a background click. */
+  const pressedRef = useRef<EventTarget | null>(null);
+
+  const [marking, setMarking] = useState<MarkingState>(NOT_MARKING);
+  const [marksLayer, setMarksLayer] = useState<HTMLElement | null>(null);
+  const [marksHeader, setMarksHeader] = useState<HTMLElement | null>(null);
 
   const getImageSize = useCallback(async (url: string) => {
     const cached = imageSizeCache.get(url);
@@ -95,7 +112,7 @@ export default function DialogImage({
   }, []);
 
   const getCursor = () => {
-    if (zoom <= 1) return 'default';
+    if (zoom <= 1) return marking.canMark ? 'crosshair' : 'default';
     return isDragging ? 'grabbing' : 'grab';
   };
 
@@ -177,17 +194,20 @@ export default function DialogImage({
       if (e.target !== e.currentTarget) {
         return;
       }
+      if (marking.isBusy || (pressedRef.current ?? e.target) !== e.target) {
+        return;
+      }
       // Don't close if zoomed (user might be panning)
       if (zoom > 1) {
         return;
       }
       onOpenChange(false);
     },
-    [onOpenChange, zoom],
+    [onOpenChange, zoom, marking.isBusy],
   );
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || marking.isBusy) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (zoom > 1) {
@@ -199,7 +219,7 @@ export default function DialogImage({
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [resetZoom, onOpenChange, isOpen, zoom]);
+  }, [resetZoom, onOpenChange, isOpen, zoom, marking.isBusy]);
 
   useEffect(() => {
     if (isOpen && src) {
@@ -238,15 +258,14 @@ export default function DialogImage({
     ? localize('com_ui_hide_image_details')
     : localize('com_ui_show_image_details');
 
-  // Calculate image max dimensions accounting for side panel (w-80 = 320px)
+  // Calculate image max dimensions accounting for side panels (w-80 = 320px)
   const getImageMaxWidth = () => {
-    if (isPromptOpen) {
-      // On mobile, panel overlays so use full width; on desktop, subtract panel width
-      return typeof window !== 'undefined' && window.innerWidth >= 640
-        ? 'calc(90vw - 320px)'
-        : '90vw';
+    const panelCount = Number(isPromptOpen) + Number(marking.hasPanel);
+    // On mobile, panels overlay so use full width; on desktop, subtract panel width
+    if (panelCount === 0 || typeof window === 'undefined' || window.innerWidth < 640) {
+      return '90vw';
     }
-    return '90vw';
+    return `calc(90vw - ${panelCount * SIDE_PANEL_WIDTH}px)`;
   };
 
   return (
@@ -267,6 +286,14 @@ export default function DialogImage({
             triggerRef?.current?.focus();
           }}
           onPointerDownOutside={(e) => e.preventDefault()}
+          onEscapeKeyDown={(e) => {
+            if (marking.isBusy) {
+              e.preventDefault();
+            }
+          }}
+          onMouseDownCapture={(e) => {
+            pressedRef.current = e.target;
+          }}
           onClick={handleBackgroundClick}
         >
           {/* Close button - top left */}
@@ -291,6 +318,7 @@ export default function DialogImage({
           <div
             className={`absolute top-4 z-20 flex items-center gap-2 transition-[right] duration-300 ${isPromptOpen ? 'right-[336px]' : 'right-4'}`}
           >
+            <div ref={setMarksHeader} className="flex items-center gap-2 empty:hidden" />
             {zoom > 1 && (
               <TooltipAnchor
                 description={localize('com_ui_reset_zoom')}
@@ -340,7 +368,7 @@ export default function DialogImage({
 
           {/* Image container - centered */}
           <div
-            className={`transition-[margin] duration-300 ${isPromptOpen ? 'mr-80' : ''}`}
+            className={`transition-[margin] duration-300 ${isPromptOpen ? 'mr-80' : ''} ${marking.hasPanel ? 'sm:ml-80' : ''}`}
             onClick={(e) => e.stopPropagation()}
           >
             <div
@@ -372,9 +400,26 @@ export default function DialogImage({
                   }}
                   draggable={false}
                 />
+                <div ref={setMarksLayer} className="pointer-events-none absolute inset-0" />
               </div>
             </div>
           </div>
+
+          {fileId && (
+            <ImageMarks
+              fileId={fileId}
+              type={type}
+              version={currentVersion}
+              zoom={zoom}
+              imageRef={imageRef}
+              containerRef={containerRef}
+              layerSlot={marksLayer}
+              headerSlot={marksHeader}
+              resetZoom={resetZoom}
+              onChange={setMarking}
+              onClose={() => onOpenChange(false)}
+            />
+          )}
 
           {/* Side Panel */}
           <div

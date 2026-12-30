@@ -2,6 +2,7 @@
 import type { TTokenUsageEvent, TContextUsageEvent, TPendingSteer } from './runs';
 import type { FunctionToolCall, SummaryContentPart } from './assistants';
 import type { TAttachment, TPlugin } from 'src/schemas';
+import type { FileMark } from '../marks';
 import { StepTypes, ContentTypes, ToolCallTypes } from './runs';
 
 export namespace Agents {
@@ -249,6 +250,8 @@ export namespace Agents {
     parentMessageId?: string;
     conversationId?: string;
     text?: string;
+    /** Parts of a file marked on the turn, kept for a reconstructed requestMessage. */
+    marks?: FileMark[];
     /** Skill selections on the turn, carried so a HITL-resumed turn's reconstructed
      *  requestMessage keeps its skill pills (they aren't on the DB row the client refetches
      *  until reload). */

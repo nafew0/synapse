@@ -9,9 +9,10 @@ import {
 } from '@librechat/agents';
 import type { BaseMessage } from '@librechat/agents/langchain/messages';
 import type { MessageContentComplex } from '@librechat/agents';
-import type { Agent, TMessage } from 'librechat-data-provider';
+import type { Agent, FileMark, TMessage } from 'librechat-data-provider';
 import type { ServerRequest } from '~/types';
 import { logAxiosError, mergeQuotedText, formatQuotesAsMarkdown } from '~/utils';
+import { formatMarks, mergeMarkedText } from '~/files/marks/prompt';
 import { ATTACHMENT_ONLY_TEXT } from '~/files/context';
 import Tokenizer from '~/utils/tokenizer';
 
@@ -172,6 +173,37 @@ export function prependQuotes(
   }
 
   formattedMessage.content.unshift({ type: ContentTypes.TEXT, text: block });
+}
+
+/**
+ * Prepends the parts of a file the user marked (persisted on `message.marks`) to a formatted
+ * message's content. Applied to every user message that carries marks, current and historical,
+ * for the same reasons as `prependQuotes`; the stored `message.text` is left clean.
+ */
+export function prependMarks(
+  formattedMessage: FormattedMessageWithContent,
+  marks?: FileMark[] | null,
+): void {
+  if (marks == null || marks.length === 0) {
+    return;
+  }
+
+  if (typeof formattedMessage.content === 'string') {
+    formattedMessage.content = mergeMarkedText(formattedMessage.content, marks);
+    return;
+  }
+
+  if (!Array.isArray(formattedMessage.content)) {
+    return;
+  }
+
+  const textPart = formattedMessage.content.find((part) => part.type === ContentTypes.TEXT);
+  if (textPart != null && typeof textPart.text === 'string') {
+    textPart.text = mergeMarkedText(textPart.text, marks);
+    return;
+  }
+
+  formattedMessage.content.unshift({ type: ContentTypes.TEXT, text: formatMarks(marks) });
 }
 
 function estimateImageDataTokens(data: string, isClaude: boolean): number {

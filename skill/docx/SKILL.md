@@ -20,6 +20,53 @@ A `.docx` is a ZIP archive of XML files. Choose your approach by task:
 
 > Script paths below are relative to this skill's directory.
 
+## Marked edits
+
+When the request begins "The user marked these parts of", the user selected text in the preview
+and wrote a request for each selection. The paragraph number, what the paragraph reads and the
+selected text are already given.
+
+1. **Change only the marked paragraphs.** When a request cannot be met inside its mark (the same
+   date in another clause, say), do what the mark allows, leave the rest alone, and say in your
+   reply what else would need to change.
+2. **Do not outline the document first.** Read more only when a request depends on it, and then
+   only around the mark: `outline.py file.docx --paragraph 12 --context 2`. A mark's number is a
+   `--paragraph` number; it counts paragraphs in tables and empty ones, so it is not a P number of
+   the full outline.
+3. **For a change of wording, edit a working copy, check it against the file as it was, then put
+   it in place under the same name**, all in one call:
+   ```bash
+   cd /mnt/data && mkdir -p qa && \
+   python3 /mnt/data/skills/docx/scripts/replace.py contract.docx qa/contract.docx \
+     "within 30 days" "within 45 days" --paragraph 12 --expect 1 && \
+   python3 /mnt/data/skills/docx/scripts/replace.py qa/contract.docx qa/contract.docx \
+     "the Supplier" "the Vendor" --paragraph 7 --expect 1 && \
+   python3 /mnt/data/skills/docx/scripts/check.py qa/contract.docx --original contract.docx && \
+   mv qa/contract.docx contract.docx
+   ```
+   Give `replace.py` only the words that change, not the whole paragraph: the new text takes the
+   formatting of the place where the old text starts. A phrase cannot cross a tab or a line break.
+   Never drop `--paragraph` to make a phrase match.
+4. **For a change `replace.py` cannot make** (formatting, deleting or adding a paragraph), use the
+   unzip, edit, zip command in "Editing existing documents", and touch only that paragraph. Find
+   it by number, not by searching for its text, which may appear more than once:
+   ```python
+   import sys; sys.path.insert(0, "/mnt/data/skills/docx/scripts")
+   from lxml import etree
+   from paragraphs import body_paragraphs
+   path = "unpacked/word/document.xml"
+   tree = etree.parse(path)
+   paragraph = body_paragraphs(tree.getroot())[12 - 1]   # paragraph 12
+   # change `paragraph` here
+   tree.write(path, xml_declaration=True, encoding="UTF-8", standalone=True)
+   ```
+   Skip `merge_runs.py` for a marked edit: it rewrites the runs of every paragraph. A new
+   paragraph goes right beside the marked one, with a copy of its `w:pPr`. To format only the
+   selected words, split their run and keep its `w:rPr` on each piece.
+5. **Several marks: work from the last one back to the first.** Every number is for the file as it
+   was when marked, so adding or deleting a paragraph moves the ones after it.
+6. **Reply with one line per numbered request**: what you changed, or why you could not.
+
 ## Creating with docx-js — gotchas
 
 Write the build script to `/mnt/data/qa/build.js.txt` and run it in the same call: `mkdir -p /mnt/data/qa && cat > /mnt/data/qa/build.js.txt <<'EOF' … EOF` then `node /mnt/data/qa/build.js.txt`. `qa/` is never shown to the user and survives between calls, so if the run fails, fix that file on the next call and run it again. Keep the `.txt` ending: the sandbox deletes every `.js`, `.mjs` and `.cjs` file when a call ends, even in `qa/`, and `node` runs a `.txt` file as a normal script. A script in `/tmp` is gone by then too.

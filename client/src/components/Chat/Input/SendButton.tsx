@@ -9,7 +9,7 @@ import { useLocalize } from '~/hooks';
 type SendButtonProps = {
   disabled: boolean;
   control: Control<{ text: string }>;
-  /** Number of attached files; attachments allow sending without text */
+  /** Number of attached files and file comments; either allows sending without text */
   fileCount?: number;
   /** Set while the mic records: the button stops the recording and sends it once transcribed */
   onVoiceSend?: () => void;

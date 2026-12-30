@@ -47,6 +47,7 @@ const {
   ocrRequestKey,
   processAudioFile,
   sendUploadSuccess,
+  toVersionFile,
   getStorageSource,
   getStorageMetadata,
   shouldEscalateToOcr,
@@ -58,6 +59,7 @@ const {
   convertImage,
   resizeAndConvert,
   resizeImageBuffer,
+  describeImageBuffer,
 } = require('~/server/services/Files/images');
 const { addResourceFileId, deleteResourceFileId } = require('~/server/controllers/assistants/v2');
 const { getOpenAIClient } = require('~/server/controllers/assistants/helpers');
@@ -188,7 +190,28 @@ const getDeleteMethod = ({ source, deletionMethods }) => {
   return deleteFile;
 };
 
-const createDeleteFileWithSecondaryStorage = ({ source, deleteFile, deletionMethods }) => {
+/** Deletes the bytes of a file's earlier versions, which are separate objects in storage. */
+const deleteVersionBytes = async ({ req, file, versions, deletionMethods }) => {
+  await Promise.all(
+    versions.map(async (version) => {
+      try {
+        const deleteFile = getDeleteMethod({ source: version.source, deletionMethods });
+        await deleteFile(req, toVersionFile(file, version));
+      } catch (err) {
+        if (!isMissingStorageError(err)) {
+          throw err;
+        }
+      }
+    }),
+  );
+};
+
+const createDeleteFileWithSecondaryStorage = ({
+  source,
+  versions = [],
+  deleteFile,
+  deletionMethods,
+}) => {
   return async (req, file, openai) => {
     const secondaryDeleteMethods = [];
     if (file.embedded === true && source !== FileSources.vectordb) {
@@ -211,9 +234,10 @@ const createDeleteFileWithSecondaryStorage = ({ source, deleteFile, deletionMeth
       logger.warn('Primary file storage was already missing during delete', err);
     }
 
-    await Promise.all(
-      secondaryDeleteMethods.map((secondaryDeleteFile) => secondaryDeleteFile(req, file)),
-    );
+    await Promise.all([
+      deleteVersionBytes({ req, file, versions, deletionMethods }),
+      ...secondaryDeleteMethods.map((secondaryDeleteFile) => secondaryDeleteFile(req, file)),
+    ]);
   };
 };
 
@@ -267,6 +291,15 @@ const processDeleteRequest = async ({ req, files }) => {
   }
 
   const agentFiles = [];
+  /* Only files the sandbox delivered have versions, and default queries leave them out. */
+  const generatedFileIds = files
+    .filter((file) => file.context === FileContext.execute_code)
+    .map((file) => file.file_id);
+  const versionRecords =
+    generatedFileIds.length > 0 ? await db.getFileVersions(generatedFileIds) : [];
+  const versionsByFileId = new Map(
+    versionRecords.map(({ file_id, versions }) => [file_id, versions]),
+  );
 
   for (const file of files) {
     const source = getStorageSource(file);
@@ -306,7 +339,12 @@ const processDeleteRequest = async ({ req, files }) => {
     enqueueDeleteOperation({
       req,
       file,
-      deleteFile: createDeleteFileWithSecondaryStorage({ source, deleteFile, deletionMethods }),
+      deleteFile: createDeleteFileWithSecondaryStorage({
+        source,
+        deleteFile,
+        deletionMethods,
+        versions: versionsByFileId.get(file.file_id),
+      }),
       promises,
       resolvedFileIds,
       failedFileIds,
@@ -2083,9 +2121,17 @@ function base64ToBuffer(base64String) {
   }
 }
 
+/**
+ * Stores a base64 data URL as a picture file of the request's user.
+ * @param {string} url
+ * @param {Object} params
+ * @param {ServerRequest} params.req
+ * @param {boolean} [params.keepSize] - Store the bytes as they are, with no resizing.
+ * @param {Partial<MongoFile>} [params.fields] - More fields for the file record.
+ */
 async function saveBase64Image(
   url,
-  { req, file_id: _file_id, filename: _filename, endpoint, context, resolution },
+  { req, file_id: _file_id, filename: _filename, endpoint, context, resolution, keepSize, fields },
 ) {
   const appConfig = req.config;
   const effectiveResolution = resolution ?? appConfig.fileConfig?.imageGeneration ?? 'high';
@@ -2101,7 +2147,9 @@ async function saveBase64Image(
     }
   }
 
-  const image = await resizeImageBuffer(inputBuffer, effectiveResolution, endpoint);
+  const image = keepSize
+    ? await describeImageBuffer(inputBuffer)
+    : await resizeImageBuffer(inputBuffer, effectiveResolution, endpoint);
   const source = getFileStrategy(appConfig, { isImage: true });
   const { saveBuffer } = getStrategyFunctions(source);
   const filepath = await saveBuffer({
@@ -2113,6 +2161,7 @@ async function saveBase64Image(
   const storageMetadata = getStorageMetadata({ filepath, source });
   return await db.createFile(
     {
+      ...fields,
       type,
       source,
       context,

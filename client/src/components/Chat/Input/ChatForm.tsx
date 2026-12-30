@@ -2,7 +2,12 @@ import { memo, useRef, useMemo, useEffect, useState, useCallback } from 'react';
 import { useWatch } from 'react-hook-form';
 import { TextareaAutosize } from '@librechat/client';
 import { useRecoilState, useRecoilValue, useRecoilCallback } from 'recoil';
-import { Constants, isAssistantsEndpoint, isAgentsEndpoint } from 'librechat-data-provider';
+import {
+  Constants,
+  hasMarkNotes,
+  isAgentsEndpoint,
+  isAssistantsEndpoint,
+} from 'librechat-data-provider';
 import type { TChatProject, TMessage, TConversation } from 'librechat-data-provider';
 import type { ExtendedFile, FileSetter, ConvoGenerator } from '~/common';
 import type { QueuedMessageContext } from '~/hooks/Chat/useSteering';
@@ -26,6 +31,7 @@ import {
 import { cn, getModelSpec, hasIncompleteFiles, removeFocusRings } from '~/utils';
 import { useGetStartupConfig, useGetUserQuery } from '~/data-provider';
 import PendingManualSkillsChips from './PendingManualSkillsChips';
+import { BrowserTaskButton } from '~/components/BrowserExtension';
 import useAskAnswerMode from '~/hooks/Input/useAskAnswerMode';
 import AskUserQuestionPopover from './AskUserQuestionPopover';
 import InterruptSteerButton from './InterruptSteerButton';
@@ -36,10 +42,12 @@ import PendingSteerChips from './PendingSteerChips';
 import PendingQuoteChips from './PendingQuoteChips';
 import AttachFileChat from './Files/AttachFileChat';
 import useSteering from '~/hooks/Chat/useSteering';
+import PendingMarkChips from './PendingMarkChips';
 import FileFormChat from './Files/FileFormChat';
 import InFlightSteers from './InFlightSteers';
 import TextareaHeader from './TextareaHeader';
 import PromptsCommand from './PromptsCommand';
+import { canSendMarks } from '~/utils/marks';
 import SkillsCommand from './SkillsCommand';
 import AudioRecorder from './AudioRecorder';
 import CollapseChat from './CollapseChat';
@@ -51,7 +59,6 @@ import StopButton from './StopButton';
 import SendButton from './SendButton';
 import EditBadges from './EditBadges';
 import BadgeRow from './BadgeRow';
-import { BrowserTaskButton } from '~/components/BrowserExtension';
 import Mention from './Mention';
 import store from '~/store';
 
@@ -143,6 +150,11 @@ const ChatForm = memo(function ChatForm({
    */
   const quotesEnabled = useMemo(() => !isAssistantsEndpoint(endpoint), [endpoint]);
 
+  const marksEnabled =
+    startupConfig?.interface?.fileMarks === true &&
+    (isAgentsEndpoint(endpoint) || modelSpec?.imageMarks === true);
+  const pendingMarks = useRecoilValue(store.pendingMarksByConvoId(conversationId));
+
   const isRTL = useMemo(
     () => (chatDirection != null ? chatDirection?.toLowerCase() === 'rtl' : false),
     [chatDirection],
@@ -203,14 +215,15 @@ const ChatForm = memo(function ChatForm({
   const { submitMessage, submitPrompt } = useSubmitMessage();
 
   /** Queued/steered sends carry their FULL submission context: explicit
-   *  (possibly empty) overrides stop `ask` from vacuuming quotes or skill
-   *  picks the user has staged in the composer for their NEXT message. */
+   *  (possibly empty) overrides stop `ask` from vacuuming quotes, skill picks
+   *  or file comments the user has staged for their NEXT message. */
   const sendNow = useCallback(
     (text: string, overrideFiles?: TMessage['files'], context?: QueuedMessageContext) =>
       submitMessage({
         text,
         overrideFiles,
         overrideQuotes: context?.quotes ?? [],
+        overrideMarks: [],
         overrideManualSkills: context?.manualSkills ?? [],
         overrideClientRequestId: context?.clientRequestId,
         overrideRecoverySteerId: context?.recoverySteerId,
@@ -317,6 +330,7 @@ const ChatForm = memo(function ChatForm({
     ({ snapshot }) =>
       (convoId: string) =>
         snapshot.getLoadable(store.pendingQuotesByConvoId(convoId)).getValue().length > 0 ||
+        snapshot.getLoadable(store.pendingMarksByConvoId(convoId)).getValue().length > 0 ||
         snapshot.getLoadable(store.pendingManualSkillsByConvoId(convoId)).getValue().length > 0,
     [],
   );
@@ -409,11 +423,15 @@ const ChatForm = memo(function ChatForm({
 
   useQueryParams({ textAreaRef });
 
-  /** Attachments stand in for text only on the normal send path. Answer mode
+  /** Attachments and file comments stand in for text only on the normal send path. Answer mode
    *  hands the composer text straight to the paused run, which answers with
    *  values and cannot consume files, so an empty draft must stay unsubmittable
    *  there rather than enabling a button whose submit is silently dropped. */
-  const submittableFileCount = answerMode.active ? 0 : files.size;
+  const areMarksSendable =
+    hasMarkNotes(pendingMarks) &&
+    canSendMarks(pendingMarks, { endpoint, startupConfig, specName: conversation?.spec });
+  const sendableMarkCount = areMarksSendable ? pendingMarks.length : 0;
+  const submittableFileCount = answerMode.active ? 0 : files.size + sendableMarkCount;
 
   const { ref, ...registerProps } = methods.register('text', {
     required: submittableFileCount === 0,
@@ -573,6 +591,7 @@ const ChatForm = memo(function ChatForm({
               <TextareaHeader addedConvo={addedConvo} setAddedConvo={setAddedConvo} />
               <PendingManualSkillsChips conversationId={conversationId} />
               {quotesEnabled && <PendingQuoteChips conversationId={conversationId} />}
+              {marksEnabled && <PendingMarkChips conversationId={conversationId} />}
               {steering.enabled && (
                 <PendingSteerChips
                   conversationId={conversationId}

@@ -1,4 +1,4 @@
-import type { TFeedbackRating, TFeedbackTag } from 'librechat-data-provider';
+import type { TFeedbackRating, TFeedbackTag, FileMark } from 'librechat-data-provider';
 import type { Document } from 'mongoose';
 
 // @ts-ignore
@@ -70,6 +70,8 @@ export interface IMessage extends Document {
   alwaysAppliedSkills?: string[];
   /** Verbatim excerpts the user quoted to reference on this turn. UI-only metadata for `MessageQuotes`. */
   quotes?: string[];
+  /** Parts of a file the user marked in its preview, each with their comment on it. */
+  marks?: FileMark[];
   expiredAt?: Date | null;
   createdAt?: Date;
   updatedAt?: Date;

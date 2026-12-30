@@ -2678,6 +2678,47 @@ describe('AgentClient - titleConvo', () => {
       expect(handoffAgent.additional_instructions).not.toContain('Primary private context');
     });
 
+    it('sends a marked picture and its guide with the marks, and keeps them off the message', async () => {
+      const sharp = require('sharp');
+      const background = '#88aa55';
+      const mark = {
+        kind: 'area',
+        file_id: 'picture',
+        page: 1,
+        rect: [0.2, 0.2, 0.4, 0.4],
+        note: 'Make it blue',
+        target: { image: { width: 64, height: 48 } },
+      };
+      mockReq.fileMarks = [mark];
+      mockReq.markedPicture = {
+        file: { file_id: 'picture' },
+        bytes: await sharp({ create: { width: 64, height: 48, channels: 3, background } })
+          .png()
+          .toBuffer(),
+      };
+      const message = {
+        messageId: 'msg-1',
+        parentMessageId: null,
+        sender: 'User',
+        text: '',
+        isCreatedByUser: true,
+        marks: [mark],
+      };
+
+      const { prompt } = await client.buildMessages([message], 'msg-1', {});
+
+      const picture = {
+        type: 'image_url',
+        image_url: { url: expect.stringMatching(/^data:image\/png;base64,/), detail: 'auto' },
+      };
+      expect(prompt[0].content).toEqual([
+        { type: 'text', text: expect.stringContaining('→ "Make it blue"') },
+        picture,
+        picture,
+      ]);
+      expect(message).not.toHaveProperty('image_urls');
+    });
+
     it('places current request file context on the latest user message', async () => {
       const currentFile = makeTextFile('current-file', 'current.txt', 'Current turn file body');
       const previousFileContext =

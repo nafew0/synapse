@@ -9,6 +9,7 @@ import type { SearchResultData } from './types/web';
 import type { TFile } from './types/files';
 import { TFeedback, feedbackSchema } from './feedback';
 import { Tools } from './types/assistants';
+import { fileMarkSchema } from './marks';
 
 export const isUUID = z.string().uuid();
 
@@ -866,6 +867,11 @@ export const tMessageSchema = z.object({
    * request time and counted in the user message token count.
    */
   quotes: z.array(z.string()).optional(),
+  /**
+   * Parts of a file the user marked in its preview, each with their comment. Merged into the
+   * user message text sent to the model at request time, like `quotes`.
+   */
+  marks: z.array(fileMarkSchema).optional(),
 });
 
 /**

@@ -82,6 +82,7 @@ jest.mock('@librechat/api', () => {
     }),
     getStorageMetadata: jest.fn(() => ({})),
     getStorageSource: (...args) => real().getStorageSource(...args),
+    toVersionFile: (...args) => real().toVersionFile(...args),
     getRetentionExpiry,
     getAgentFileRetentionExpiry: jest.fn(({ req, messageAttachment, toolResource }) => {
       const interfaceConfig = req?.config?.interfaceConfig;
@@ -115,6 +116,8 @@ jest.mock('~/server/controllers/assistants/helpers', () => ({
   getOpenAIClient: jest.fn(),
 }));
 
+jest.mock('~/server/services/serviceMeter', () => ({ createServiceMeter: jest.fn() }));
+
 jest.mock('~/server/services/Tools/credentials', () => ({
   loadAuthValues: jest.fn(),
 }));
@@ -126,6 +129,7 @@ jest.mock('~/models', () => ({
   findFileById: jest.fn(),
   getConvo: jest.fn(),
   getExpiredFiles: jest.fn(),
+  getFileVersions: jest.fn().mockResolvedValue([]),
   getFiles: jest.fn().mockResolvedValue([]),
   getAgent: jest.fn().mockResolvedValue(null),
   getAgents: jest.fn().mockResolvedValue([]),
@@ -2078,6 +2082,58 @@ describe('processDeleteRequest', () => {
 
     expect(deleteFile).not.toHaveBeenCalled();
     expect(result).toEqual({ deletedFileIds: ['text-file'], failedFileIds: [] });
+  });
+
+  describe('files with earlier versions', () => {
+    const file = {
+      file_id: 'plan',
+      user: 'user-123',
+      tenantId: 'tenant-a',
+      context: FileContext.execute_code,
+      source: FileSources.local,
+      filepath: '/uploads/user-123/plan__plan.xlsx',
+    };
+    const versions = [1, 2].map((version) => ({
+      version,
+      source: FileSources.local,
+      filepath: `/uploads/user-123/plan__v${version}__plan.xlsx`,
+      storageUserId: 'user-123',
+      storageTenantId: 'tenant-a',
+    }));
+
+    beforeEach(() => {
+      db.getFileVersions.mockResolvedValueOnce([{ file_id: 'plan', versions }]);
+      db.deleteFiles.mockResolvedValue({ deletedCount: 1 });
+    });
+
+    it('deletes the stored bytes of every version with the file', async () => {
+      const deleteFile = jest.fn().mockResolvedValue(undefined);
+      getStrategyFunctions.mockReturnValue({ deleteFile });
+
+      const result = await processDeleteRequest({ req: deleteReq, files: [file] });
+
+      expect(db.getFileVersions).toHaveBeenCalledWith(['plan']);
+      expect(deleteFile.mock.calls.map(([, { filepath }]) => filepath)).toEqual([
+        file.filepath,
+        versions[0].filepath,
+        versions[1].filepath,
+      ]);
+      expect(result).toEqual({ deletedFileIds: ['plan'], failedFileIds: [] });
+    });
+
+    it('keeps the record for another try when the bytes of a version cannot be deleted', async () => {
+      const deleteFile = jest.fn(async (_req, { filepath }) => {
+        if (filepath === versions[1].filepath) {
+          throw new Error('storage is down');
+        }
+      });
+      getStrategyFunctions.mockReturnValue({ deleteFile });
+
+      const result = await processDeleteRequest({ req: deleteReq, files: [file] });
+
+      expect(db.deleteFiles).not.toHaveBeenCalled();
+      expect(result).toEqual({ deletedFileIds: [], failedFileIds: ['plan'] });
+    });
   });
 
   it('removes metadata when backing storage is already missing', async () => {

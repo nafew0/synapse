@@ -1,6 +1,6 @@
 import { EToolResources, FileContext } from 'librechat-data-provider';
 import type { FilterQuery, SortOrder, Model } from 'mongoose';
-import type { IMongoFile } from '~/types/file';
+import type { IFileVersion, IMongoFile } from '~/types/file';
 import { tenantSafeBulkWrite } from '~/utils/tenantBulkWrite';
 import logger from '../config/winston';
 
@@ -26,6 +26,9 @@ function withOwnerScope<T extends FilterQuery<IMongoFile>>(
   }
   return scopedFilter;
 }
+
+/** A file's earlier versions, oldest first. */
+export type FileVersionsRecord = { file_id: string; versions: IFileVersion[] };
 
 /** Factory function that takes mongoose instance and returns the file methods */
 /** Largest `qa/` working file restored to the sandbox on a later request. */
@@ -64,6 +67,12 @@ export function createFileMethods(mongoose: typeof import('mongoose')): {
     data: Partial<IMongoFile> & { file_id: string },
     extraFilter?: FilterQuery<IMongoFile>,
   ) => Promise<IMongoFile | null>;
+  getFileVersions: (fileIds: string[]) => Promise<FileVersionsRecord[]>;
+  pushFileVersion: (
+    file_id: string,
+    version: IFileVersion,
+    keep: number,
+  ) => Promise<{ dropped: IFileVersion[] } | null>;
   updateFileUsage: (data: {
     file_id: string;
     inc?: number;
@@ -439,6 +448,46 @@ export function createFileMethods(mongoose: typeof import('mongoose')): {
     }).lean<IMongoFile>();
   }
 
+  /** Reads the earlier versions of the given files; files that have none are left out. */
+  async function getFileVersions(fileIds: string[]): Promise<FileVersionsRecord[]> {
+    if (fileIds.length === 0) {
+      return [];
+    }
+    const File = mongoose.models.File as Model<IMongoFile>;
+    return File.find({ file_id: { $in: fileIds }, 'versions.0': { $exists: true } })
+      .select({ _id: 0, file_id: 1, versions: 1 })
+      .lean<FileVersionsRecord[]>();
+  }
+
+  /**
+   * Adds an earlier version to a file and keeps the newest `keep`.
+   *
+   * `timestamps: false`: archiving is not a content write, and the background harvest's stale
+   * guard can fall back to `updatedAt`.
+   *
+   * @returns The entries that fell off the end, whose stored bytes the caller deletes, or `null`
+   *   when the file is gone or already has an entry with this number.
+   */
+  async function pushFileVersion(
+    file_id: string,
+    version: IFileVersion,
+    keep: number,
+  ): Promise<{ dropped: IFileVersion[] } | null> {
+    const File = mongoose.models.File as Model<IMongoFile>;
+    const previous = await File.findOneAndUpdate(
+      { file_id, 'versions.version': { $ne: version.version } },
+      { $push: { versions: { $each: [version], $slice: -keep } } },
+      { new: false, timestamps: false },
+    )
+      .select({ _id: 0, file_id: 1, versions: 1 })
+      .lean<Partial<FileVersionsRecord>>();
+    if (!previous) {
+      return null;
+    }
+    const versions = previous.versions ?? [];
+    return { dropped: versions.slice(0, Math.max(0, versions.length + 1 - keep)) };
+  }
+
   /**
    * Increments the usage of a file identified by file_id.
    * @param data - The data to update, must contain file_id and the increment value for usage
@@ -710,6 +759,8 @@ export function createFileMethods(mongoose: typeof import('mongoose')): {
     claimCodeFile,
     createFile,
     updateFile,
+    getFileVersions,
+    pushFileVersion,
     updateFileUsage,
     deleteFile,
     deleteFiles,

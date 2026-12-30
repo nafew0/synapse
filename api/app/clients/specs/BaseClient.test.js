@@ -2062,6 +2062,24 @@ describe('BaseClient', () => {
       expect(userSave[0].quotes).toEqual(['first excerpt', 'second excerpt']);
     });
 
+    test('saves only the marks the server checked, never the raw ones', async () => {
+      const mark = { kind: 'cells', file_id: 'f1', sheet: 'Sheet1', range: 'B2', note: 'Bold' };
+      const userSave = async (req) => {
+        TestClient.options.req = req;
+        const saveSpy = jest.spyOn(TestClient, 'saveMessageToDatabase');
+        saveSpy.mockClear();
+        await TestClient.sendMessage('typed text', {});
+        return saveSpy.mock.calls.find((call) => call[0].isCreatedByUser)[0];
+      };
+
+      const checked = await userSave({ body: { marks: ['raw'] }, fileMarks: [mark] });
+      expect(checked.marks).toEqual([mark]);
+      expect(checked.text).toBe('typed text');
+
+      const unchecked = await userSave({ body: { marks: [mark] } });
+      expect(unchecked.marks).toBeUndefined();
+    });
+
     test('leaves the message untouched when no quotes are provided', async () => {
       TestClient.options.req = { body: {} };
       TestClient.saveMessageToDatabase = jest.fn().mockResolvedValue({ message: {} });

@@ -7,6 +7,7 @@ import {
   Constants,
   QueryKeys,
   ContentTypes,
+  hasMarkNotes,
   EModelEndpoint,
   getEndpointField,
   isAgentsEndpoint,
@@ -16,6 +17,7 @@ import {
   getDefaultParamsEndpoint,
 } from 'librechat-data-provider';
 import type {
+  FileMark,
   TMessage,
   TSubmission,
   TConversation,
@@ -40,6 +42,7 @@ import useGetSender from '~/hooks/Conversations/useGetSender';
 import store, { useGetEphemeralAgent } from '~/store';
 import { startupConfigKey } from '~/data-provider';
 import useUserKey from '~/hooks/Input/useUserKey';
+import { canSendMarks } from '~/utils/marks';
 import { useAuthContext } from '~/hooks';
 
 /** A revalidating cache younger than this is locally authoritative (the run
@@ -265,6 +268,34 @@ export default function useChatFunctions({
     [],
   );
 
+  /**
+   * The waiting comments on parts of a file this submit may carry. Only an agent, or for areas of
+   * a picture an image model, can act on them; otherwise they stay waiting.
+   */
+  const getPendingMarks = useRecoilCallback(
+    ({ snapshot }) =>
+      (convoId: string): FileMark[] => {
+        const startupConfig = queryClient.getQueryData<TStartupConfig>(startupConfigKey(true));
+        if (startupConfig?.interface?.fileMarks !== true) {
+          return [];
+        }
+        const marks = snapshot.getLoadable(store.pendingMarksByConvoId(convoId)).getValue();
+        const isSendable = canSendMarks(marks, {
+          startupConfig,
+          endpoint: immutableConversation?.endpoint,
+          specName: immutableConversation?.spec,
+        });
+        return isSendable ? marks : [];
+      },
+    [queryClient, immutableConversation?.endpoint, immutableConversation?.spec],
+  );
+  const clearPendingMarks = useRecoilCallback(
+    ({ reset }) =>
+      (convoId: string) =>
+        reset(store.pendingMarksByConvoId(convoId)),
+    [],
+  );
+
   const ask: TAskFunction = (
     {
       text,
@@ -285,6 +316,7 @@ export default function useChatFunctions({
       targetResponseMessageId,
       overrideManualSkills,
       overrideQuotes,
+      overrideMarks,
       addedConvo,
       overrideClientRequestId,
       overrideRecoverySteerId,
@@ -298,13 +330,19 @@ export default function useChatFunctions({
      * to an agent that asked for a document upload. Replayed turns (regenerate,
      * or save-and-submit carrying `overrideFiles`) reuse stored attachments that
      * aren't in the compose `files` map, so count those too and never re-block a
-     * regenerate of an already-validated file-only turn.
+     * regenerate of an already-validated file-only turn. Comments on parts of
+     * a file say what to do, so they too are enough without text.
      */
     const replayFileCount = overrideFiles?.length ?? 0;
-    if (
-      !!isSubmitting ||
-      (!isRegenerate && !isSubmittableMessage(text, (files?.size ?? 0) + replayFileCount))
-    ) {
+    const composerId = conversationId ?? immutableConversation?.conversationId;
+    const pendingMarks =
+      overrideMarks != null || isRegenerate || isContinued || isEdited
+        ? []
+        : getPendingMarks(composerId ?? Constants.NEW_CONVO);
+    const marks = overrideMarks ?? pendingMarks;
+    const attachmentCount =
+      (files?.size ?? 0) + replayFileCount + (hasMarkNotes(marks) ? marks.length : 0);
+    if (!!isSubmitting || (!isRegenerate && !isSubmittableMessage(text, attachmentCount))) {
       return false;
     }
 
@@ -406,6 +444,9 @@ export default function useChatFunctions({
       } else if (!isRegenerate && !isContinued && !isEdited) {
         quotes = drainPendingQuotes(conversationId ?? Constants.NEW_CONVO);
       }
+    }
+    if (pendingMarks.length > 0) {
+      clearPendingMarks(composerId ?? Constants.NEW_CONVO);
     }
     const isEditOrContinue = isEdited || isContinued;
 
@@ -536,6 +577,8 @@ export default function useChatFunctions({
        * also merges these into the model-facing user text at request time.
        */
       quotes: quotes.length > 0 ? quotes : undefined,
+      /** Comments on parts of a file; the server checks them and echoes them back labelled. */
+      marks: marks.length > 0 ? marks : undefined,
     };
 
     const submissionFiles = overrideFiles ?? targetParentMessage?.files;
@@ -743,6 +786,7 @@ export default function useChatFunctions({
           /** Carry the original user message's quoted excerpts forward so the
            *  regenerated response is sent the same referenced context. */
           overrideQuotes: parentMessage.quotes,
+          overrideMarks: parentMessage.marks,
         },
       );
     } else {

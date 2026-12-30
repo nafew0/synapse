@@ -1,0 +1,38 @@
+{
+  "repeated.docx": [
+    {"number": 1, "text": "Agreement"},
+    {"number": 2, "text": ""},
+    {"number": 3, "text": "Signed"},
+    {"number": 4, "text": "Signed"},
+    {"number": 5, "text": ""},
+    {"number": 6, "text": "\u09b8\u09ae\u09af\u09bc\u09b8\u09c0\u09ae\u09be \u09e9\u09e6 \u09a6\u09bf\u09a8\u0964"},
+    {"number": 7, "text": "Signed"},
+    {"number": 8, "text": "caf\u00e9 open"}
+  ],
+  "tables.docx": [
+    {"number": 1, "text": "Before"},
+    {"number": 2, "text": "Item"},
+    {"number": 3, "text": "Cost"},
+    {"number": 4, "text": "Paper"},
+    {"number": 5, "text": "Inner"},
+    {"number": 6, "text": ""},
+    {"number": 7, "text": "Item"},
+    {"number": 8, "text": "Held"},
+    {"number": 9, "text": "in a control"},
+    {"number": 10, "text": "Wrapped"},
+    {"number": 11, "text": "After"}
+  ],
+  "fields.docx": [
+    {"number": 1, "text": "Page 7 of 9"},
+    {"number": 2, "text": "See the policy."},
+    {"number": 3, "text": "Pay in 45 days"},
+    {"number": 4, "text": ""},
+    {"number": 5, "text": "Name: Rahim Dhaka Co-op agreement"},
+    {"number": 6, "text": "\uf0fc done"}
+  ],
+  "boxes.docx": [
+    {"number": 1, "text": "Beside a box"},
+    {"number": 2, "text": "Area a=b"},
+    {"number": 3, "text": "Last"}
+  ]
+}

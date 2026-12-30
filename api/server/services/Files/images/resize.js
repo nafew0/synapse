@@ -113,4 +113,14 @@ async function resizeAndConvert({ inputBuffer, desiredFormat, width = 150 }) {
   };
 }
 
-module.exports = { resizeImageBuffer, resizeAndConvert };
+/**
+ * An image buffer as it is, in the shape `resizeImageBuffer` returns.
+ * @param {Buffer} buffer
+ * @returns {Promise<{ buffer: Buffer, bytes: number, width: number, height: number }>}
+ */
+async function describeImageBuffer(buffer) {
+  const { width, height } = await sharp(buffer).metadata();
+  return { buffer, bytes: buffer.length, width, height };
+}
+
+module.exports = { resizeImageBuffer, resizeAndConvert, describeImageBuffer };

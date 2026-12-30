@@ -14,6 +14,7 @@ const {
   sendFeedbackScore,
   traceIdForMessage,
   mergeQuotedTextForCount,
+  mergeMarkedText,
   CHILD_THREAD_READ_ONLY_ERROR,
   isSubagentThreadWriteBlocked,
 } = require('@librechat/api');
@@ -427,7 +428,7 @@ router.put('/:conversationId/:messageId', validateMessageReq, async (req, res) =
     const message = (
       await db.getMessages(
         { messageId, user: req.user.id },
-        'conversationId content tokenCount quotes isCreatedByUser',
+        'conversationId content tokenCount quotes marks isCreatedByUser',
       )
     )?.[0];
     if (!message || message.conversationId !== conversationId) {
@@ -439,15 +440,18 @@ router.put('/:conversationId/:messageId', validateMessageReq, async (req, res) =
     const { text, index, model } = req.body;
 
     if (index === undefined) {
-      /** A user turn's persisted `quotes` are re-prepended into the prompt on
+      /** A user turn's persisted `quotes` and `marks` are re-prepended into the prompt on
        *  every send, but this edit only changes `text`. Count the merged
        *  text+quotes so the stored `tokenCount` stays authoritative (matching the
        *  send path); a plain text-only count under-reports by the quote block. */
-      const textToCount = mergeQuotedTextForCount(
+      const quotedText = mergeQuotedTextForCount(
         text,
         message.quotes,
         message.isCreatedByUser === true,
       );
+      const textToCount = message.marks?.length
+        ? mergeMarkedText(quotedText, message.marks)
+        : quotedText;
       const tokenCount = await countTokens(textToCount, model);
       const result = await db.updateMessage(req?.user?.id, { messageId, text, tokenCount });
       return res.status(200).json(result);

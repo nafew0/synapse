@@ -259,3 +259,43 @@ export const useFilePreview = (
     },
   );
 };
+
+/** Versions of a delivered file, newest first, the current one included. */
+export const useFileVersionsQuery = (
+  file_id: string | undefined,
+  config?: UseQueryOptions<t.TFileVersionsResponse>,
+): QueryObserverResult<t.TFileVersionsResponse, unknown> => {
+  return useQuery<t.TFileVersionsResponse>(
+    [QueryKeys.fileVersions, file_id],
+    () => dataService.getFileVersions(file_id ?? ''),
+    {
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+      ...config,
+      enabled: !!file_id && (config?.enabled ?? true),
+    },
+  );
+};
+
+/**
+ * Preview of one version, rendered by the server on request. A version's bytes never change, so
+ * a rendered result is kept for the session.
+ */
+export const useFileVersionPreviewQuery = (
+  file_id: string | undefined,
+  version: number | undefined,
+  config?: UseQueryOptions<t.TFilePreview>,
+): QueryObserverResult<t.TFilePreview, unknown> => {
+  return useQuery<t.TFilePreview>(
+    [QueryKeys.fileVersionPreview, file_id, version],
+    () => dataService.getFileVersionPreview(file_id ?? '', version ?? 0),
+    {
+      retry: false,
+      staleTime: Infinity,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+      ...config,
+      enabled: !!file_id && version != null && (config?.enabled ?? true),
+    },
+  );
+};
