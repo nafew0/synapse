@@ -8,8 +8,10 @@
    workbook that has to be fixed anyway.
 2. LibreOffice starts once: it computes every formula, the results are written into the file, and
    the first pages are drawn into one image.
+   A workbook with no formulas, charts or pictures has nothing to compute or look at, so
+   LibreOffice is not started: Python checks that every value fits its cell instead.
 3. When only wording changed since the last passing check, the saved results are put back and
-   LibreOffice is not started. --render starts it anyway, to draw the page again.
+   LibreOffice is not started. --render starts it anyway, to draw the page.
 
 The last lines are a short report. Exit 0 when every gate passed, 2 when something needs fixing.
 Never deliver on 2.
@@ -20,6 +22,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -27,12 +30,16 @@ from PIL import Image
 
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
-from formulas import inspect, shorten  # noqa: E402
+from fit import base_font_size, fit_problems  # noqa: E402
+from formulas import formula_text, inspect, shorten  # noqa: E402
 from recalc import recalc  # noqa: E402
 from reuse import Results, snapshot  # noqa: E402
 
 MAX_PAGES = 4
 RECALC_TIMEOUT = 60
+DRAWN_PARTS = ("xl/charts/", "xl/media/", "xl/drawings/drawing")
+READ_IMAGE = "All checks passed. Read the image once; if it looks right, write your reply without another command."
+REPLY_NOW = "All checks passed and the file is ready. Write your reply now, without another command."
 
 
 def run(*args):
@@ -115,6 +122,22 @@ def check_structure(args):
     return False, ["structure: FAILED\n  " + ("\n  ".join(details) or structure.get("error") or (out or err)[-600:])]
 
 
+def needs_libreoffice(path, workbook):
+    """Whether there is a formula to compute, or a chart or picture only a drawn page can show."""
+    with zipfile.ZipFile(path) as archive:
+        if any(name.startswith(DRAWN_PARTS) for name in archive.namelist()):
+            return True
+    return any(cell.data_type == "f" or formula_text(cell.value)
+               for ws in workbook.worksheets for row in ws.iter_rows() for cell in row)
+
+
+def fit_notes(workbook):
+    """Values that would print as #### or be cut off, measured without drawing the page."""
+    size = base_font_size(workbook)
+    found = [f"{ws.title}!{cell} {problem}" for ws in workbook.worksheets for cell, problem in fit_problems(ws, ws, size).items()]
+    return ["does not fit its cell:\n  " + "\n  ".join(shorten(found))] if found else []
+
+
 def compute(args, image_path):
     """LibreOffice's one start: (passed, recalc line, render line)."""
     with tempfile.TemporaryDirectory() as work:
@@ -141,6 +164,15 @@ def check(args):
     qa = Path("/mnt/data/qa") if Path("/mnt/data").exists() else args.workbook.resolve().parent / "qa"
     qa.mkdir(parents=True, exist_ok=True)
     results = Results(qa, args.workbook.stem)
+    if not args.render and not needs_libreoffice(args.workbook, workbook):
+        results.forget()
+        calculations_ok, lines = check_calculations(args)
+        # With --original, the structure gate has already measured what fits.
+        notes = [] if args.original else fit_notes(workbook)
+        report.extend(["recalc: not needed, the workbook has no formulas", *lines, *structure, *notes])
+        report.append("render: not drawn, nothing to compute (add --render to see the page)")
+        return calculations_ok, [*report, *([REPLY_NOW] if calculations_ok and not notes else [])]
+
     now = snapshot(args.workbook, workbook)
     match = None if args.render else results.match(now)
 
@@ -163,6 +195,8 @@ def check(args):
     passed = calculations_ok and structure_ok
     if match != "same":
         results.save(now, args.workbook)
+    if passed:
+        report.append(REPLY_NOW if match == "same" else READ_IMAGE)
     return passed, report
 
 
@@ -174,7 +208,7 @@ def main(argv):
     parser.add_argument("--new-sheet", action="append", default=[], help="a tab you added, NAME or NAME:TEMPLATE")
     parser.add_argument("--formula", action="append", default=[], help="a cell that must hold a formula")
     parser.add_argument("--expect", action="append", default=[], help="Sheet!A1=value the cell must show")
-    parser.add_argument("--render", action="store_true", help="draw the page again even when only wording changed")
+    parser.add_argument("--render", action="store_true", help="draw the page even when nothing has to be computed")
     args = parser.parse_args(argv)
     for path in filter(None, (args.workbook, args.original)):
         if not path.is_file():

@@ -48,8 +48,9 @@ One call does everything, in this order:
 1. **Python checks, in a fraction of a second.** They read the formulas (a `--formula` cell that holds no formula, a missing sheet, text used as a number, a formula that includes itself, a function that cannot be calculated here, a simple total that differs from `--expect`) and, with `--original`, run the structure preservation gate with your `--allow` and `--new-sheet` flags. If something is wrong the check stops here and LibreOffice is not started.
 2. **LibreOffice, started once.** It computes every formula, only the computed values are written into your file, and the first printed pages are drawn into one image.
 3. **When only wording changed since the last run,** the saved results are put back and LibreOffice is not started. Add `--render` if you need to see the page again.
+4. **When the workbook has no formulas, charts or pictures,** LibreOffice is not started either. Python measures instead whether every value fits its cell, and lists any that print as `####` or are cut off: widen the column or wrap the text in a sheet you made, then check again.
 
-Exit 0 means every gate passed; 2 lists what failed. Read the report, then read the render image once. Lines under `look at` are not failures: check that each is what you meant. Fix every failure in one round, rerun the same line, and never deliver on exit 2. The sections below explain each gate; **do not run `recalc.py`, `verify_calculations.py` or `verify_structure.py` as well**, because each extra run starts LibreOffice again or repeats a check already done.
+Exit 0 means every gate passed; 2 lists what failed. Read the report, then read the render image once if one was drawn. Lines under `look at` are not failures: check that each is what you meant. Fix every failure in one round, rerun the same line, and never deliver on exit 2. The sections below explain each gate; **do not run `recalc.py`, `verify_calculations.py` or `verify_structure.py` as well**, because each extra run starts LibreOffice again or repeats a check already done.
 
 For a workbook you create, chain the build script and the check the same way, and let the script say where the total is instead of counting rows yourself:
 
@@ -59,6 +60,8 @@ python3 /mnt/data/skills/xlsx/scripts/check.py output.xlsx --formula "$(cat qa/t
 ```
 
 Here `build.py` ends with `Path("qa/total.txt").write_text(f"{ws.title}!E{total_row}")`. In notes and labels, name things by their heading ("the Total row"), never by a typed row number or column letter: it goes wrong as soon as a row is added.
+
+**When the check has passed, write the final reply and call no more tools.** The file is delivered by itself. A command that only confirms or announces something, such as `echo done` or `ls`, makes the user wait and changes nothing. Never write the reply and a tool call together: you would have to write the reply twice.
 
 Special cases live in reference files, read only when the task needs them: `references/charts.md` before adding or changing a chart, `references/finance.md` for a financial model or a statement built from a source document.
 
