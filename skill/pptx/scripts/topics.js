@@ -19,6 +19,7 @@ const TELLING = 'robot robotic ai dna drone guard brain chip astronaut plane sol
 /** Words people use for a subject, and the words the library files it under. */
 const SYNONYMS = {
   phishing: 'cyber security email', cybersecurity: 'cyber security', hacking: 'cyber security', password: 'login security', hacker: 'cyber security', firewall: 'cyber security network',
+  fibre: 'network connectivity', fiber: 'network connectivity', cable: 'network', optic: 'network', backbone: 'network', connectivity: 'network online', connection: 'network online', noc: 'network monitoring operations',
   internet: 'network online', broadband: 'network online', bandwidth: 'network monitoring', campus: 'university', wifi: 'internet network', datacentre: 'server data', datacenter: 'server data', cloud: 'server data',
   fishing: 'fish market water', fishermen: 'fish market water', fisherman: 'fish market water', fisher: 'fish market water', fishery: 'fish market water', villager: 'village rural', char: 'village rural', islander: 'village', entrepreneur: 'business growth market',
   paddy: 'rice harvest', cultivation: 'crop field planting', plantation: 'planting tree', cooperative: 'community market farmer', trader: 'market seller', middleman: 'market seller',
@@ -138,7 +139,7 @@ const roomy = (page) => (page.background ?? 'paper') === 'paper' && Array.isArra
 
 /**
  * The pages with their figures. A `figure` block becomes the drawing chosen for it, and a cover's
- * `figure` its artwork. Then up to a third of the content pages, those with little on them and the
+ * `figure` its artwork. Then up to half of the content pages, those with little on them and the
  * best match for their outline `subject`, get one too, never two in a row; so does every other
  * deck's cover. `pages` is [{ number, page, subject }]. Returns { pages, notes }.
  */
@@ -175,7 +176,7 @@ function illustrate(pages, deckTitle, seed, automatic = true) {
   if (!automatic) return { pages: settled, notes };
 
   const drawn = new Set(settled.flatMap((page, i) => (page.plain ? [i] : [])));
-  const most = Math.max(1, Math.round((pages.length - 1) / 3));
+  const most = Math.max(1, Math.ceil((pages.length - 1) / 2));
   const open = settled.flatMap((page, i) => {
     const [best] = pages[i].subject && roomy(page) ? rank(pages[i].subject, hint(page), state, COVER_UNASKED) : [];
     return best ? [{ i, total: best.total }] : [];

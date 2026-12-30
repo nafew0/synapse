@@ -124,9 +124,9 @@ function paintGround(scene, design, ground) {
   }
 }
 
-/** A panel down one side of a page, in the deck's main colour or, behind a drawing, in a pastel. */
-function paintPanel(scene, design, { at: [x, w], kind, room = 3.6 }, cover) {
-  const box = [x, 0, w, HEIGHT];
+/** A panel down one side of a page or, when `tall` is given, across its top: in the deck's main colour or, behind a drawing, in a pastel. */
+function paintPanel(scene, design, { at: [x, w], tall = HEIGHT, kind, room = 3.6 }, cover) {
+  const box = [x, 0, w, tall];
   if (kind === 'pale') {
     const { pale: tint, stage } = design.sets.light;
     const middle = [x + w / 2, HEIGHT / 2];
@@ -138,7 +138,7 @@ function paintPanel(scene, design, { at: [x, w], kind, room = 3.6 }, cover) {
   scene.fill(box, main, design.name === 'editorial' ? main : next, 65);
   if (design.name !== 'editorial') {
     scene.glow(x + w, 0, 4.6, shift(next, 0.09), 0.4, box);
-    scene.glow(x, HEIGHT, 4.4, night, 0.4, box);
+    scene.glow(x, tall, 4.4, night, 0.4, box);
   }
   if (room > 1.2) motif(scene, cover.split('-')[0], box, Math.min(3.5, w * 0.85, room), 'br', artPairs(design, true, main), 0.75);
 }
@@ -146,7 +146,7 @@ function paintPanel(scene, design, { at: [x, w], kind, room = 3.6 }, cover) {
 /** Area of a polygon in square inches. */
 const areaOf = (points) => Math.abs(points.reduce((total, [x, y], i) => { const [nx, ny] = points[(i + 1) % points.length]; return total + x * ny - nx * y; }, 0)) / 2;
 
-/** The picture for a page: { ground, panel: { at: [x, w], kind, room }, art: cover shapes, echo }. */
+/** The picture for a page: { ground, panel: { at: [x, w], tall, kind, room }, art: cover shapes, echo }. */
 function paint(design, cover, { ground, panel, art, echo }) {
   const scene = new Scene();
   paintGround(scene, design, ground);

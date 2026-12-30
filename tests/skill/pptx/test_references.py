@@ -208,3 +208,15 @@ def test_one_page_builds_without_the_references_slide(tmp_path):
     result, slides = build(tmp_path, [note('Soil [@soil]'), note('River [@river] and [@visit]')], only=2)
     assert result.returncode == 0, result.stderr
     assert len(slides) == 1 and '[1]' in words(slides[0])
+
+
+@pytest.mark.parametrize('design', ['blocks', 'glow', 'editorial', 'midnight'])
+def test_a_few_references_fill_the_slide_beside_a_panel(tmp_path, design):
+    result, slides = build(tmp_path, [note('Salt cuts yields [@soil]'), note('The river is saltier [@river; @visit]')], design=design)
+    assert result.returncode == 0, result.stderr
+    last = slides[-1]
+    title = next(shape for shape in last.shapes if shape.has_text_frame and shape.text_frame.text == 'References')
+    entries = [shape for shape in last.shapes if shape.has_text_frame and any(source['title'] in shape.text_frame.text for source in SOURCES)]
+    assert len(entries) == 3 and all(entry.left > title.left + title.width for entry in entries)
+    report = subprocess.run([sys.executable, str(SCRIPTS / 'check_layout.py'), str(tmp_path / 'deck.pptx')], capture_output=True, text=True).stdout
+    assert report.startswith('clean'), report

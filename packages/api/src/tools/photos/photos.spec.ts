@@ -59,6 +59,7 @@ describe('find_photos', () => {
   let busy = 0;
   let retryAfter = '';
   let judgeBusy = 0;
+  let refuseImages: 'none' | 'all' | 'large' = 'none';
   let imagesNow = 0;
   let mostAtOnce = 0;
   let picks: Array<number | string> = [];
@@ -94,6 +95,10 @@ describe('find_photos', () => {
         return json({ results: openverse });
       }
       if (url.pathname === '/image') {
+        const large = /large/.test(url.searchParams.get('url') ?? '');
+        if (refuseImages === 'all' || (refuseImages === 'large' && large)) {
+          return json({ error: 'unauthorized' }, 401);
+        }
         imagesNow += 1;
         mostAtOnce = Math.max(mostAtOnce, imagesNow);
         setTimeout(() => {
@@ -156,6 +161,7 @@ describe('find_photos', () => {
     busy = 0;
     retryAfter = '';
     judgeBusy = 0;
+    refuseImages = 'none';
     mostAtOnce = 0;
     picks = [];
   });
@@ -275,6 +281,25 @@ describe('find_photos', () => {
     expect(artifact).toBeUndefined();
     expect(saved).toHaveLength(0);
   });
+
+  it('says that downloads fail, not that no photo suits, when none can be fetched', async () => {
+    refuseImages = 'all';
+    const { text, artifact } = await run([{ subject: 'garment factory' }, { subject: 'port' }]);
+    expect(text).toContain('"garment factory": photos were found, but could not be downloaded');
+    expect(text).toContain('Photo downloads are failing on this server');
+    expect(text).toContain('tell the user');
+    expect(text).not.toContain('no suitable photo');
+    expect(chats).toHaveLength(0);
+    expect(artifact).toBeUndefined();
+  });
+
+  it('says so for one photo when only its full size cannot be fetched', async () => {
+    refuseImages = 'large';
+    openverse = [];
+    const { text } = await run([{ subject: 'garment factory' }]);
+    expect(text).toContain('"garment factory": photos were found, but could not be downloaded');
+    expect(text).not.toContain('Photo downloads are failing on this server');
+  }, 15000);
 
   it('gives two slides that want the same photo one each', async () => {
     await run([{ subject: 'rice one' }, { subject: 'rice two' }]);

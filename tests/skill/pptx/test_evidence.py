@@ -83,7 +83,9 @@ def test_a_figure_without_a_citation_needs_the_user_to_have_given_it(tmp_path):
 def test_a_worked_out_figure_shows_its_working(tmp_path):
     page = metrics(['60.3%', 'Did not visit weekly [@survey]'])
     assert build(tmp_path, page).returncode == 2
-    assert build(tmp_path, page, derived='60.3% = 100% - 39.7%').returncode == 2
+    assert build(tmp_path, page, derived='60.3% = 98.4% - 38.1%').returncode == 2
+    assert build(tmp_path, page, derived='60.3% = 100% - 39.7%').returncode == 0
+    assert build(tmp_path, page, derived='60.3 = 100 - 39.7').returncode == 0
     assert build(tmp_path, page, derived='60.3% = 1 - 39.7%').returncode == 0
 
 
@@ -130,3 +132,44 @@ def test_every_problem_is_listed_at_once(tmp_path):
     result = build(tmp_path, metrics(['7,777', 'Books [@survey]'], ['88%', 'Seats [@survey]']), notes='Short.')
     assert result.returncode == 2
     assert all(part in result.stderr for part in ('7,777', '88%', 'needs "notes"'))
+
+
+DATES = [['2009', 'The project began with 20 staff'], ['2019', 'A trust took over the work'], ['Backbone', 'Two fibre cores leased from the grid company']]
+
+
+def test_a_timeline_among_dates_takes_only_points_in_time(tmp_path):
+    result = build(tmp_path, {'flow': [{'type': 'timeline', 'items': DATES}]}, references=())
+    assert result.returncode == 2 and '"Backbone" is not a date' in result.stderr and '"2009"' not in result.stderr
+
+
+@pytest.mark.parametrize('label', ['Today', 'Phase two', 'March', 'Next year', 'বর্তমান', 'জুন ২০২৬', 'আগামী বছর'])
+def test_a_time_in_words_stands_on_a_timeline(tmp_path, label):
+    result = build(tmp_path, {'flow': [{'type': 'timeline', 'items': [*DATES[:2], [label, 'Every college is connected']]}]}, references=())
+    assert result.returncode == 0, result.stderr
+
+
+def test_named_stages_need_no_dates(tmp_path):
+    stages = [['Plan', 'Agree the questions with staff'], ['Build', 'Lay the cable in ten districts'], ['Handover', 'Train the campus teams']]
+    result = build(tmp_path, {'flow': [{'type': 'timeline', 'items': stages}]}, references=())
+    assert result.returncode == 0, result.stderr
+
+
+def check_sources(count, pages=3, reason=None, url='https://example.org/{}'):
+    references = [{'id': f's{i}', 'title': f'Report {i}', **({'url': url.format(i)} if url else {}), 'quotes': ['The network links every public university.']} for i in range(count)]
+    content = [{'number': i + 2, 'page': {'notes': NOTES, 'flow': [{'type': 'list', 'items': ['One point here', 'Another point']}]}} for i in range(pages)]
+    script = ("const {checkContent}=require('./evidence');const [pages,refs,fewSources]=JSON.parse(process.argv[1]);"
+              "try{checkContent([{number:1,page:{cover:{}}},...pages],refs,{fewSources});console.log('')}catch(e){console.log(e.message)}")
+    done = subprocess.run(['node', '-e', script, json.dumps([content, references, reason])], cwd=SCRIPTS, capture_output=True, text=True, check=True)
+    return done.stdout.strip()
+
+
+def test_a_researched_deck_needs_more_than_a_couple_of_pages():
+    assert 'rests on 2 web pages' in check_sources(2) and 'rests on 1 web page.' in check_sources(1)
+    assert not check_sources(4)
+
+
+def test_few_sources_are_fine_for_a_short_deck_the_users_files_or_a_stated_reason():
+    assert not check_sources(2, pages=2)
+    assert not check_sources(1, url=None)
+    assert not check_sources(2, reason='The user asked for these two pages only')
+    assert check_sources(2, reason='yes')
