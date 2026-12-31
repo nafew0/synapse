@@ -28,6 +28,8 @@ export type RequestBody = {
   timezone?: string;
   /** Parts of a file marked in its preview, as sent; use `req.fileMarks` for the checked ones. */
   marks?: unknown;
+  /** Whether the turn is sent from a temporary chat; multipart requests send it as text. */
+  isTemporary?: boolean | string | null;
 };
 
 export type ServerRequest = Request<unknown, unknown, RequestBody> & {

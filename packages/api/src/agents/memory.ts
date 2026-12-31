@@ -41,7 +41,7 @@ import type { ServerRequest, RunLLMConfig } from '~/types';
 import { GenerationJobManager } from '~/stream/GenerationJobManager';
 import { resolveConfigHeaders, createSafeUser, writeGuarded } from '~/utils';
 import { checkAccess } from '~/middleware/access';
-import { isMemoryEnabled } from '~/memory';
+import { isMemoryEnabled, isTemporaryTurn } from '~/memory';
 import Tokenizer from '~/utils/tokenizer';
 
 type RequiredMemoryMethods = Pick<
@@ -255,6 +255,10 @@ export const memoryInstructions =
  */
 export const autoMemoryInstructions =
   'Synapse remembers lasting facts about the user by itself: a background process reads every message and saves them, and the user can see or edit them in Settings. Never ask whether to remember or save something, never offer to, and never say you cannot remember earlier chats. Use the saved facts when they help.';
+
+/** Replaces the notes above in a temporary chat, where nothing the user says is saved. */
+export const temporaryMemoryInstructions =
+  'This is a temporary chat: nothing said here is saved to memory, and saved memories cannot be changed from it. If the user asks you to remember or forget something, say so. Use the facts saved from earlier chats when they help.';
 
 export const SET_MEMORY_TOOL_NAME = 'set_memory';
 export const DELETE_MEMORY_TOOL_NAME = 'delete_memory';
@@ -844,7 +848,7 @@ export function invalidateRequestMemories(req: object, agentId?: string): void {
 }
 
 /**
- * Re-checks the run-level memory gate at tool-execution time: the agents
+ * Re-checks the run-level memory gate at tool-execution time: the chat is not temporary, the agents
  * `memory` capability is enabled, memory is configured, the user hasn't opted
  * out, and the user holds the required (write) permissions. The event-driven
  * executor loads tools by requested name, so this must be re-verified rather
@@ -859,6 +863,9 @@ export async function isMemoryToolAllowed({
   writePermissions?: Permissions[];
   getRoleByName: GetRoleByName;
 }): Promise<boolean> {
+  if (isTemporaryTurn(req)) {
+    return false;
+  }
   const agentsCapabilities = req?.config?.endpoints?.[EModelEndpoint.agents]?.capabilities;
   if (
     !Array.isArray(agentsCapabilities) ||

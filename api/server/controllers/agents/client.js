@@ -18,10 +18,12 @@ const {
   getProviderConfig,
   memoryInstructions,
   autoMemoryInstructions,
+  temporaryMemoryInstructions,
   memoryTextForPrompt,
   createTokenCounter,
   applyContextToAgent,
   isMemoryAgentEnabled,
+  isTemporaryTurn,
   recordCollectedUsage,
   classifyTask,
   tagRequestTaskType,
@@ -1801,8 +1803,10 @@ class AgentClient extends BaseClient {
         recentUserTexts.unshift(orderedMessages[i].text ?? '');
       }
     }
+    const isTemporary = isTemporaryTurn(this.options.req);
+    const savingInstructions = isTemporary ? temporaryMemoryInstructions : autoMemoryInstructions;
     const buildMemoryContext = ({ text, partial, hasSaved }, autoSaves) => {
-      const instructions = autoSaves ? autoMemoryInstructions : memoryInstructions;
+      const instructions = autoSaves || isTemporary ? savingInstructions : memoryInstructions;
       if (text) {
         const scope = partial
           ? '\nOnly the saved facts that look relevant to this conversation are listed.'
@@ -2029,7 +2033,8 @@ class AgentClient extends BaseClient {
     const memoryAgentId = getMemoryAgentId(this.options.agent);
     this.processMemory = undefined;
 
-    if (!isMemoryAgentEnabled(memoryConfig)) {
+    /** A temporary chat reads saved memories but never runs the agent that writes them. */
+    if (!isMemoryAgentEnabled(memoryConfig) || isTemporaryTurn(this.options.req)) {
       try {
         const { withKeys, withoutKeys, valuesByKey } = await getRequestMemories({
           req: this.options.req,
