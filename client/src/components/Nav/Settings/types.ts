@@ -1,5 +1,5 @@
 import { createElement } from 'react';
-import { MessageSquare } from 'lucide-react';
+import { Brain, MessageSquare } from 'lucide-react';
 import { SettingsTabValues } from 'librechat-data-provider';
 import { GearIcon, DataIcon, UserIcon, SpeechIcon } from '@librechat/client';
 import type { ComponentType, ReactNode } from 'react';
@@ -11,6 +11,7 @@ export type SettingsTab =
   | SettingsTabValues.SPEECH
   | SettingsTabValues.LANGFUSE
   | SettingsTabValues.DATA
+  | SettingsTabValues.MEMORIES
   | SettingsTabValues.ACCOUNT;
 
 export type SectionId =
@@ -26,6 +27,7 @@ export type SectionId =
   | 'stt'
   | 'tts'
   | 'memory'
+  | 'saved'
   | 'codeExecution'
   | 'data'
   | 'apiKeys'
@@ -46,6 +48,8 @@ export interface SettingsContextValue {
   quotaInCredits: boolean;
   hasAnyPersonalizationFeature: boolean;
   hasMemoryOptOut: boolean;
+  /** The member can use and read memories, so their saved ones are listed. */
+  hasMemoryAccess: boolean;
   hasStatefulCodeSessions: boolean;
   hasRemoteAgents: boolean;
   hasUserProvidedEndpoints: boolean;
@@ -145,12 +149,21 @@ export const TABS: TabMeta[] = [
     labelKey: 'com_ui_settings_tab_data',
     icon: createElement(DataIcon),
     sections: [
-      { id: 'memory', labelKey: 'com_ui_settings_section_memory' },
       { id: 'codeExecution', labelKey: 'com_ui_settings_section_code_execution' },
       { id: 'data', labelKey: 'com_ui_settings_section_data' },
       { id: 'apiKeys', labelKey: 'com_ui_settings_section_api_keys' },
       { id: 'danger', labelKey: 'com_ui_settings_section_danger_zone', danger: true },
     ],
+  },
+  {
+    id: SettingsTabValues.MEMORIES,
+    labelKey: 'com_ui_memories',
+    icon: createElement(Brain, { className: 'icon-sm', 'aria-hidden': true }),
+    sections: [
+      { id: 'memory', labelKey: 'com_ui_settings_section_memory' },
+      { id: 'saved', labelKey: 'com_ui_memories_all' },
+    ],
+    show: (ctx) => ctx.hasMemoryAccess || ctx.hasMemoryOptOut,
   },
   {
     id: SettingsTabValues.ACCOUNT,

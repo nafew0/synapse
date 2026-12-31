@@ -1,6 +1,7 @@
 import { useState, useRef, useMemo, useLayoutEffect, useEffect } from 'react';
 import { Tools } from 'librechat-data-provider';
 import type { MemoryArtifact, TAttachment } from 'librechat-data-provider';
+import type { TranslationKeys } from '~/hooks';
 import MemoryInfo from './MemoryInfo';
 import { useLocalize } from '~/hooks';
 import { cn } from '~/utils';
@@ -12,6 +13,15 @@ import { cn } from '~/utils';
  * list instead, avoiding a second pass per render. */
 export const hasMemoryArtifacts = (attachments?: TAttachment[]): boolean =>
   attachments?.some((attachment) => attachment?.[Tools.memory] != null) ?? false;
+
+const getLabelKey = (artifacts: MemoryArtifact[], hasErrors: boolean): TranslationKeys => {
+  if (hasErrors) {
+    return 'com_ui_memory_error';
+  }
+  return artifacts.every((artifact) => artifact.type === 'delete')
+    ? 'com_ui_memory_removed'
+    : 'com_ui_memory_updated';
+};
 
 export default function MemoryArtifacts({ attachments }: { attachments?: TAttachment[] }) {
   const localize = useLocalize();
@@ -89,6 +99,8 @@ export default function MemoryArtifacts({ attachments }: { attachments?: TAttach
     return null;
   }
 
+  const label = localize(getLabelKey(memoryArtifacts, hasErrors));
+
   return (
     <>
       <div className="flex items-center">
@@ -101,7 +113,7 @@ export default function MemoryArtifacts({ attachments }: { attachments?: TAttach
             type="button"
             onClick={() => setShowInfo((prev) => !prev)}
             aria-expanded={showInfo}
-            aria-label={localize('com_ui_memory_updated')}
+            aria-label={label}
           >
             <svg
               width="18"
@@ -124,7 +136,7 @@ export default function MemoryArtifacts({ attachments }: { attachments?: TAttach
                 fill="currentColor"
               />
             </svg>
-            {hasErrors ? localize('com_ui_memory_error') : localize('com_ui_memory_updated')}
+            {label}
           </button>
         </div>
       </div>

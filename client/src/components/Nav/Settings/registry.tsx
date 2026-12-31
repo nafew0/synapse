@@ -10,6 +10,7 @@ import DisplayUsernameMessages from '../SettingsTabs/Account/DisplayUsernameMess
 import ConversationModeSwitch from '../SettingsTabs/Speech/ConversationModeSwitch';
 import EnableTwoFactorItem from '../SettingsTabs/Account/TwoFactorAuthentication';
 import LangfuseConnection from '../SettingsTabs/Integrations/LangfuseConnection';
+import SavedMemories from '~/components/SidePanel/Memories/SavedMemories';
 import ImportConversations from '../SettingsTabs/Data/ImportConversations';
 import { ArchiveAllChats } from '../SettingsTabs/Data/ArchiveAllChats';
 import { toggleControl, ThemeSetting, LangSetting } from './controls';
@@ -31,7 +32,7 @@ import ApiKeys from '../SettingsTabs/ApiKeys';
 import MemoryToggle from './MemoryToggle';
 import store from '~/store';
 
-const { GENERAL, CHAT, SPEECH, DATA, ACCOUNT } = SettingsTabValues;
+const { GENERAL, CHAT, SPEECH, DATA, MEMORIES, ACCOUNT } = SettingsTabValues;
 
 export const registry: SettingEntry[] = [
   // General · Appearance
@@ -266,15 +267,24 @@ export const registry: SettingEntry[] = [
     Component: AutomaticPlaybackSwitch,
   },
 
-  // Data controls · Memory
+  // Memories
   {
     id: 'referenceSavedMemories',
-    tab: DATA,
+    tab: MEMORIES,
     section: 'memory',
     labelKey: 'com_ui_reference_saved_memories',
     keywords: ['memory', 'personalization'],
     show: (ctx) => ctx.hasMemoryOptOut,
     Component: MemoryToggle,
+  },
+  {
+    id: 'savedMemories',
+    tab: MEMORIES,
+    section: 'saved',
+    labelKey: 'com_ui_memories',
+    keywords: ['memory', 'remember', 'saved', 'usage', 'personalization'],
+    show: (ctx) => ctx.hasMemoryAccess,
+    Component: SavedMemories,
   },
   // Data controls · Code execution
   {

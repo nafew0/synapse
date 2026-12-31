@@ -11,6 +11,7 @@ const ctx: SettingsContextValue = {
   quotaInCredits: false,
   hasAnyPersonalizationFeature: false,
   hasMemoryOptOut: false,
+  hasMemoryAccess: false,
   hasStatefulCodeSessions: false,
   hasRemoteAgents: false,
   hasUserProvidedEndpoints: false,
