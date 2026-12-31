@@ -1,5 +1,6 @@
 import { Permissions, PermissionTypes } from 'librechat-data-provider';
-import { useToastContext } from '@librechat/client';
+import { ShieldEllipsis } from 'lucide-react';
+import { Button, useToastContext } from '@librechat/client';
 import { AdminSettingsDialog } from '~/components/ui';
 import { useUpdateMemoryPermissionsMutation } from '~/data-provider';
 import { useLocalize } from '~/hooks';
@@ -33,6 +34,17 @@ const AdminSettings = () => {
       permissions={permissions}
       menuId="memory-role-dropdown"
       mutation={mutation}
+      trigger={
+        <Button
+          variant="outline"
+          size="icon"
+          className="size-9 shrink-0 bg-transparent"
+          aria-label={localize('com_ui_admin_settings')}
+          title={localize('com_ui_admin_settings')}
+        >
+          <ShieldEllipsis className="size-4" aria-hidden="true" />
+        </Button>
+      }
     />
   );
 };

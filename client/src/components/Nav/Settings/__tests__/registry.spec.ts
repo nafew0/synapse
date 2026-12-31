@@ -13,6 +13,7 @@ const settingsContext: SettingsContextValue = {
   quotaInCredits: false,
   hasAnyPersonalizationFeature: false,
   hasMemoryOptOut: false,
+  hasMemoryAccess: false,
   hasStatefulCodeSessions: false,
   hasRemoteAgents: false,
   hasUserProvidedEndpoints: false,
@@ -49,6 +50,33 @@ describe('settings registry', () => {
     for (const entry of registry) {
       expect(isValidElementType(entry.Component)).toBe(true);
     }
+  });
+
+  describe('Memories visibility', () => {
+    const tab = TABS.find((entry) => entry.id === SettingsTabValues.MEMORIES);
+    const saved = registry.find((entry) => entry.id === 'savedMemories');
+    const toggle = registry.find((entry) => entry.id === 'referenceSavedMemories');
+
+    it('puts the switch and the saved list in the Memories tab', () => {
+      expect(saved).toMatchObject({ tab: SettingsTabValues.MEMORIES, section: 'saved' });
+      expect(toggle).toMatchObject({ tab: SettingsTabValues.MEMORIES, section: 'memory' });
+    });
+
+    it('hides the tab without any memory permission', () => {
+      expect(tab?.show?.(settingsContext)).toBe(false);
+    });
+
+    it('hides the saved list from a member who can only opt out', () => {
+      const ctx = { ...settingsContext, hasMemoryOptOut: true };
+      expect(tab?.show?.(ctx)).toBe(true);
+      expect(saved?.show?.(ctx)).toBe(false);
+    });
+
+    it('shows the saved list to a member who can read memories', () => {
+      const ctx = { ...settingsContext, hasMemoryAccess: true };
+      expect(tab?.show?.(ctx)).toBe(true);
+      expect(saved?.show?.(ctx)).toBe(true);
+    });
   });
 
   describe('Langfuse connection visibility', () => {

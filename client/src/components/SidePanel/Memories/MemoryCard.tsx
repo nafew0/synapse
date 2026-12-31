@@ -1,7 +1,7 @@
+import { Chip } from '@librechat/client';
 import type { TUserMemory } from 'librechat-data-provider';
 import MemoryCardActions from './MemoryCardActions';
 import { useLocalize } from '~/hooks';
-import { cn } from '~/utils';
 
 interface MemoryCardProps {
   memory: TUserMemory;
@@ -20,46 +20,25 @@ export default function MemoryCard({ memory, hasUpdateAccess }: MemoryCardProps)
   const localize = useLocalize();
 
   return (
-    <div
-      className={cn(
-        'rounded-lg px-3 py-2.5',
-        'border border-border-light bg-transparent',
-        'hover:bg-surface-secondary',
-      )}
-    >
-      {/* Row 1: Key + Agent badge + Token count + Actions */}
-      <div className="flex items-center gap-2">
-        <span className="truncate text-sm font-semibold text-text-primary">{memory.key}</span>
+    <div className="py-2.5">
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="min-w-0 truncate text-sm font-medium text-text-primary" title={memory.key}>
+          {memory.key}
+        </span>
         {memory.agentId != null && (
-          <span
-            className="shrink-0 truncate rounded-full border border-border-light px-2 py-0.5 text-xs text-text-secondary"
-            title={localize('com_ui_memory_agent_badge')}
-          >
+          <Chip className="min-w-0 max-w-[45%]" title={localize('com_ui_memory_agent_badge')}>
             {memory.agentName ?? memory.agentId}
-          </span>
+          </Chip>
         )}
-        {memory.tokenCount !== undefined && (
-          <span className="shrink-0 text-xs text-text-secondary">
-            {memory.tokenCount}{' '}
-            {localize(memory.tokenCount === 1 ? 'com_ui_token' : 'com_ui_tokens')}
-          </span>
-        )}
-        {hasUpdateAccess && (
-          <div className="ml-auto shrink-0">
-            <MemoryCardActions memory={memory} />
-          </div>
-        )}
-      </div>
-
-      {/* Row 2: Value + Date */}
-      <div className="mt-1 flex items-baseline gap-2">
-        <p className="min-w-0 flex-1 truncate text-sm text-text-primary" title={memory.value}>
-          {memory.value}
-        </p>
-        <span className="shrink-0 text-xs text-text-secondary">
+        <span className="ml-auto shrink-0 text-xs text-text-secondary">
           {formatDate(memory.updated_at)}
         </span>
+        {hasUpdateAccess && <MemoryCardActions memory={memory} />}
       </div>
+      {/* Shown in full: saved facts are added to one value, so its end is the newest part. */}
+      <p dir="auto" className="mt-1 whitespace-pre-wrap break-words text-sm text-text-primary">
+        {memory.value}
+      </p>
     </div>
   );
 }

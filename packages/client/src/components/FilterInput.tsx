@@ -1,6 +1,12 @@
 import * as React from 'react';
 import { cn } from '~/utils';
 
+/** Fill behind the raised label, so it hides the input's border on the surface it sits on. */
+const LABEL_SURFACE = {
+  primary: 'peer-focus:bg-surface-primary peer-[:not(:placeholder-shown)]:bg-surface-primary',
+  dialog: 'peer-focus:bg-surface-dialog peer-[:not(:placeholder-shown)]:bg-surface-dialog',
+} as const;
+
 export interface FilterInputProps
   extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'placeholder'> {
   /** The label text shown in the floating label */
@@ -9,6 +15,8 @@ export interface FilterInputProps
   inputId: string;
   /** Container className for custom styling */
   containerClassName?: string;
+  /** The surface the input is drawn on */
+  surface?: keyof typeof LABEL_SURFACE;
 }
 
 /**
@@ -26,7 +34,7 @@ export interface FilterInputProps
 const FilterInput: React.ForwardRefExoticComponent<
   FilterInputProps & React.RefAttributes<HTMLInputElement>
 > = React.forwardRef<HTMLInputElement, FilterInputProps>(
-  ({ className, label, inputId, containerClassName, ...props }, ref) => {
+  ({ className, label, inputId, containerClassName, surface = 'primary', ...props }, ref) => {
     return (
       <div className={cn('relative', containerClassName)}>
         <input
@@ -42,7 +50,10 @@ const FilterInput: React.ForwardRefExoticComponent<
         />
         <label
           htmlFor={inputId}
-          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-text-secondary transition-all duration-200 peer-focus:top-0 peer-focus:bg-surface-primary peer-focus:px-1 peer-focus:text-xs peer-[:not(:placeholder-shown)]:top-0 peer-[:not(:placeholder-shown)]:bg-surface-primary peer-[:not(:placeholder-shown)]:px-1 peer-[:not(:placeholder-shown)]:text-xs"
+          className={cn(
+            'pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-text-secondary transition-all duration-200 peer-focus:top-0 peer-focus:px-1 peer-focus:text-xs peer-[:not(:placeholder-shown)]:top-0 peer-[:not(:placeholder-shown)]:px-1 peer-[:not(:placeholder-shown)]:text-xs',
+            LABEL_SURFACE[surface],
+          )}
         >
           {label}
         </label>
