@@ -40,6 +40,22 @@ describe('isMythosClassModel (single source of truth for Fable/Mythos)', () => {
 });
 
 describe('supportsAdaptiveThinking', () => {
+  test.each([
+    'claude-haiku-5-5',
+    'claude-haiku-5.5',
+    'claude-5-haiku',
+    'anthropic.claude-haiku-5-5',
+  ])('should return true for Haiku 5+ (%s)', (model) => {
+    expect(supportsAdaptiveThinking(model)).toBe(true);
+  });
+
+  test.each(['claude-haiku-4-5', 'claude-haiku-4-5-20251001', 'claude-3-5-haiku-20241022'])(
+    'should return false for pre-5 Haiku (%s)',
+    (model) => {
+      expect(supportsAdaptiveThinking(model)).toBe(false);
+    },
+  );
+
   test('should return true for claude-opus-4-6', () => {
     expect(supportsAdaptiveThinking('claude-opus-4-6')).toBe(true);
   });
@@ -265,6 +281,11 @@ describe('supportsContext1m', () => {
 });
 
 describe('omitsThinkingByDefault', () => {
+  test('returns true for claude-haiku-5-5 and false for claude-haiku-4-5', () => {
+    expect(omitsThinkingByDefault('claude-haiku-5-5')).toBe(true);
+    expect(omitsThinkingByDefault('claude-haiku-4-5')).toBe(false);
+  });
+
   test('returns true for claude-opus-4-7', () => {
     expect(omitsThinkingByDefault('claude-opus-4-7')).toBe(true);
   });
@@ -746,8 +767,8 @@ describe('bedrockInputParser', () => {
       };
       const result = bedrockInputParser.parse(input) as Record<string, unknown>;
       const additionalFields = result.additionalModelRequestFields as Record<string, unknown>;
-      expect(additionalFields.thinking).toBe(true);
-      expect(additionalFields.thinkingBudget).toBe(2000);
+      expect(additionalFields.thinking).toEqual({ type: 'adaptive', display: 'summarized' });
+      expect(additionalFields.thinkingBudget).toBeUndefined();
       expect(additionalFields.anthropic_beta).toEqual(BEDROCK_CLAUDE_4_BETAS);
     });
 

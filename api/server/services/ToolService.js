@@ -25,6 +25,7 @@ const {
   FIND_PHOTOS_TOOL_NAME,
   isPhotoSearchConfigured,
   INSTITUTION_KB_TOOL_NAME,
+  INSTITUTION_FORMAT_TOOL_NAME,
   getKbRagApiUrl,
   loadToolDefinitions,
   GenerationJobManager,
@@ -551,6 +552,7 @@ const nativeTools = new Set([
   ...chatFileToolNames,
   READ_DOCUMENT_TOOL_NAME,
   INSTITUTION_KB_TOOL_NAME,
+  INSTITUTION_FORMAT_TOOL_NAME,
 ]);
 
 const mcpServerPinPrefix = `${Constants.mcp_server}${Constants.mcp_delimiter}`;
@@ -697,6 +699,9 @@ async function loadToolDefinitionsWrapper({
     }
     if (tool === INSTITUTION_KB_TOOL_NAME) {
       return Boolean(getKbRagApiUrl() && req.user?.tenantId);
+    }
+    if (tool === INSTITUTION_FORMAT_TOOL_NAME) {
+      return Boolean(req.user?.tenantId) && checkCapability(AgentCapabilities.execute_code);
     }
     if (tool === READ_DOCUMENT_TOOL_NAME) {
       return isDocumentOcrAllowed({
@@ -1413,6 +1418,8 @@ async function loadAgentTools({
       return isWebpageReaderConfigured();
     } else if (isFindPhotosTool(tool)) {
       return isPhotoSearchConfigured() && checkCapability(AgentCapabilities.execute_code);
+    } else if (tool === INSTITUTION_FORMAT_TOOL_NAME) {
+      return Boolean(req.user?.tenantId) && checkCapability(AgentCapabilities.execute_code);
     } else if (tool === INSTITUTION_KB_TOOL_NAME) {
       return Boolean(getKbRagApiUrl() && req.user?.tenantId);
     } else if (tool === Tools.memory) {

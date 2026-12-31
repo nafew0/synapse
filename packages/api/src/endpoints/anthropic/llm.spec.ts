@@ -1605,6 +1605,15 @@ describe('getLLMConfig', () => {
         });
       });
 
+      it('should send adaptive thinking with effort for Claude Haiku 5.5', () => {
+        const result = getLLMConfig('test-key', {
+          modelOptions: { model: 'claude-haiku-5-5', thinking: true, effort: 'medium' },
+        });
+        const thinking = result.llmConfig.thinking as unknown as { type: string };
+        expect(thinking.type).toBe('adaptive');
+        expect(result.llmConfig.invocationKwargs?.output_config).toEqual({ effort: 'medium' });
+      });
+
       it('should future-proof Claude 5.x Haiku models with 64K default', () => {
         const testCases = [
           'claude-haiku-5',

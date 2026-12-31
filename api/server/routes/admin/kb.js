@@ -1,10 +1,11 @@
 const express = require('express');
 const multer = require('multer');
-const { createAdminKbHandlers } = require('@librechat/api');
+const { createAdminKbHandlers, createAdminFormatHandlers } = require('@librechat/api');
 const { KbLimits, SystemCapabilities } = require('@librechat/data-schemas');
 const { resolveAdminTenant, requireTenant } = require('~/server/middleware/adminTenant');
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
 const { store, index } = require('~/server/services/kb');
+const { drafter, formatHooks } = require('~/server/services/formats');
 const { requireJwtAuth } = require('~/server/middleware');
 const db = require('~/models');
 
@@ -14,6 +15,14 @@ const handlers = createAdminKbHandlers({
   methods: db,
   store,
   index,
+  resolveTenant: requireTenant,
+  formats: formatHooks,
+});
+
+const formats = createAdminFormatHandlers({
+  methods: db,
+  store,
+  drafter,
   resolveTenant: requireTenant,
 });
 
@@ -52,5 +61,14 @@ router.post(
 router.patch('/documents/:documentId', canManage, handlers.update);
 router.post('/documents/:documentId/retry', canManage, handlers.retry);
 router.delete('/documents/:documentId', canManage, handlers.remove);
+
+router.post('/documents/:documentId/format', canManage, formats.create);
+router.get('/formats', canRead, formats.list);
+router.get('/formats/:formatId', canRead, formats.get);
+router.get('/formats/:formatId/assets/:name', canRead, formats.asset);
+router.patch('/formats/:formatId', canManage, formats.update);
+router.post('/formats/:formatId/approve', canManage, formats.approve);
+router.post('/formats/:formatId/redraft', canManage, formats.redraft);
+router.delete('/formats/:formatId', canManage, formats.remove);
 
 module.exports = router;

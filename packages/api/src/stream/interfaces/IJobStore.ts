@@ -1,6 +1,7 @@
 import type { Agents, FileMark, TFile, TPendingSteer } from 'librechat-data-provider';
 import type { StandardGraph } from '@librechat/agents';
 import type { ActivityPhaseSnapshot } from '~/agents/activityPhases/runtime';
+import type { SavedCodeSession } from '~/agents/codeFilesSession';
 import type { ResolvedAskUserQuestion } from '~/agents/hitl/resume';
 import type { RecoveredSteerPayload } from '../SteerRecovery';
 
@@ -95,6 +96,8 @@ export interface SerializableJobData {
   discoveredTools?: string[];
   /** Bounded collector state for continuing a phase across HITL resume. */
   activityPhaseSnapshot?: ActivityPhaseSnapshot;
+  /** Sandbox files the paused run held; the resume cannot look them up again. */
+  codeSessions?: SavedCodeSession[];
   /**
    * Whether the replica that OWNS this generation can seal mid-stream
    * (`PreemptBoundary` wiring). Recorded at createJob because the steer route
@@ -282,6 +285,7 @@ export type JobMetadataPatch = Partial<
     | 'promptTokens'
     | 'discoveredTools'
     | 'activityPhaseSnapshot'
+    | 'codeSessions'
     | 'preemptCapable'
     | 'providerExecutionId'
     | 'providerDrained'

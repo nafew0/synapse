@@ -2,6 +2,7 @@ const multer = require('multer');
 const { KbLimits } = require('@librechat/data-schemas');
 const { createBdrenRouter } = require('@librechat/api');
 const { grantPermission } = require('~/server/services/PermissionService');
+const { drafter, formatHooks } = require('~/server/services/formats');
 const { store, index } = require('~/server/services/kb');
 const { bdrenUsage } = require('~/server/services/bdrenUsage');
 const db = require('~/models');
@@ -43,5 +44,6 @@ module.exports = createBdrenRouter({
   grantPermission,
   findRoleByIdentifier: db.findRoleByIdentifier,
   deleteConfig: db.deleteConfig,
+  formats: { methods: db, drafter, hooks: formatHooks },
   usage: bdrenUsage,
 });

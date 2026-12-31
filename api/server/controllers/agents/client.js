@@ -114,6 +114,8 @@ const {
   buildAgentContextAttachmentsByAgentId,
   buildSkillPrimeContentParts,
   buildInitialToolSessions,
+  captureCodeSessions,
+  restoreCodeSessions,
   hasUrlContextTool,
   hasYouTubeVideoParts,
   appendYouTubeVideoParts,
@@ -2114,6 +2116,7 @@ class AgentClient extends BaseClient {
         getUserKeyValues: db.getUserKeyValues,
         getToolFilesByIds: db.getToolFilesByIds,
         getInstitutionKbCatalog: db.listReadyKbCatalog,
+        getInstitutionFormatCatalog: db.listApprovedKbFormats,
         getCodeGeneratedFiles: db.getCodeGeneratedFiles,
         filterFilesByAgentAccess,
       },
@@ -3138,6 +3141,11 @@ class AgentClient extends BaseClient {
       ...(this.activityPhaseWiring?.snapshot != null && {
         activityPhaseSnapshot: this.activityPhaseWiring.snapshot(),
       }),
+      codeSessions: captureCodeSessions({
+        sessions: run.Graph?.sessions,
+        agents: [this.options.agent, ...(this.agentConfigs?.values() ?? [])],
+        saved: this.savedCodeSessions,
+      }),
       persistencePending: true,
     });
     if (!paused) {
@@ -3776,6 +3784,7 @@ class AgentClient extends BaseClient {
    * @param {Array} [params.seedContent] - content aggregated before the pause
    * @param {Array<import('@librechat/agents').RunStep>} [params.runSteps] - run steps emitted before the pause
    * @param {import('@librechat/api').ActivityPhaseSnapshot} [params.activityPhaseSnapshot]
+   * @param {import('@librechat/api').SavedCodeSession[]} [params.codeSessions] - sandbox files the paused run held
    * @param {AbortController} [params.abortController]
    * @param {Pick<import('@langchain/langgraph').Command, 'update' | 'goto'>} [params.commandOptions]
    */
@@ -3788,8 +3797,10 @@ class AgentClient extends BaseClient {
     userMCPAuthMap,
     discoveredToolNames,
     activityPhaseSnapshot,
+    codeSessions,
   }) {
     this.taskSince ??= new Date();
+    this.savedCodeSessions = codeSessions;
     /** @type {Partial<GraphRunnableConfig>} */
     let config;
     /** @type {ReturnType<createRun>} */
@@ -3865,7 +3876,10 @@ class AgentClient extends BaseClient {
       // Seed code-env / skill tool sessions so an approved code/file/skill-backed tool
       // runs with the same uploaded-file context the pre-pause run had — the rebuilt
       // graph otherwise has no `Graph.sessions` entries (especially cross-replica).
-      const initialSessions = buildInitialToolSessions({ skillSessions, agents });
+      const initialSessions = restoreCodeSessions({
+        saved: codeSessions,
+        sessions: buildInitialToolSessions({ skillSessions, agents }),
+      });
 
       const streamId = this.options.req?._resumableStreamId;
       const activityLabel = this.buildActivityLabelWiring(streamId, abortController.signal);

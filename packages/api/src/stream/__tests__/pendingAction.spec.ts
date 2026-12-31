@@ -213,6 +213,34 @@ describe('ApprovalLifecycle via GenerationJobManager.approvals (in-memory)', () 
       expect(paused?.metadata.activityPhaseSnapshot).toEqual(activityPhaseSnapshot);
     });
 
+    test('persists sandbox file refs in the same transition as the pause', async () => {
+      const streamId = 'stream-pause-code-sessions';
+      await manager.createJob(streamId, 'user-1');
+      const codeSessions = [
+        {
+          key: 'execute_code',
+          session_id: 'exec-1',
+          files: [
+            {
+              id: 'made-1',
+              resource_id: 'user-1',
+              storage_session_id: 'store-1',
+              name: 'qa/x.json',
+              kind: 'user' as const,
+              savedAt: 1,
+            },
+          ],
+        },
+      ];
+
+      expect(await manager.approvals.pause(streamId, buildAction(streamId), { codeSessions })).toBe(
+        true,
+      );
+
+      const paused = await manager.getJob(streamId);
+      expect(paused?.metadata.codeSessions).toEqual(codeSessions);
+    });
+
     test('does not write a stale pause or discoveries onto a replacement job', async () => {
       const streamId = 'stream-pause-replaced';
       const original = await manager.createJob(streamId, 'user-1');
