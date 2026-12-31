@@ -85,6 +85,7 @@ import { filterFilesByEndpointConfig } from '~/files';
 import { generateArtifactsPrompt } from '~/prompts';
 import { getProviderConfig } from '~/endpoints';
 import { primeResources } from './resources';
+import { isTemporaryTurn } from '~/memory';
 
 /**
  * Fraction of context budget reserved as headroom when no explicit maxContextTokens is set.
@@ -1334,10 +1335,12 @@ export async function initializeAgent(
    * `delete_memory` tool pair, mirroring the `execute_code` expansion above.
    * `params.memoryAvailable` is the full run-level gate (capability enabled,
    * memory configured, user permitted); the marker on `agent.tools` is the
-   * per-agent opt-in. The runtime instances are created in the tool service.
+   * per-agent opt-in. Temporary chats get neither tool. The runtime instances are created in the tool service.
    */
   const agentRequestsMemory = (agent.tools ?? []).includes(Tools.memory);
-  const inlineMemoryRegistered = params.memoryAvailable === true && agentRequestsMemory;
+  const isTemporary = isTemporaryTurn(req);
+  const inlineMemoryRegistered =
+    params.memoryAvailable === true && agentRequestsMemory && !isTemporary;
   if (inlineMemoryRegistered) {
     const memoryResult = registerMemoryTools({
       toolRegistry,
@@ -1349,7 +1352,7 @@ export async function initializeAgent(
     appendAdditionalInstructions(agent, memoryToolUsageGuard);
   } else if (agentRequestsMemory) {
     logger.debug(
-      `[initializeAgent] Agent "${agent.id}" requests memory but memoryAvailable=${String(params.memoryAvailable)}; skipping set_memory + delete_memory registration.`,
+      `[initializeAgent] Agent "${agent.id}" requests memory but memoryAvailable=${String(params.memoryAvailable)}, temporary=${isTemporary}; skipping set_memory + delete_memory registration.`,
     );
   }
 
