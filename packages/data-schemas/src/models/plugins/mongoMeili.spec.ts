@@ -54,7 +54,10 @@ const createDynamicMeiliModel = (modelName: string): DynamicMeiliModel => {
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const mockAddDocuments = jest.fn();
-const mockAddDocumentsInBatches = jest.fn();
+const mockAddDocumentsInBatches = jest.fn().mockResolvedValue([{ taskUid: 1 }]);
+const mockWaitForTasks = jest
+  .fn()
+  .mockResolvedValue([{ uid: 1, status: 'succeeded', error: null }]);
 const mockUpdateDocuments = jest.fn();
 const mockDeleteDocument = jest.fn();
 const mockDeleteDocuments = jest.fn();
@@ -64,6 +67,7 @@ const mockIndex = jest.fn().mockReturnValue({
   updateSettings: jest.fn(),
   addDocuments: mockAddDocuments,
   addDocumentsInBatches: mockAddDocumentsInBatches,
+  waitForTasks: mockWaitForTasks,
   updateDocuments: mockUpdateDocuments,
   deleteDocument: mockDeleteDocument,
   deleteDocuments: mockDeleteDocuments,
@@ -101,6 +105,7 @@ describe('Meilisearch Mongoose plugin', () => {
   beforeEach(() => {
     mockAddDocuments.mockClear();
     mockAddDocumentsInBatches.mockClear();
+    mockWaitForTasks.mockClear();
     mockUpdateDocuments.mockClear();
     mockDeleteDocument.mockClear();
     mockDeleteDocuments.mockClear();
@@ -882,7 +887,7 @@ describe('Meilisearch Mongoose plugin', () => {
       });
 
       // Mock addDocumentsInBatches to succeed but simulate updateMany failure
-      mockAddDocumentsInBatches.mockResolvedValueOnce({});
+      mockAddDocumentsInBatches.mockResolvedValueOnce([{ taskUid: 1 }]);
 
       // Spy on updateMany and make it fail
       const updateManySpy = jest
@@ -1017,6 +1022,133 @@ describe('Meilisearch Mongoose plugin', () => {
     });
   });
 
+  describe('syncing existing records', () => {
+    const backlogMessage = (fields: Record<string, unknown>) => ({
+      messageId: new mongoose.Types.ObjectId().toString(),
+      conversationId: new mongoose.Types.ObjectId().toString(),
+      user: new mongoose.Types.ObjectId().toString(),
+      isCreatedByUser: false,
+      expiredAt: null,
+      ...fields,
+    });
+
+    test('indexes readable text only, never tool commands or tool output', async () => {
+      const messageModel = createMessageModel(mongoose) as unknown as SchemaWithMeiliMethods;
+      await messageModel.deleteMany({});
+      await messageModel.collection.insertMany([
+        backlogMessage({
+          text: '',
+          content: [
+            { type: 'think', think: 'Checking the figures' },
+            {
+              type: 'tool_call',
+              tool_call: { name: 'bash_tool', args: 'secret-command', output: 'secret-output' },
+            },
+            { type: 'text', text: 'Your report is ready.' },
+          ],
+        }),
+        backlogMessage({ text: 'Plain question', isCreatedByUser: true }),
+        backlogMessage({ text: 'Text beside empty content', content: [] }),
+      ]);
+
+      await messageModel.syncWithMeili();
+
+      const [documents] = mockAddDocumentsInBatches.mock.calls[0];
+      expect(documents.map((doc: { text: string }) => doc.text)).toEqual([
+        'Checking the figures Your report is ready.',
+        'Plain question',
+        'Text beside empty content',
+      ]);
+      expect(JSON.stringify(documents)).not.toContain('secret-');
+      expect(documents.some((doc: object) => 'content' in doc)).toBe(false);
+    });
+
+    test('indexes an existing message the same way as a newly saved one', async () => {
+      const messageModel = createMessageModel(mongoose);
+      const syncModel = messageModel as unknown as SchemaWithMeiliMethods;
+      await messageModel.deleteMany({});
+      const message = backlogMessage({
+        sender: 'Assistant',
+        text: '',
+        content: [
+          { type: 'tool_call', tool_call: { name: 'bash_tool', args: 'ls', output: 'files' } },
+          { type: 'text', text: 'Done.' },
+        ],
+      });
+
+      await messageModel.create(message);
+      const [[saved]] = mockAddDocuments.mock.calls[0];
+      await messageModel.deleteMany({});
+      await messageModel.collection.insertOne({ ...message });
+      await syncModel.syncWithMeili();
+
+      const [[synced]] = mockAddDocumentsInBatches.mock.calls[0];
+      expect(synced).toEqual(saved);
+    });
+
+    test('leaves records unmarked when Meilisearch rejects the batch afterwards', async () => {
+      const messageModel = createMessageModel(mongoose) as unknown as SchemaWithMeiliMethods;
+      await messageModel.deleteMany({});
+      await messageModel.collection.insertOne(backlogMessage({ text: 'Hello' }));
+      mockAddDocumentsInBatches.mockResolvedValueOnce([{ taskUid: 7 }]);
+      mockWaitForTasks.mockResolvedValueOnce([
+        { uid: 7, status: 'failed', error: { message: 'no space left on device' } },
+      ]);
+
+      await expect(messageModel.syncWithMeili()).rejects.toThrow(
+        'Meilisearch task 7 did not succeed: no space left on device',
+      );
+
+      expect(mockWaitForTasks).toHaveBeenCalledWith([7], expect.any(Object));
+      expect(await messageModel.countDocuments({ _meiliIndex: true })).toBe(0);
+
+      await messageModel.syncWithMeili();
+      expect(await messageModel.countDocuments({ _meiliIndex: true })).toBe(1);
+    });
+
+    test('leaves records unmarked when Meilisearch does not confirm in time', async () => {
+      const messageModel = createMessageModel(mongoose) as unknown as SchemaWithMeiliMethods;
+      await messageModel.deleteMany({});
+      await messageModel.collection.insertOne(backlogMessage({ text: 'Hello' }));
+      mockWaitForTasks.mockRejectedValueOnce(new Error('timeout of 60000ms has exceeded'));
+
+      await expect(messageModel.syncWithMeili()).rejects.toThrow('has exceeded');
+      expect(await messageModel.countDocuments({ _meiliIndex: true })).toBe(0);
+    });
+
+    test('skips records with an invalid ID and still indexes the rest', async () => {
+      const modelName = `DynamicMeiliInvalidId${new mongoose.Types.ObjectId().toString()}`;
+      process.env.MEILI_SYNC_BATCH_SIZE = '2';
+      process.env.MEILI_SYNC_DELAY_MS = '1';
+      const dynamicModel = createDynamicMeiliModel(modelName);
+
+      try {
+        await dynamicModel.collection.insertMany(
+          ['bad id 1', 'bad/id/2', 'good-1', 'bad id 3', 'good_2'].map((docId) => ({
+            docId,
+            user: 'user-123',
+            title: docId,
+            expiredAt: null,
+          })),
+        );
+
+        await dynamicModel.syncWithMeili();
+
+        const sent = mockAddDocumentsInBatches.mock.calls.flatMap(([documents]) =>
+          documents.map((doc: { docId: string }) => doc.docId),
+        );
+        expect(sent).toEqual(['good-1', 'good_2']);
+        const marked = await dynamicModel.collection.find({ _meiliIndex: true }).toArray();
+        expect(marked.map((doc) => doc.docId)).toEqual(['good-1', 'good_2']);
+      } finally {
+        delete process.env.MEILI_SYNC_BATCH_SIZE;
+        delete process.env.MEILI_SYNC_DELAY_MS;
+        await dynamicModel.collection.drop().catch(() => undefined);
+        delete mongoose.models[modelName];
+      }
+    });
+  });
+
   describe('cleanupMeiliIndex', () => {
     let mockGetDocuments: jest.Mock;
 
@@ -1028,6 +1160,7 @@ describe('Meilisearch Mongoose plugin', () => {
         updateSettings: jest.fn(),
         addDocuments: mockAddDocuments,
         addDocumentsInBatches: mockAddDocumentsInBatches,
+        waitForTasks: mockWaitForTasks,
         updateDocuments: mockUpdateDocuments,
         deleteDocument: mockDeleteDocument,
         deleteDocuments: mockDeleteDocuments,

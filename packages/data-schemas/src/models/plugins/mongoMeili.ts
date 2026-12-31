@@ -10,7 +10,13 @@ import type {
   Types,
   Model,
 } from 'mongoose';
-import type { SearchResponse, SearchParams, Index, MeiliSearchErrorInfo } from 'meilisearch';
+import type {
+  MeiliSearchErrorInfo,
+  SearchResponse,
+  EnqueuedTask,
+  SearchParams,
+  Index,
+} from 'meilisearch';
 import type { IConversation, IMessage } from '~/types';
 import { buildRetentionVisibilityFilter, legacyPermanentExpirationFilter } from '~/utils/retention';
 import logger from '~/config/meiliLogger';
@@ -92,6 +98,13 @@ const getSyncConfig = () => ({
   batchSize: parseInt(process.env.MEILI_SYNC_BATCH_SIZE || '100', 10),
   delayMs: parseInt(process.env.MEILI_SYNC_DELAY_MS || '100', 10),
 });
+
+/** How long one batch may take to be indexed before the sync gives up and leaves it unmarked. */
+const SYNC_TASK_TIMEOUT_MS = 60000;
+const SYNC_TASK_INTERVAL_MS = 100;
+
+/** The document IDs Meilisearch accepts; one other ID makes it reject the whole batch. */
+const VALID_DOCUMENT_ID = /^[a-zA-Z0-9_-]{1,511}$/;
 
 const hasSchemaPath = (schema: Schema, path: string): boolean =>
   Object.prototype.hasOwnProperty.call(schema.obj, path);
@@ -195,6 +208,44 @@ const createMeiliMongooseModel = ({
 }) => {
   const syncConfig = { ...getSyncConfig(), ...syncOptions };
 
+  /**
+   * Shapes a stored record for the index. Message `content` is reduced to its
+   * readable text so tool commands and tool output never become searchable.
+   */
+  const formatObjectForIndex = (raw: Record<string, unknown>): Record<string, unknown> => {
+    const object = _.omitBy(_.pick(raw, attributesToIndex), (_v, k) => k.startsWith('$'));
+
+    if (typeof object.conversationId === 'string' && object.conversationId.includes('|')) {
+      object.conversationId = object.conversationId.replace(/\|/g, '--');
+    }
+
+    if (Array.isArray(object.content)) {
+      /** Search indexes the full conversational record, steered words included. */
+      if (object.content.length > 0 || !object.text) {
+        object.text = parseTextParts(object.content, false, { includeSteer: true });
+      }
+      delete object.content;
+    }
+
+    return object;
+  };
+
+  /** Meilisearch accepts writes before indexing them, so only a finished task proves success. */
+  const confirmTasks = async (
+    target: Index<MeiliIndexable>,
+    tasks: EnqueuedTask[],
+  ): Promise<void> => {
+    const results = await target.waitForTasks(
+      tasks.map((task) => task.taskUid),
+      { timeOutMs: SYNC_TASK_TIMEOUT_MS, intervalMs: SYNC_TASK_INTERVAL_MS },
+    );
+    const failed = results.find((task) => task.status !== 'succeeded');
+    if (failed) {
+      const reason = failed.error?.message ?? failed.status;
+      throw new Error(`Meilisearch task ${failed.uid} did not succeed: ${reason}`);
+    }
+  };
+
   class MeiliMongooseModel {
     /**
      * Get the current sync progress
@@ -245,17 +296,21 @@ const createMeiliMongooseModel = ({
 
       let processedCount = 0;
       let hasMore = true;
+      let lastId: unknown;
 
       while (hasMore) {
         const indexableQuery = getIndexableQuery();
+        /** Page by `_id`: records skipped as invalid stay unmarked and would be fetched forever. */
         const query: FilterQuery<unknown> = {
           ...indexableQuery,
           _meiliIndex: { $ne: true },
+          ...(lastId != null && { _id: { $gt: lastId } }),
         };
 
         try {
           const documents = await this.find(query)
             .select(attributesToIndex.join(' ') + ' _meiliIndex')
+            .sort({ _id: 1 })
             .limit(batchSize)
             .lean();
 
@@ -268,6 +323,7 @@ const createMeiliMongooseModel = ({
           // Process the batch
           await this.processSyncBatch(index, documents);
           processedCount += documents.length;
+          lastId = documents[documents.length - 1]._id;
           logger.info(`[syncWithMeili] Processed: ${processedCount}`);
 
           if (documents.length < batchSize) {
@@ -302,19 +358,35 @@ const createMeiliMongooseModel = ({
         return;
       }
 
-      // Format documents for MeiliSearch
-      const formattedDocs = documents.map((doc) =>
-        _.omitBy(_.pick(doc, attributesToIndex), (_v, k) => k.startsWith('$')),
-      );
+      const formattedDocs: Array<Record<string, unknown>> = [];
+      const docsIds: unknown[] = [];
+      const invalidIds: string[] = [];
+      for (const doc of documents) {
+        const formatted = formatObjectForIndex(doc);
+        if (!VALID_DOCUMENT_ID.test(String(formatted[primaryKey]))) {
+          invalidIds.push(String(doc._id));
+          continue;
+        }
+        formattedDocs.push(formatted);
+        docsIds.push(doc._id);
+      }
+
+      if (invalidIds.length > 0) {
+        logger.warn(
+          `[processSyncBatch] Skipped ${invalidIds.length} records with an invalid ${primaryKey}: ${invalidIds.join(', ')}`,
+        );
+      }
+      if (formattedDocs.length === 0) {
+        return;
+      }
 
       try {
-        // Add documents to MeiliSearch
-        await index.addDocumentsInBatches(formattedDocs, undefined, { primaryKey });
+        const tasks = await index.addDocumentsInBatches(formattedDocs, undefined, { primaryKey });
+        await confirmTasks(index, tasks);
 
         // Update MongoDB to mark documents as indexed.
         // { timestamps: false } prevents Mongoose from touching updatedAt, preserving
         // original conversation/message timestamps (fixes sidebar chronological sort).
-        const docsIds = documents.map((doc) => doc._id);
         await this.updateMany(
           { _id: { $in: docsIds } },
           { $set: { _meiliIndex: true } },
@@ -439,25 +511,7 @@ const createMeiliMongooseModel = ({
      * Preprocesses the current document for indexing
      */
     preprocessObjectForIndex(this: DocumentWithMeiliIndex): Record<string, unknown> {
-      const object = _.omitBy(_.pick(this.toJSON(), attributesToIndex), (v, k) =>
-        k.startsWith('$'),
-      );
-
-      if (
-        object.conversationId &&
-        typeof object.conversationId === 'string' &&
-        object.conversationId.includes('|')
-      ) {
-        object.conversationId = object.conversationId.replace(/\|/g, '--');
-      }
-
-      if (object.content && Array.isArray(object.content)) {
-        /** Search indexes the full conversational record, steered words included. */
-        object.text = parseTextParts(object.content, false, { includeSteer: true });
-        delete object.content;
-      }
-
-      return object;
+      return formatObjectForIndex(this.toJSON() as Record<string, unknown>);
     }
 
     /**
