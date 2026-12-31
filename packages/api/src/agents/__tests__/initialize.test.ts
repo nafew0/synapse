@@ -5654,6 +5654,35 @@ describe('initializeAgent — execute_code capability expansion', () => {
   });
 });
 
+describe('initializeAgent — memory tools in temporary chats', () => {
+  it.each([
+    { isTemporary: false, registered: true },
+    { isTemporary: true, registered: false },
+  ])('registers the tools: $registered when temporary is $isTemporary', async (testCase) => {
+    const { agent, req, res, loadTools, db } = createMocks();
+    agent.tools = ['memory'];
+    Object.assign(req, { body: { ...req.body, isTemporary: testCase.isTemporary } });
+
+    const result = await initializeAgent(
+      {
+        req,
+        res,
+        agent,
+        loadTools,
+        endpointOption: { endpoint: EModelEndpoint.agents },
+        allowedProviders: new Set([Providers.OPENAI]),
+        isInitialAgent: true,
+        memoryAvailable: true,
+      },
+      db,
+    );
+
+    const names = (result.toolDefinitions ?? []).map(({ name }) => name);
+    expect(names.includes('set_memory')).toBe(testCase.registered);
+    expect(names.includes('delete_memory')).toBe(testCase.registered);
+  });
+});
+
 describe('initializeAgent — code-generated file thread filter (regression)', () => {
   /* Sibling-branched conversation regression. Pre-fix the priming chain
    * filtered code-generated files by `messageId IN threadMessageIds`,

@@ -65,22 +65,14 @@ export default function MemoryCard({ memory, hasUpdateAccess }: MemoryCardProps)
         )}
       </div>
 
-      {/* Row 2: Value + Date */}
+      {/* Row 2: Value + Date. Shown in full: saved facts are added to one value, so its end is the newest part. */}
       <div className="mt-1 flex min-w-0 items-baseline gap-2">
-        <OverflowTooltip
-          description={memory.value}
-          side="top"
-          focusOutline="hidden"
-          focusableWhenOverflowing={true}
-          render={
-            <p
-              dir="auto"
-              className="text-text-primary focus-visible:ring-text-primary min-w-0 flex-1 cursor-default truncate rounded-xs text-sm focus-visible:ring-2 ltr:text-left rtl:text-right"
-            >
-              {memory.value}
-            </p>
-          }
-        />
+        <p
+          dir="auto"
+          className="text-text-primary min-w-0 flex-1 text-sm wrap-break-word whitespace-pre-wrap ltr:text-left rtl:text-right"
+        >
+          {memory.value}
+        </p>
         <span className="text-text-secondary shrink-0 text-xs">
           {formatDate(memory.updated_at)}
         </span>

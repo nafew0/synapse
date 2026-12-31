@@ -1,7 +1,16 @@
 diff --git a/node_modules/@librechat/agents/dist/cjs/graphs/Graph.cjs b/node_modules/@librechat/agents/dist/cjs/graphs/Graph.cjs
-index 17f0b73..0e5005c 100644
+index 17f0b73..0ef9d0e 100644
 --- a/node_modules/@librechat/agents/dist/cjs/graphs/Graph.cjs
 +++ b/node_modules/@librechat/agents/dist/cjs/graphs/Graph.cjs
+@@ -1689,7 +1689,7 @@ var StandardGraph = class StandardGraph extends Graph {
+ 						agentContext.markSummarizationTriggered(messages.length);
+ 						return { summarizationRequest: {
+ 							remainingContextTokens: remainingContextTokens ?? 0,
+-							windowMessages: context,
++							windowMessages: providerMessages,
+ 							agentId: agentId || agentContext.agentId
+ 						} };
+ 					}
 @@ -1841,7 +1841,8 @@ var StandardGraph = class StandardGraph extends Graph {
  				}
  				return best;
@@ -12,8 +21,175 @@ index 17f0b73..0e5005c 100644
  				if (!(candidate[candidate.length - 1] instanceof _langchain_core_messages.ToolMessage)) return candidate;
  				if (require_llm.isAnthropicLike(provider, clientOptions)) return trackProviderMessageOrigins(candidate, require_core.projectAnthropicArtifactContent(candidate, maxChars));
  				if (require_llm.isOpenAILike(provider) && provider !== "deepseek" || require_llm.isGoogleLike(provider)) return trackProviderMessageOrigins(candidate, require_core.projectArtifactPayload(candidate, maxChars));
+diff --git a/node_modules/@librechat/agents/dist/cjs/messages/prune.cjs b/node_modules/@librechat/agents/dist/cjs/messages/prune.cjs
+index 9c5df4b..6178fbf 100644
+--- a/node_modules/@librechat/agents/dist/cjs/messages/prune.cjs
++++ b/node_modules/@librechat/agents/dist/cjs/messages/prune.cjs
+@@ -13,6 +13,7 @@ const require_contextPruningSettings = require("./contextPruningSettings.cjs");
+ const require_contextPruning = require("./contextPruning.cjs");
+ let _langchain_core_messages = require("@langchain/core/messages");
+ let node_util_types = require("node:util/types");
++const require_recency = require("./recency.cjs");
+ //#region src/messages/prune.ts
+ function sumTokenCounts(tokenMap, count) {
+ 	let total = 0;
+@@ -450,6 +451,29 @@ function getMessagesWithinTokenLimit({ messages: _messages, maxContextTokens, in
+ 	result.context = newContext.reverse();
+ 	return result;
+ }
++/** Fits messages to the budget without ever dropping the user's current request. */
++function fitMessagesKeepingRequest(params) {
++	const result = getMessagesWithinTokenLimit(params);
++	const { messages, indexTokenCountMap } = params;
++	const requestIndex = require_recency.findCurrentRequestIndex(messages);
++	if (requestIndex < 0 || result.context.length === 0 || result.context.includes(messages[requestIndex])) return result;
++	const request = messages[requestIndex];
++	const fitted = getMessagesWithinTokenLimit({
++		...params,
++		maxContextTokens: params.maxContextTokens - (indexTokenCountMap[requestIndex] ?? 0)
++	});
++	const systemCount = fitted.context[0]?.getType() === "system" ? 1 : 0;
++	if (fitted.context.length === systemCount) return result;
++	return {
++		...fitted,
++		context: [
++			...fitted.context.slice(0, systemCount),
++			request,
++			...fitted.context.slice(systemCount)
++		],
++		messagesToRefine: fitted.messagesToRefine.filter((message) => message !== request)
++	};
++}
+ function checkValidNumber(value) {
+ 	return typeof value === "number" && !isNaN(value) && value > 0;
+ }
+@@ -1465,7 +1489,7 @@ function createPruneMessages(factoryParams) {
+ 		const rawSpaceBudget = calibrationRatio > 0 ? Math.round(pruningBudget / calibrationRatio) : pruningBudget;
+ 		const rawSpaceInstructionTokens = calibrationRatio > 0 ? Math.round(currentInstructionTokens / calibrationRatio) : currentInstructionTokens;
+ 		const rawSpaceFormattingReserve = calibrationRatio > 0 ? Math.round(formattingReserve / calibrationRatio) : formattingReserve;
+-		const { context: initialContext, thinkingStartIndex, messagesToRefine, remainingContextTokens: initialRemainingContextTokens } = getMessagesWithinTokenLimit({
++		const { context: initialContext, thinkingStartIndex, messagesToRefine, remainingContextTokens: initialRemainingContextTokens } = fitMessagesKeepingRequest({
+ 			maxContextTokens: Math.max(0, rawSpaceBudget - rawSpaceFormattingReserve),
+ 			messages: params.messages,
+ 			indexTokenCountMap,
+@@ -1530,7 +1554,7 @@ function createPruneMessages(factoryParams) {
+ 					truncatedCount: emergency.truncated + emergency.inputs + emergency.masked,
+ 					budgetTokens: emergencyCaps.budgetTokens
+ 				});
+-				const retryResult = getMessagesWithinTokenLimit({
++				const retryResult = fitMessagesKeepingRequest({
+ 					maxContextTokens: Math.max(0, pruningBudget - formattingReserve),
+ 					messages: emergencyMessages,
+ 					indexTokenCountMap,
+@@ -1564,7 +1588,10 @@ function createPruneMessages(factoryParams) {
+ 		const rawRemaining = Math.max(0, initialRemainingContextTokens + reclaimedTokens + rawSpaceFormattingReserve);
+ 		const remainingContextTokens = Math.max(0, Math.min(pruningBudget, calibrationRatio > 0 ? Math.round(rawRemaining * calibrationRatio) : rawRemaining));
+ 		runThinkingStartIndex = thinkingStartIndex ?? -1;
+-		lastCutOffIndex = Math.max(params.messages.length - (context.length - (context[0]?.getType() === "system" ? 1 : 0)), 0);
++		const firstMessageIndex = context[0]?.getType() === "system" ? 1 : 0;
++		const requestIndex = require_recency.findCurrentRequestIndex(params.messages);
++		const requestPinned = requestIndex >= 0 && context[firstMessageIndex] === params.messages[requestIndex] && context.length - firstMessageIndex < params.messages.length - requestIndex;
++		lastCutOffIndex = Math.max(params.messages.length - (context.length - firstMessageIndex - (requestPinned ? 1 : 0)), 0);
+ 		return {
+ 			context,
+ 			indexTokenCountMap,
+diff --git a/node_modules/@librechat/agents/dist/cjs/messages/recency.cjs b/node_modules/@librechat/agents/dist/cjs/messages/recency.cjs
+index f6c8b17..bd55ae0 100644
+--- a/node_modules/@librechat/agents/dist/cjs/messages/recency.cjs
++++ b/node_modules/@librechat/agents/dist/cjs/messages/recency.cjs
+@@ -218,9 +218,19 @@ function splitToolWindowAtRecencyBoundary(messages, options) {
+ 		usedIntraTurnFallback: true
+ 	};
+ }
++/** The newest message the user typed, as opposed to an injected skill body, a steer or other synthetic context. */
++function findCurrentRequestIndex(messages) {
++	for (let i = messages.length - 1; i >= 0; i--) {
++		if (messages[i].getType() !== "human") continue;
++		const { role, isMeta, injected, source } = messages[i].additional_kwargs;
++		if (role !== "system" && isMeta !== true && injected !== true && source == null) return i;
++	}
++	return -1;
++}
+ //#endregion
+ exports.DEFAULT_INTRA_TURN_RETAIN_RATIO = DEFAULT_INTRA_TURN_RETAIN_RATIO;
+ exports.DEFAULT_RETAIN_RECENT_TURNS = DEFAULT_RETAIN_RECENT_TURNS;
++exports.findCurrentRequestIndex = findCurrentRequestIndex;
+ exports.getPairingBalancedSuffixStarts = getPairingBalancedSuffixStarts;
+ exports.resolveIntraTurnRetainTokens = resolveIntraTurnRetainTokens;
+ exports.splitAtRecencyBoundary = splitAtRecencyBoundary;
+diff --git a/node_modules/@librechat/agents/dist/cjs/summarization/input.cjs b/node_modules/@librechat/agents/dist/cjs/summarization/input.cjs
+index e1dce8d..79b62fc 100644
+--- a/node_modules/@librechat/agents/dist/cjs/summarization/input.cjs
++++ b/node_modules/@librechat/agents/dist/cjs/summarization/input.cjs
+@@ -1,5 +1,6 @@
+ const require_toolContent = require("../utils/toolContent.cjs");
+ let _langchain_core_messages = require("@langchain/core/messages");
++const require_recency = require("../messages/recency.cjs");
+ //#region src/summarization/input.ts
+ const DEFAULT_SUMMARY_OUTPUT_TOKENS = 4096;
+ const DEFAULT_RETAIN_RECENT_TOKENS = 16e3;
+@@ -9,7 +10,7 @@ var SummarizationInputTooLargeError = class extends Error {
+ 		this.name = "SummarizationInputTooLargeError";
+ 	}
+ };
+-function boundSummarizationInput({ messages, tokenCounter, budget, requiredHeadLength = messages.length, shrink = false }) {
++function boundSummarizationInput({ messages, tokenCounter, budget, requiredHeadLength = messages.length, shrink = false, provider }) {
+ 	const counts = /* @__PURE__ */ new WeakMap();
+ 	const count = (message) => {
+ 		const cached = counts.get(message);
+@@ -44,7 +45,23 @@ function boundSummarizationInput({ messages, tokenCounter, budget, requiredHeadL
+ 		}
+ 	}
+ 	const includesTail = minimumTokens <= budget;
+-	if (!includesTail && requiredTokens > budget) throw new SummarizationInputTooLargeError();
++	if (!includesTail && requiredTokens > budget) {
++		/** Too long even with every tool result emptied: leave out the oldest whole steps, never the newest. */
++		let excess = requiredTokens - budget;
++		const suffixStarts = new Set(require_recency.getPairingBalancedSuffixStarts(messages, provider));
++		for (let i = 0; i < requiredHeadLength; i++) {
++			if (i > 0 && excess <= 0 && suffixStarts.has(i)) return boundSummarizationInput({
++				messages: messages.slice(i),
++				tokenCounter,
++				budget,
++				requiredHeadLength: requiredHeadLength - i,
++				shrink,
++				provider
++			});
++			excess -= count(minimal[i]);
++		}
++		throw new SummarizationInputTooLargeError();
++	}
+ 	const end = includesTail ? messages.length : requiredHeadLength;
+ 	const additionalTokens = budget - (includesTail ? minimumTokens : requiredTokens);
+ 	const maxChars = Math.max(0, Math.floor(additionalTokens * 2 / Math.max(1, includesTail ? toolCount : requiredToolCount)));
+diff --git a/node_modules/@librechat/agents/dist/cjs/summarization/node.cjs b/node_modules/@librechat/agents/dist/cjs/summarization/node.cjs
+index c3de6f7..d84aad5 100644
+--- a/node_modules/@librechat/agents/dist/cjs/summarization/node.cjs
++++ b/node_modules/@librechat/agents/dist/cjs/summarization/node.cjs
+@@ -731,7 +731,11 @@ function createSummarizeNode({ agentContext, graph: adapterGraph, generateStepId
+ 			agentContext.markSummarizationTriggered(state.messages.length);
+ 			return { summarizationRequest: void 0 };
+ 		}
+-		const messagesToRetain = windowMessages === state.messages ? projectedTail : restoreRetainedMessages(projectedTail, state.messages);
++		/** A split inside one long turn leaves the user's request in the summarized head; keep it verbatim. */
++		const requestIndex = request.reason === "manual" || queued ? -1 : require_recency.findCurrentRequestIndex(windowMessages);
++		const keptRequest = requestIndex >= 0 && requestIndex < messagesToRefine.length ? [windowMessages[requestIndex]] : [];
++		const retainedWindow = [...keptRequest, ...projectedTail];
++		const messagesToRetain = windowMessages === state.messages ? retainedWindow : restoreRetainedMessages(retainedWindow, state.messages);
+ 		const semanticIndex = require_semanticIndex.renderCompactionSemanticIndex(agentContext.compactionSemanticIndex, messagesToRefine);
+ 		const [stepId, stepIndex] = generateStepId(`summarize-${request.agentId}`);
+ 		const placeholderSummary = {
+@@ -902,7 +906,7 @@ function createSummarizeNode({ agentContext, graph: adapterGraph, generateStepId
+ 		const summaryBlock = buildSummaryBlock({
+ 			summaryText,
+ 			tokenCount,
+-			coverage: resolveSummaryCoverage(messagesToRetain),
++			coverage: resolveSummaryCoverage(messagesToRetain.slice(keptRequest.length)),
+ 			stepId,
+ 			stepIndex: runStep.index,
+ 			modelName: summaryModel,
 diff --git a/node_modules/@librechat/agents/dist/esm/graphs/Graph.mjs b/node_modules/@librechat/agents/dist/esm/graphs/Graph.mjs
-index d2d3317..03584f9 100644
+index d2d3317..6de3906 100644
 --- a/node_modules/@librechat/agents/dist/esm/graphs/Graph.mjs
 +++ b/node_modules/@librechat/agents/dist/esm/graphs/Graph.mjs
 @@ -1,5 +1,5 @@
@@ -23,6 +199,15 @@ index d2d3317..03584f9 100644
  import { isFadingTier, isInformativeFadingTier } from "../messages/fading.mjs";
  import { SUBAGENT_REPLAY_CONTROLLER } from "../tools/subagent/SubagentReplay.mjs";
  import { AGENT_MODEL_CALL_RUN_NAME, PREEMPT_BOUNDARY_HOOK_TIMEOUT_MS, STANDARD_GRAPH_RUN_NAME } from "../common/constants.mjs";
+@@ -1689,7 +1689,7 @@ var StandardGraph = class StandardGraph extends Graph {
+ 						agentContext.markSummarizationTriggered(messages.length);
+ 						return { summarizationRequest: {
+ 							remainingContextTokens: remainingContextTokens ?? 0,
+-							windowMessages: context,
++							windowMessages: providerMessages,
+ 							agentId: agentId || agentContext.agentId
+ 						} };
+ 					}
 @@ -1841,7 +1841,8 @@ var StandardGraph = class StandardGraph extends Graph {
  				}
  				return best;
@@ -33,3 +218,178 @@ index d2d3317..03584f9 100644
  				if (!(candidate[candidate.length - 1] instanceof ToolMessage)) return candidate;
  				if (isAnthropicLike(provider, clientOptions)) return trackProviderMessageOrigins(candidate, projectAnthropicArtifactContent(candidate, maxChars));
  				if (isOpenAILike(provider) && provider !== "deepseek" || isGoogleLike(provider)) return trackProviderMessageOrigins(candidate, projectArtifactPayload(candidate, maxChars));
+diff --git a/node_modules/@librechat/agents/dist/esm/messages/prune.mjs b/node_modules/@librechat/agents/dist/esm/messages/prune.mjs
+index b3f76ea..a8d16d4 100644
+--- a/node_modules/@librechat/agents/dist/esm/messages/prune.mjs
++++ b/node_modules/@librechat/agents/dist/esm/messages/prune.mjs
+@@ -13,6 +13,7 @@ import { resolveContextPruningSettings } from "./contextPruningSettings.mjs";
+ import { applyContextPruning } from "./contextPruning.mjs";
+ import { AIMessage, ToolMessage } from "@langchain/core/messages";
+ import { isProxy } from "node:util/types";
++import { findCurrentRequestIndex } from "./recency.mjs";
+ //#region src/messages/prune.ts
+ function sumTokenCounts(tokenMap, count) {
+ 	let total = 0;
+@@ -450,6 +451,29 @@ function getMessagesWithinTokenLimit({ messages: _messages, maxContextTokens, in
+ 	result.context = newContext.reverse();
+ 	return result;
+ }
++/** Fits messages to the budget without ever dropping the user's current request. */
++function fitMessagesKeepingRequest(params) {
++	const result = getMessagesWithinTokenLimit(params);
++	const { messages, indexTokenCountMap } = params;
++	const requestIndex = findCurrentRequestIndex(messages);
++	if (requestIndex < 0 || result.context.length === 0 || result.context.includes(messages[requestIndex])) return result;
++	const request = messages[requestIndex];
++	const fitted = getMessagesWithinTokenLimit({
++		...params,
++		maxContextTokens: params.maxContextTokens - (indexTokenCountMap[requestIndex] ?? 0)
++	});
++	const systemCount = fitted.context[0]?.getType() === "system" ? 1 : 0;
++	if (fitted.context.length === systemCount) return result;
++	return {
++		...fitted,
++		context: [
++			...fitted.context.slice(0, systemCount),
++			request,
++			...fitted.context.slice(systemCount)
++		],
++		messagesToRefine: fitted.messagesToRefine.filter((message) => message !== request)
++	};
++}
+ function checkValidNumber(value) {
+ 	return typeof value === "number" && !isNaN(value) && value > 0;
+ }
+@@ -1465,7 +1489,7 @@ function createPruneMessages(factoryParams) {
+ 		const rawSpaceBudget = calibrationRatio > 0 ? Math.round(pruningBudget / calibrationRatio) : pruningBudget;
+ 		const rawSpaceInstructionTokens = calibrationRatio > 0 ? Math.round(currentInstructionTokens / calibrationRatio) : currentInstructionTokens;
+ 		const rawSpaceFormattingReserve = calibrationRatio > 0 ? Math.round(formattingReserve / calibrationRatio) : formattingReserve;
+-		const { context: initialContext, thinkingStartIndex, messagesToRefine, remainingContextTokens: initialRemainingContextTokens } = getMessagesWithinTokenLimit({
++		const { context: initialContext, thinkingStartIndex, messagesToRefine, remainingContextTokens: initialRemainingContextTokens } = fitMessagesKeepingRequest({
+ 			maxContextTokens: Math.max(0, rawSpaceBudget - rawSpaceFormattingReserve),
+ 			messages: params.messages,
+ 			indexTokenCountMap,
+@@ -1530,7 +1554,7 @@ function createPruneMessages(factoryParams) {
+ 					truncatedCount: emergency.truncated + emergency.inputs + emergency.masked,
+ 					budgetTokens: emergencyCaps.budgetTokens
+ 				});
+-				const retryResult = getMessagesWithinTokenLimit({
++				const retryResult = fitMessagesKeepingRequest({
+ 					maxContextTokens: Math.max(0, pruningBudget - formattingReserve),
+ 					messages: emergencyMessages,
+ 					indexTokenCountMap,
+@@ -1564,7 +1588,10 @@ function createPruneMessages(factoryParams) {
+ 		const rawRemaining = Math.max(0, initialRemainingContextTokens + reclaimedTokens + rawSpaceFormattingReserve);
+ 		const remainingContextTokens = Math.max(0, Math.min(pruningBudget, calibrationRatio > 0 ? Math.round(rawRemaining * calibrationRatio) : rawRemaining));
+ 		runThinkingStartIndex = thinkingStartIndex ?? -1;
+-		lastCutOffIndex = Math.max(params.messages.length - (context.length - (context[0]?.getType() === "system" ? 1 : 0)), 0);
++		const firstMessageIndex = context[0]?.getType() === "system" ? 1 : 0;
++		const requestIndex = findCurrentRequestIndex(params.messages);
++		const requestPinned = requestIndex >= 0 && context[firstMessageIndex] === params.messages[requestIndex] && context.length - firstMessageIndex < params.messages.length - requestIndex;
++		lastCutOffIndex = Math.max(params.messages.length - (context.length - firstMessageIndex - (requestPinned ? 1 : 0)), 0);
+ 		return {
+ 			context,
+ 			indexTokenCountMap,
+diff --git a/node_modules/@librechat/agents/dist/esm/messages/recency.mjs b/node_modules/@librechat/agents/dist/esm/messages/recency.mjs
+index a302962..8e82923 100644
+--- a/node_modules/@librechat/agents/dist/esm/messages/recency.mjs
++++ b/node_modules/@librechat/agents/dist/esm/messages/recency.mjs
+@@ -218,7 +218,16 @@ function splitToolWindowAtRecencyBoundary(messages, options) {
+ 		usedIntraTurnFallback: true
+ 	};
+ }
++/** The newest message the user typed, as opposed to an injected skill body, a steer or other synthetic context. */
++function findCurrentRequestIndex(messages) {
++	for (let i = messages.length - 1; i >= 0; i--) {
++		if (messages[i].getType() !== "human") continue;
++		const { role, isMeta, injected, source } = messages[i].additional_kwargs;
++		if (role !== "system" && isMeta !== true && injected !== true && source == null) return i;
++	}
++	return -1;
++}
+ //#endregion
+-export { DEFAULT_INTRA_TURN_RETAIN_RATIO, DEFAULT_RETAIN_RECENT_TURNS, getPairingBalancedSuffixStarts, resolveIntraTurnRetainTokens, splitAtRecencyBoundary };
++export { DEFAULT_INTRA_TURN_RETAIN_RATIO, DEFAULT_RETAIN_RECENT_TURNS, findCurrentRequestIndex, getPairingBalancedSuffixStarts, resolveIntraTurnRetainTokens, splitAtRecencyBoundary };
+ 
+ //# sourceMappingURL=recency.mjs.map
+\ No newline at end of file
+diff --git a/node_modules/@librechat/agents/dist/esm/summarization/input.mjs b/node_modules/@librechat/agents/dist/esm/summarization/input.mjs
+index 9d87fdd..ce017d3 100644
+--- a/node_modules/@librechat/agents/dist/esm/summarization/input.mjs
++++ b/node_modules/@librechat/agents/dist/esm/summarization/input.mjs
+@@ -1,5 +1,6 @@
+ import { cloneToolMessageWithContent, shrinkToolResultContent } from "../utils/toolContent.mjs";
+ import { ToolMessage } from "@langchain/core/messages";
++import { getPairingBalancedSuffixStarts } from "../messages/recency.mjs";
+ //#region src/summarization/input.ts
+ const DEFAULT_SUMMARY_OUTPUT_TOKENS = 4096;
+ const DEFAULT_RETAIN_RECENT_TOKENS = 16e3;
+@@ -9,7 +10,7 @@ var SummarizationInputTooLargeError = class extends Error {
+ 		this.name = "SummarizationInputTooLargeError";
+ 	}
+ };
+-function boundSummarizationInput({ messages, tokenCounter, budget, requiredHeadLength = messages.length, shrink = false }) {
++function boundSummarizationInput({ messages, tokenCounter, budget, requiredHeadLength = messages.length, shrink = false, provider }) {
+ 	const counts = /* @__PURE__ */ new WeakMap();
+ 	const count = (message) => {
+ 		const cached = counts.get(message);
+@@ -44,7 +45,23 @@ function boundSummarizationInput({ messages, tokenCounter, budget, requiredHeadL
+ 		}
+ 	}
+ 	const includesTail = minimumTokens <= budget;
+-	if (!includesTail && requiredTokens > budget) throw new SummarizationInputTooLargeError();
++	if (!includesTail && requiredTokens > budget) {
++		/** Too long even with every tool result emptied: leave out the oldest whole steps, never the newest. */
++		let excess = requiredTokens - budget;
++		const suffixStarts = new Set(getPairingBalancedSuffixStarts(messages, provider));
++		for (let i = 0; i < requiredHeadLength; i++) {
++			if (i > 0 && excess <= 0 && suffixStarts.has(i)) return boundSummarizationInput({
++				messages: messages.slice(i),
++				tokenCounter,
++				budget,
++				requiredHeadLength: requiredHeadLength - i,
++				shrink,
++				provider
++			});
++			excess -= count(minimal[i]);
++		}
++		throw new SummarizationInputTooLargeError();
++	}
+ 	const end = includesTail ? messages.length : requiredHeadLength;
+ 	const additionalTokens = budget - (includesTail ? minimumTokens : requiredTokens);
+ 	const maxChars = Math.max(0, Math.floor(additionalTokens * 2 / Math.max(1, includesTail ? toolCount : requiredToolCount)));
+diff --git a/node_modules/@librechat/agents/dist/esm/summarization/node.mjs b/node_modules/@librechat/agents/dist/esm/summarization/node.mjs
+index ce9d528..b383007 100644
+--- a/node_modules/@librechat/agents/dist/esm/summarization/node.mjs
++++ b/node_modules/@librechat/agents/dist/esm/summarization/node.mjs
+@@ -14,7 +14,7 @@ import { emitAgentLog, safeDispatchCustomEvent } from "../utils/events.mjs";
+ import { renderCompactionSemanticIndex } from "./semanticIndex.mjs";
+ import { makeIsDeferred } from "../messages/anthropicToolCache.mjs";
+ import { createRemoveAllMessage } from "../messages/reducer.mjs";
+-import { resolveIntraTurnRetainTokens, splitAtRecencyBoundary } from "../messages/recency.mjs";
++import { findCurrentRequestIndex, resolveIntraTurnRetainTokens, splitAtRecencyBoundary } from "../messages/recency.mjs";
+ import { isProviderCancellation } from "../utils/errors.mjs";
+ import { prepareProviderRequest, resolveServingModelId } from "../llm/prepareProviderRequest.mjs";
+ import { getProviderStopReasons } from "../llm/truncation.mjs";
+@@ -731,7 +731,11 @@ function createSummarizeNode({ agentContext, graph: adapterGraph, generateStepId
+ 			agentContext.markSummarizationTriggered(state.messages.length);
+ 			return { summarizationRequest: void 0 };
+ 		}
+-		const messagesToRetain = windowMessages === state.messages ? projectedTail : restoreRetainedMessages(projectedTail, state.messages);
++		/** A split inside one long turn leaves the user's request in the summarized head; keep it verbatim. */
++		const requestIndex = request.reason === "manual" || queued ? -1 : findCurrentRequestIndex(windowMessages);
++		const keptRequest = requestIndex >= 0 && requestIndex < messagesToRefine.length ? [windowMessages[requestIndex]] : [];
++		const retainedWindow = [...keptRequest, ...projectedTail];
++		const messagesToRetain = windowMessages === state.messages ? retainedWindow : restoreRetainedMessages(retainedWindow, state.messages);
+ 		const semanticIndex = renderCompactionSemanticIndex(agentContext.compactionSemanticIndex, messagesToRefine);
+ 		const [stepId, stepIndex] = generateStepId(`summarize-${request.agentId}`);
+ 		const placeholderSummary = {
+@@ -902,7 +906,7 @@ function createSummarizeNode({ agentContext, graph: adapterGraph, generateStepId
+ 		const summaryBlock = buildSummaryBlock({
+ 			summaryText,
+ 			tokenCount,
+-			coverage: resolveSummaryCoverage(messagesToRetain),
++			coverage: resolveSummaryCoverage(messagesToRetain.slice(keptRequest.length)),
+ 			stepId,
+ 			stepIndex: runStep.index,
+ 			modelName: summaryModel,

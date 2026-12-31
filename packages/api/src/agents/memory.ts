@@ -56,6 +56,7 @@ import { buildUnattendedApprovalHooks, canRunUnattended } from '~/agents/hitl/un
 import { contentFilterModelBoundBlockResponse } from '~/middleware/contentFilter';
 import { extractMemoryContent } from '~/protection/adapters/submissions';
 import { assertModelBoundContent } from '~/middleware/modelBoundContent';
+import { MEMORY_EXAMPLES, dropExampleFacts, getUserWords, splitSentences } from './examples';
 import { GenerationJobManager } from '~/stream/GenerationJobManager';
 import { getTemporalAgentInstructions } from './contextUpdates';
 import { isTemporaryTurn } from '~/conversations/retention';
@@ -183,37 +184,6 @@ export function linkMemoryAbort(replySignal: AbortSignal): {
   };
 }
 
-/**
- * Worked examples shown to the memory model as earlier chat turns, with real
- * `set_memory` calls. With them Gemma 4 caught every Bangla, Banglish and English
- * self-introduction in `docs/llmtest.py` (prompt v9: 190/190, held-out 55/55);
- * without them it missed "আমি … + question" messages. Keep them in step with
- * `FEW_SHOT` there, and keep their people and places out of the test cases.
- */
-const MEMORY_EXAMPLES: ReadonlyArray<{
-  message: string;
-  facts: ReadonlyArray<{ key: string; value: string }>;
-}> = [
-  {
-    message:
-      'আমি চট্টগ্রাম বিশ্ববিদ্যালয়ের লাইব্রেরিতে সহকারী লাইব্রেরিয়ান হিসেবে কাজ করি। নতুন বই কেনার প্রস্তাব কীভাবে লিখব?',
-    facts: [
-      {
-        key: 'work_info',
-        value: 'The user works as an Assistant Librarian at the University of Chittagong library.',
-      },
-    ],
-  },
-  { message: 'Write a 3-line birthday message for my sister.', facts: [] },
-  {
-    message: 'ami Tanvir, Rangpur e thaki. Amake always choto kore uttor dio. Ajker weather kemon?',
-    facts: [
-      { key: 'personal_info', value: "The user's name is Tanvir and the user lives in Rangpur." },
-      { key: 'preferences', value: 'The user prefers short answers.' },
-    ],
-  },
-];
-
 /** The worked examples as chat turns: user message, tool calls and results, then a short close. */
 export function memoryExampleTurns(): BaseMessage[] {
   return MEMORY_EXAMPLES.flatMap(({ message, facts }, exampleIndex) => {
@@ -292,6 +262,10 @@ export function formatMemoryContext(
  */
 export const autoMemoryInstructions =
   'Synapse remembers lasting facts about the user by itself: a background process reads every message and saves them, and the user can see or edit them in Settings. Never ask whether to remember or save something, never offer to, and never say you cannot remember earlier chats. Use the saved facts when they help.';
+
+/** Replaces the notes above in a temporary chat, where nothing the user says is saved. */
+export const temporaryMemoryInstructions =
+  'This is a temporary chat: nothing said here is saved to memory, and saved memories cannot be changed from it. If the user asks you to remember or forget something, say so. Use the facts saved from earlier chats when they help.';
 
 /** Follows the chat transcript so the memory model reviews it instead of replying to it. */
 export const MEMORY_REVIEW_REMINDER =
@@ -510,6 +484,7 @@ const limitErrorArtifact = (
  * Creates a memory tool instance with user context. A write adds the fact to
  * what the key already holds; `replace` overwrites the key. When a write would
  * pass `tokenLimit`, `compact` (if given) shortens the saved memories first.
+ * With `userWords`, text copied from a worked example is never saved.
  */
 export const createMemoryTool = ({
   userId,
@@ -524,6 +499,7 @@ export const createMemoryTool = ({
   compact,
   readStored,
   filters,
+  userWords,
   onWrite,
   ledger = createMemoryLedger({ totalTokens, tokenCountsByKey, valuesByKey }),
 }: {
@@ -542,6 +518,8 @@ export const createMemoryTool = ({
    *  see every change to the partition. */
   readStored?: () => Promise<StoredMemories>;
   filters?: FiltersConfig;
+  /** What the user wrote; pass it when the model was shown {@link memoryExampleTurns} */
+  userWords?: string;
   onWrite?: () => void;
   /** Writes are queued here so calls run in parallel can't each pass the limit
    *  check against the same total and collectively exceed `tokenLimit`. Shared with
@@ -670,7 +648,24 @@ export const createMemoryTool = ({
             return [`Invalid key "${trimmedKey}". ${MEMORY_KEY_ERROR_MESSAGE}`, undefined];
           }
 
-          return await write(trimmedKey, value, replace === true, true);
+          const fact =
+            userWords == null
+              ? value
+              : dropExampleFacts(value, userWords, [...ledger.valuesByKey.values()].join('\n'));
+          if (fact === value) {
+            return await write(trimmedKey, value, replace === true, true);
+          }
+          logger.warn('Memory Agent refused a prompt example', { keyLength: trimmedKey.length });
+          if (!fact) {
+            return ['Not saved: this repeats an example, not something the user said', undefined];
+          }
+          /** Never as a replace: the model mistook the example for the user's facts, so what it
+           *  wanted to overwrite is likely still true. Facts it restated are not added twice. */
+          const saved = normalizeFact(ledger.valuesByKey.get(trimmedKey) ?? '');
+          const added = splitSentences(fact).filter(
+            (sentence) => !saved.includes(normalizeFact(sentence)),
+          );
+          return await write(trimmedKey, added.join(' '), false, true);
         } catch (error) {
           logger.error('Memory Agent failed to set memory', getSafeErrorMetadata(error));
           return [`Error setting memory for key "${key.trim()}"`, undefined];
@@ -1059,7 +1054,7 @@ export function invalidateRequestMemories(req: object, agentId?: string): void {
 type MemoryCaller = TurnCaller & TurnConversationRequest;
 
 /**
- * Re-checks the run-level memory gate at tool-execution time: the agents
+ * Re-checks the run-level memory gate at tool-execution time: the chat is not temporary, the agents
  * `memory` capability is enabled, memory is configured, the user hasn't opted
  * out, and the user holds the required (write) permissions. The event-driven
  * executor loads tools by requested name, so this must be re-verified rather
@@ -1702,6 +1697,10 @@ export async function processMemory({
         ledger,
         compact,
         filters,
+        userWords: messages
+          .filter((message) => message._getType() === 'human')
+          .map((message) => getUserWords(getMessageText(message)))
+          .join('\n'),
       }),
       createDeleteMemoryTool({
         userId,

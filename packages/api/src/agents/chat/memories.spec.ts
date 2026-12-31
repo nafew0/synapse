@@ -1,7 +1,7 @@
 import { EImageOutputType, FileSources, MemoryAccess, MemoryScope } from 'librechat-data-provider';
 import type { AppConfig } from '@librechat/data-schemas';
+import { memoryInstructions, autoMemoryInstructions, temporaryMemoryInstructions } from '../memory';
 import { createMemoryReader, readMemorySnapshots, runsMemoryStep } from './memories';
-import { autoMemoryInstructions, memoryInstructions } from '../memory';
 import { asTurn } from './turn.helper';
 
 type Input = Parameters<typeof createMemoryReader>[0];
@@ -91,6 +91,16 @@ describe('createMemoryReader', () => {
     const { context: remote } = await setup(extracting, { savesItself: false }).read(primary);
     expect(remote).toContain(memoryInstructions);
     expect(remote).not.toContain(autoMemoryInstructions);
+  });
+
+  it('tells a temporary chat what is saved, and that nothing in it will be', async () => {
+    const req = { user, config: extracting, body: { isTemporary: true } };
+    for (const agent of [primary, editor]) {
+      const { context } = await setup(extracting, { req }).read(agent);
+      expect(context).toContain(temporaryMemoryInstructions);
+      expect(context).toContain('green');
+      expect(context).not.toContain(autoMemoryInstructions);
+    }
   });
 
   it('tells an agent only the saved facts that fit the latest messages', async () => {

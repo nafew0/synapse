@@ -4,17 +4,19 @@ import { Run, Providers, GraphEvents } from '@librechat/agents';
 import { AIMessage, ToolMessage, HumanMessage } from '@librechat/agents/langchain/messages';
 import {
   Tools,
+  Permissions,
   ErrorTypes,
   MemoryScope,
   RetentionMode,
   EModelEndpoint,
+  PermissionTypes,
   AgentCapabilities,
   MemoryAccess,
 } from 'librechat-data-provider';
 import type { BaseMessage } from '@librechat/agents/langchain/messages';
 import type { FiltersConfig } from 'librechat-data-provider';
 import type { RuntimeProviderName } from '@librechat/agents';
-import type { IUser } from '@librechat/data-schemas';
+import type { IUser, IRole } from '@librechat/data-schemas';
 import type { Response } from 'express';
 import type { UsageMetadata } from '~/stream/interfaces/IJobStore';
 import type { ServerRequest } from '~/types';
@@ -1527,6 +1529,44 @@ describe('resolveMemoryAgent', () => {
   });
 });
 
+describe('buildInlineMemoryTool in temporary chats', () => {
+  const build = (toolName: string, body: { isTemporary?: boolean }) =>
+    buildInlineMemoryTool({
+      toolName,
+      req: {
+        body,
+        user: createTestUser(),
+        config: {
+          memory: {},
+          endpoints: { [EModelEndpoint.agents]: { capabilities: [AgentCapabilities.memory] } },
+        },
+      } as unknown as ServerRequest,
+      agent: { id: 'agent_memory', memoryToolsRegistered: true },
+      userId: 'user-1',
+      memoryMethods: {
+        setMemory: jest.fn(),
+        deleteMemory: jest.fn(),
+        getFormattedMemories: jest
+          .fn()
+          .mockResolvedValue({ withKeys: '', withoutKeys: '', totalTokens: 0 }),
+      },
+      getRoleByName: jest.fn().mockResolvedValue({
+        permissions: {
+          [PermissionTypes.MEMORIES]: {
+            [Permissions.USE]: true,
+            [Permissions.CREATE]: true,
+            [Permissions.UPDATE]: true,
+          },
+        },
+      } as unknown as IRole),
+    });
+
+  it.each(['set_memory', 'delete_memory'])('withholds %s only there', async (toolName) => {
+    await expect(build(toolName, { isTemporary: true })).resolves.toBeNull();
+    await expect(build(toolName, {})).resolves.toMatchObject({ name: toolName });
+  });
+});
+
 describe('getRequestMemories caching', () => {
   it('memoizes per request, then re-fetches after invalidation', async () => {
     const getFormattedMemories = jest
@@ -2459,5 +2499,94 @@ describe('temporary turns never write memories', () => {
     expect(memoryMethods.deleteMemory).toHaveBeenCalledWith(
       expect.objectContaining({ key: 'preferences' }),
     );
+  });
+});
+
+describe('processMemory example leaks', () => {
+  const work = 'The user is an Instructor at Sylhet Polytechnic Institute.';
+  const leaked =
+    'The user is an Assistant Librarian at the University of Chittagong library.\nThe user teaches physics at Khulna Zilla School.';
+
+  /** Runs memory with a model that makes the given `set_memory` call, and returns what was saved. */
+  async function save(input: string, args: { key: string; value: string; replace?: boolean }) {
+    const setMemory = jest.fn().mockResolvedValue({ ok: true });
+    await processMemory({
+      res: { headersSent: false } as Response,
+      userId: 'user-1',
+      setMemory,
+      deleteMemory: jest.fn(),
+      messages: [new HumanMessage(`# Current Chat:\n\n${input}`)],
+      memory: work,
+      messageId: 'msg-1',
+      conversationId: 'conv-1',
+      instructions: 'test',
+      valuesByKey: new Map([['work_info', work]]),
+    });
+    const [{ graphConfig }] = (Run.create as jest.Mock).mock.calls.slice(-1)[0];
+    const [setTool] = graphConfig.tools as ReturnType<typeof createMemoryTool>[];
+    const result = await setTool.invoke({
+      type: 'tool_call',
+      id: 'call-1',
+      name: 'set_memory',
+      args,
+    });
+    return { saved: setMemory.mock.calls.map(([call]) => call.value), result };
+  }
+
+  const khulna = 'Human: I now teach physics at Khulna Zilla School.';
+
+  it('adds the real fact and overwrites nothing when a replace carries an example', async () => {
+    const { saved } = await save(khulna, { key: 'work_info', value: leaked, replace: true });
+    expect(saved).toEqual([`${work} The user teaches physics at Khulna Zilla School.`]);
+  });
+
+  it('does not repeat saved facts the model restated around the example', async () => {
+    const { saved } = await save(khulna, {
+      key: 'work_info',
+      value: `${leaked} ${work}`,
+      replace: true,
+    });
+    expect(saved).toEqual([`${work} The user teaches physics at Khulna Zilla School.`]);
+  });
+
+  it('saves nothing and reports nothing when the value is only an example', async () => {
+    const value =
+      'The user works as an Assistant Librarian at the University of Chittagong library.';
+    const { saved, result } = await save(khulna, { key: 'work_info', value });
+    expect(saved).toEqual([]);
+    expect(result.artifact).toBeUndefined();
+  });
+
+  it('does not count the words of the assistant as the words of the user', async () => {
+    const value = 'The user is a librarian.';
+    const chat = 'Human: Where can I read?\nAI: Ask a librarian.\nHuman: Thanks';
+    expect((await save(chat, { key: 'work_info', value })).saved).toEqual([]);
+  });
+
+  it('saves the same fact for a user who says it', async () => {
+    const value = 'The user is an Assistant Librarian at the University of Chittagong.';
+    const { saved } = await save('Human: ami CU library te assistant librarian', {
+      key: 'work_info',
+      value,
+      replace: true,
+    });
+    expect(saved).toEqual([value]);
+  });
+
+  it('lets a rewrite keep an example-like fact that was already saved', async () => {
+    const tool = createMemoryTool({
+      userId: 'user-1',
+      setMemory: jest.fn().mockResolvedValue({ ok: true }),
+      valuesByKey: new Map([['work_info', 'The user is a Librarian at BUET.']]),
+      userWords: 'I was promoted to head of section.',
+    });
+    const value = 'The user is a Librarian and head of section at BUET.';
+    const result = await tool.invoke({
+      type: 'tool_call',
+      id: 'call-1',
+      name: 'set_memory',
+      args: { key: 'work_info', value, replace: true },
+    });
+    expect(result.artifact[Tools.memory].value).toBe(value);
   });
 });

@@ -12,6 +12,7 @@ import {
 import { AskUserQuestionToolDefinition } from '~/agents/hitl/askUserQuestionTool';
 import { documentReadToolDefinition } from '~/files/unstructured/definitions';
 import { fileAuthoringToolkit } from '~/files/authoring/definitions';
+import { findPhotosDefinition } from '~/tools/photos/definitions';
 import { firecrawlToolkit } from '~/tools/firecrawl/definitions';
 import { institutionFormatToolDefinition } from '~/formats/tool';
 import { institutionKbToolDefinition } from '~/kb/tool';
@@ -378,6 +379,10 @@ export const toolDefinitions: Record<string, ToolRegistryDefinition> = {
   },
   read_web_page: {
     ...webpageReaderDefinitionFor(LEGACY_WEBPAGE_READER_TOOL_NAME),
+    toolType: 'builtin',
+  },
+  find_photos: {
+    ...findPhotosDefinition,
     toolType: 'builtin',
   },
   institution_kb: {

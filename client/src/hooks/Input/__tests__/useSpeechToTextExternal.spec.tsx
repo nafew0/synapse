@@ -483,6 +483,23 @@ describe('useSpeechToTextExternal', () => {
     ]);
   });
 
+  it('says voice input is unavailable when the provider refuses, not that the recording failed', async () => {
+    const { result } = setup();
+    await start(result.current.externalStartRecording);
+    const recorder = FakeMediaRecorder.instances[0];
+    act(() => recorder.emitData(new Blob(['take'], { type: 'audio/webm' })));
+    act(() => result.current.externalStopRecording());
+
+    const refusal = {
+      response: { status: 500, data: { code: 'model_unavailable', requestId: 'req-1' } },
+    };
+    act(() => mockProcessAudio.mock.calls[0]?.[1]?.onError?.(refusal));
+
+    expect(toastsShown()).toEqual([
+      { message: textOf('com_nav_stt_unavailable'), status: 'warning' },
+    ]);
+  });
+
   it('asks the user to wait while the previous take is still being transcribed', async () => {
     const { result } = setup();
     await start(result.current.externalStartRecording);

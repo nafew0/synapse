@@ -50,6 +50,8 @@ V1 = {
     "matrix": ["SWOT", "Matrix Diagram"],
     "comparison": ["Comparison"],
     "kpi": ["Data Analysis", "KPI Dashboard"],
+    "list": ["Framework", "Agenda", "Pillar", "Goals", "Tables of Content", "Summary", "Introduction", "Objective", "Mission", "Vision"],
+    "stats": ["Numbers", "Big Data", "Annual Report", "Demographic", "Growth"],
 }
 NUMBERED = re.compile(r"^(?:title|milestone|step|phase|stage|option|level)\s*0?(\d{1,2})$", re.I)
 NUMBER = re.compile(r"^0?(\d{1,2})$")
@@ -176,6 +178,8 @@ def analyse(slide_xml, width, height, kind):
         raise Reject(f"{len(heads)} item headings")
     if any(abs(s - 1) > 0.02 for t in heads + bodies for s in t["scale"]):
         raise Reject("text inside a resized group")
+    if kind == "stats" and numbers and not values:
+        values, numbers = numbers, []
     order_items(heads, kind)
     items = [{"text" if merged else "head": h} for h in heads]
     for role, slots in (("body", bodies), ("number", numbers), ("value", values), ("date", dates)):
@@ -340,7 +344,7 @@ def candidates(catalogue, picks, kinds):
     if picks:
         chosen = json.loads(Path(picks).read_text(encoding="utf8"))
         by_id = {row["id"].replace("-powerpoint-infographics", ""): row for row in rows}
-        return [(by_id[pick["id"]], pick["kind"]) for pick in chosen]
+        return [({**by_id[pick["id"]], "about": pick.get("about")}, pick["kind"]) for pick in chosen]
     wanted = {topic: kind for kind, topics in V1.items() if kind in kinds for topic in topics}
     return [(row, wanted[row["topic"]]) for row in rows if row["pack"] == "A" and row["topic"] in wanted]
 
@@ -393,6 +397,7 @@ def build(catalogue, library, picks=None, kinds=tuple(V1)):
         manifest.append({
             "id": row["id"].replace("-powerpoint-infographics", ""),
             "kind": kind,
+            **({"about": row["about"]} if row.get("about") else {}),
             "items": len(items),
             "roles": roles + (["centre"] if centre_slot else []),
             "bbox": bounding_box(tree),
@@ -430,7 +435,7 @@ def main(argv):
     parser = argparse.ArgumentParser(description="Prepare infographic slides into a library.")
     parser.add_argument("catalogue")
     parser.add_argument("library", type=Path)
-    parser.add_argument("--pick", help="JSON list of {id, kind} to build instead of the version 1 folders")
+    parser.add_argument("--pick", help="JSON list of {id, kind, about?} to build instead of the version 1 folders")
     parser.add_argument("--kinds", default=",".join(V1))
     parser.add_argument("--reasons", action="store_true", help="print why each rejected slide was set aside")
     args = parser.parse_args(argv)

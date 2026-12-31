@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { RequestHandler } from 'express';
 import type { KbFormatHooks, AdminFormatDeps } from '~/admin/formats';
 import type { KnowledgeDeps } from './knowledge';
+import type { UsageReportDeps } from './usage';
 import type { GroupDeps } from './groups';
 import { createProductKeyGuard, createTaskCostHandlers } from '~/usage/costs';
 import { createConsoleFormatHandlers } from './formats';
@@ -35,6 +36,8 @@ export interface InstitutionAdminRouterDeps {
     drafter: AdminFormatDeps['drafter'];
     hooks: KbFormatHooks;
   };
+  /** synapse-admin's institution-admin token tables, for `/usage/models` and `/usage/members`. */
+  usage: UsageReportDeps;
 }
 
 /**
@@ -72,7 +75,7 @@ export function createBdrenRouter(deps: InstitutionAdminRouterDeps): Router {
     deleteConfig: deps.deleteConfig,
     issuer: deps.issuer,
   });
-  const usage = createUsageHandlers();
+  const usage = createUsageHandlers(deps.usage);
   const costs = createTaskCostHandlers();
 
   const router = Router();
@@ -113,6 +116,8 @@ export function createBdrenRouter(deps: InstitutionAdminRouterDeps): Router {
     institution.patch('/formats/:formatId/fields/:field', formats.updateField as RequestHandler);
     institution.delete('/formats/:formatId/fields/:field', formats.removeField as RequestHandler);
   }
+  institution.get('/usage/models', usage.models as RequestHandler);
+  institution.get('/usage/members', usage.members as RequestHandler);
   router.use('/institutions/:orgId', institution);
   return router;
 }

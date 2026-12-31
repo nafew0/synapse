@@ -45,7 +45,6 @@ const RAIL_LABELS: Record<string, TranslationKeys | undefined> = {
   conversations: 'com_nav_rail_chats',
   skills: 'com_ui_skills',
   prompts: 'com_ui_prompts',
-  memories: 'com_nav_rail_memory',
   files: 'com_nav_rail_files',
   agents: 'com_nav_rail_agents',
   assistants: 'com_nav_rail_assistants',

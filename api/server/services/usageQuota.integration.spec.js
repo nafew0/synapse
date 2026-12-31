@@ -512,7 +512,9 @@ describe('usageQuota reservations (replica set)', () => {
       const month = new Date(meterFor(summary, 'tokens', 'month').resetsAt);
       expect(week.getUTCDay()).toBe(1);
       expect(month.getUTCDate()).toBe(1);
-      expect(week.getTime()).toBeLessThanOrEqual(month.getTime());
+      const days = (date) => (date.getTime() - Date.now()) / 86_400_000;
+      expect(days(week)).toBeLessThanOrEqual(7);
+      expect(days(month)).toBeLessThanOrEqual(31);
     });
 
     /** An unlimited override reports usage with no ceiling rather than hiding it. */

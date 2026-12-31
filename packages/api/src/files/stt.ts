@@ -6,11 +6,12 @@ import {
 } from 'librechat-data-provider';
 import type { Readable } from 'node:stream';
 import type { Response } from 'express';
-import type { RequestUser } from '~/types';
+import type { RequestUser, ServerRequest } from '~/types';
 import { OpenIDReauthRequiredError, sendOpenIDReauthResponse } from '~/utils/oidc';
 import { getBlockedUninspectableFileField } from '~/protection/files';
 import { addConfiguredHeaders, getSafeErrorMetadata } from '~/utils';
 import { resolveConfigSecret } from '~/admin/secrets';
+import { toPublicErrorBody } from '~/errors/public';
 
 const DEFAULT_OPENAI_STT_URL = 'https://api.openai.com/v1/audio/transcriptions';
 
@@ -167,10 +168,20 @@ export function getBlockedUninspectableSTTErrorField(
 }
 
 /** Sends a 401 reauth response for OpenID token errors or logs and replies 500 for STT failures. */
-export function handleSTTServiceError(error: unknown, res: Response): void {
+export function handleSTTServiceError(
+  error: unknown,
+  res: Response,
+  req?: Pick<ServerRequest, 'user' | 'originalUrl'> & { requestId?: string },
+): void {
   if (sendOpenIDReauthResponse(error, res)) {
     return;
   }
   logger.error('[STT] An error occurred while processing the audio:', getSafeErrorMetadata(error));
-  res.sendStatus(500);
+  res.status(500).json(
+    toPublicErrorBody(getSafeErrorMetadata(error), {
+      requestId: req?.requestId,
+      userId: req?.user?.id,
+      route: req?.originalUrl?.split('?')[0],
+    }),
+  );
 }

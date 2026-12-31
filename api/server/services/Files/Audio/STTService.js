@@ -416,7 +416,7 @@ class STTService {
       }
       res.json({ text });
     } catch (error) {
-      handleSTTServiceError(error, res);
+      handleSTTServiceError(error, res, req);
     } finally {
       try {
         await removeStagedUpload(req.file.path);

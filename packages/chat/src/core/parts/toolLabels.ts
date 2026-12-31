@@ -27,6 +27,7 @@ export type ToolFriendlyNameKey =
   | 'com_ui_background_tasks'
   | 'com_ui_tool_name_web_search'
   | 'com_ui_tool_name_read_web_page'
+  | 'com_ui_tool_name_find_photos'
   | 'com_ui_tool_name_save_files'
   | 'com_ui_tool_name_a2a_step'
   | 'com_ui_tool_name_image_gen'
@@ -65,6 +66,7 @@ export function getToolFriendlyNameKeys(): Readonly<Record<string, ToolFriendlyN
     webpage_reader: 'com_ui_tool_name_read_web_page',
     read_web_page: 'com_ui_tool_name_read_web_page',
     firecrawl_scrape: 'com_ui_tool_name_read_web_page',
+    find_photos: 'com_ui_tool_name_find_photos',
     image_gen_oai: 'com_ui_tool_name_image_gen',
     image_edit_oai: 'com_ui_tool_name_image_edit',
     gemini_image_gen: 'com_ui_tool_name_image_gen',

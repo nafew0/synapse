@@ -11632,6 +11632,34 @@ describe('AgentClient - titleConvo', () => {
       expect(parallelAgent.additional_instructions).toContain(memoryContent);
     });
 
+    it('should tell the model that a temporary chat saves nothing', async () => {
+      const memoryContent = 'User prefers dark mode.';
+      client.useMemory = jest
+        .fn()
+        .mockResolvedValue({ withKeys: memoryContent, withoutKeys: memoryContent });
+      mockReq.config.memory.agent = { enabled: true, id: 'memory-agent' };
+      mockReq.body = { ...mockReq.body, isTemporary: true };
+
+      await client.buildMessages(
+        [
+          {
+            messageId: 'msg-1',
+            parentMessageId: null,
+            sender: 'User',
+            text: 'Hello',
+            isCreatedByUser: true,
+          },
+        ],
+        null,
+        { instructions: 'Base instructions', additional_instructions: null },
+      );
+
+      const { additional_instructions: context } = client.options.agent;
+      expect(context).toContain('This is a temporary chat');
+      expect(context).toContain(memoryContent);
+      expect(context).not.toContain('a background process reads every message');
+    });
+
     it('should not modify parallel agents when no memory context is available', async () => {
       client.useMemory = jest.fn().mockResolvedValue(undefined);
 
@@ -12155,6 +12183,33 @@ describe('AgentClient - titleConvo', () => {
       expect(mockInitializeAgent).not.toHaveBeenCalled();
       expect(mockCreateMemoryProcessor).not.toHaveBeenCalled();
       expect(client.processMemory).toBeUndefined();
+    });
+
+    it.each([
+      ['the request is temporary', { body: { isTemporary: true } }],
+      ['the stored conversation is temporary', { resolvedConversation: { isTemporary: true } }],
+    ])('should read memories but never save them when %s', async (_name, request) => {
+      Object.assign(mockReq, request);
+      mockCheckAccess.mockResolvedValue(true);
+      mockGetFormattedMemories.mockResolvedValue({
+        withKeys: 'food: likes pasta',
+        withoutKeys: 'likes pasta',
+        totalTokens: 3,
+      });
+      mockInitializeAgent.mockResolvedValue({ ...mockAgent, provider: EModelEndpoint.openAI });
+      mockCreateMemoryProcessor.mockImplementation(
+        jest.requireActual('@librechat/api').createMemoryProcessor,
+      );
+
+      client = new AgentClient(mockOptions);
+      client.conversationId = 'convo-123';
+      client.responseMessageId = 'response-123';
+
+      const result = await client.useMemory();
+
+      expect(result).toEqual({ withKeys: 'food: likes pasta', withoutKeys: 'likes pasta' });
+      expect(client.processMemory).toBeUndefined();
+      mockCreateMemoryProcessor.mockReset();
     });
 
     it('should not initialize auto-processing when no memories exist', async () => {

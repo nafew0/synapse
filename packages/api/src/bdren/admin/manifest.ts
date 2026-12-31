@@ -35,7 +35,11 @@ export const ADMIN_SECTIONS: readonly ManifestSection[] = [
   {
     key: 'usage',
     title: 'Usage',
-    paths: { daily: 'GET /api/bdren/institutions/{orgId}/usage/daily?start&end' },
+    paths: {
+      daily: 'GET /api/bdren/institutions/{orgId}/usage/daily?start&end',
+      models: 'GET /api/bdren/institutions/{orgId}/usage/models?start&end',
+      members: 'GET /api/bdren/institutions/{orgId}/usage/members?start&end',
+    },
   },
 ];
 

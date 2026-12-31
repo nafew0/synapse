@@ -20,7 +20,13 @@ const PARTITION_PERSONAL = 'personal';
 export default function SavedMemories() {
   const localize = useLocalize();
   const { user } = useAuthContext();
-  const { data: memData, isLoading, isError, refetch } = useMemoriesQuery();
+  /** The background agent can save after a reply has ended, when no event reaches this page. */
+  const {
+    data: memData,
+    isLoading,
+    isError,
+    refetch,
+  } = useMemoriesQuery({ refetchOnMount: 'always' });
   const [searchQuery, setSearchQuery] = useState('');
   const [partitionFilter, setPartitionFilter] = useState(PARTITION_ALL);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);

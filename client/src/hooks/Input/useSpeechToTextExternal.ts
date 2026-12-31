@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useAtomValue } from 'jotai';
 import { useRecoilState } from 'recoil';
 import { useToastContext } from '@librechat/client';
+import { PublicErrorCodes } from 'librechat-data-provider';
 import type { TranslationKeys } from '~/hooks/useLocalize';
 import { getErrorInfo, getErrorMessage, recordError } from '~/utils/errors';
 import { useSpeechToTextMutation } from '~/data-provider';
@@ -10,6 +11,12 @@ import useLocalize from '../useLocalize';
 import { isSilent } from './silence';
 import { logger } from '~/utils';
 import store from '~/store';
+
+/** Failures on the provider's side (no credit, bad key, outage): the recording itself was fine. */
+const voiceUnavailableCodes = new Set<string>([
+  PublicErrorCodes.MODEL_UNAVAILABLE,
+  PublicErrorCodes.SERVICE_UNAVAILABLE,
+]);
 
 export const getBestSupportedMimeType = (
   isTypeSupported: (type: string) => boolean = (type) =>
@@ -199,11 +206,12 @@ const useSpeechToTextExternal = (
           return;
         }
         failedRecordingRef.current = { formData, takeId };
-        recordError(getErrorInfo(error));
-        showRetryWarning(
-          getErrorMessage(error, localize, 'com_ui_speech_transcription_failed'),
-          () => retryTranscriptionRef.current(),
-        );
+        const info = getErrorInfo(error);
+        recordError(info);
+        const message = voiceUnavailableCodes.has(info.code)
+          ? localize('com_nav_stt_unavailable')
+          : getErrorMessage(error, localize, 'com_ui_speech_transcription_failed');
+        showRetryWarning(message, () => retryTranscriptionRef.current());
         setIsRequestBeingMade(false);
         onTranscriptionSettled(takeId);
       },

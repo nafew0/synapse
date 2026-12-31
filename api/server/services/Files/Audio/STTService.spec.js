@@ -3,6 +3,7 @@ jest.mock('axios');
 jest.mock('form-data');
 jest.mock('https-proxy-agent');
 jest.mock('@librechat/data-schemas', () => ({
+  ...jest.requireActual('@librechat/data-schemas'),
   logger: { warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
 }));
 jest.mock('@librechat/api', () => ({
@@ -574,7 +575,11 @@ describe('STT transcript content filtering', () => {
 
     await service.processSpeechToText(createRequest({}), res);
 
-    expect(res.sendStatus).toHaveBeenCalledWith(500);
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.json).toHaveBeenCalledWith({
+      code: 'service_unavailable',
+      requestId: expect.any(String),
+    });
     expect(logger.error).toHaveBeenCalledWith(
       '[STT] An error occurred while processing the audio:',
       { type: 'Error', status: 503 },

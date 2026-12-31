@@ -11,8 +11,10 @@ import {
   memoryInstructions,
   formatMemoryContext,
   autoMemoryInstructions,
+  temporaryMemoryInstructions,
 } from '../memory';
 import { isMemoryAgentEnabled, memoryTextForPrompt } from '~/memory';
+import { isTemporaryTurn } from '~/conversations/retention';
 import { getSafeErrorMetadata } from '~/utils/errors';
 import { readMemoryReader } from './state';
 
@@ -26,25 +28,31 @@ const PARTIAL_MEMORY_NOTE =
 /**
  * The memory text of one agent's instructions. When a memory step follows the turn, the model is
  * told memory saves itself; otherwise `formatMemoryContext` decides, announcing an empty store
- * only to agents that can use memory.
+ * only to agents that can use memory. A temporary chat is told that nothing in it is saved.
  */
 function buildMemoryContext(
   { text, partial, hasSaved }: PromptMemoryText,
-  { savesItself, announceEmpty }: { savesItself: boolean; announceEmpty: boolean },
+  {
+    temporary,
+    savesItself,
+    announceEmpty,
+  }: { temporary: boolean; savesItself: boolean; announceEmpty: boolean },
 ): string | undefined {
-  if (!savesItself) {
+  if (temporary && !text && !savesItself) {
+    return undefined;
+  }
+  if (!savesItself && !temporary) {
     const context = formatMemoryContext(text ?? '', { announceEmpty });
     return partial
       ? context?.replace(memoryInstructions, `${memoryInstructions}\n${PARTIAL_MEMORY_NOTE}`)
       : context;
   }
+  const notes = temporary ? temporaryMemoryInstructions : autoMemoryInstructions;
   if (text) {
     const scope = partial ? `\n${PARTIAL_MEMORY_NOTE}` : '';
-    return `${autoMemoryInstructions}${scope}\n\n# Existing memory about the user:\n${text}`;
+    return `${notes}${scope}\n\n# Existing memory about the user:\n${text}`;
   }
-  return hasSaved
-    ? autoMemoryInstructions
-    : `${autoMemoryInstructions}\n\nNothing is saved about this user yet.`;
+  return hasSaved ? notes : `${notes}\n\nNothing is saved about this user yet.`;
 }
 
 /** What one agent of a run is told about the person. */
@@ -92,6 +100,7 @@ export function createMemoryReader({
   const loaded = getMemoryAgentId(primary);
   const extracts = isMemoryAgentEnabled(req.config?.memory);
   const filtered = hasActivePiiPatterns(req.config?.filters?.memories?.pii);
+  const temporary = isTemporaryTurn(req);
   const entries = new Map<string | undefined, Promise<MemoryEntries>>();
 
   const read = async (agentId?: string): Promise<LoadedMemories | undefined> => {
@@ -130,7 +139,7 @@ export function createMemoryReader({
           recentMessages: recentMessages ?? [],
           memories: recentMessages ? found : { ...found, valuesByKey: undefined },
         }),
-        { savesItself, announceEmpty: edits || extracts },
+        { temporary, savesItself, announceEmpty: edits || extracts },
       ),
       contents,
     };

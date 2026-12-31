@@ -4,6 +4,7 @@ import { Tools } from 'librechat-data-provider';
 import { cn, Button, useLocalize, disclosureChevronVariants } from '@librechat/client';
 import type { MemoryArtifact, TAttachment } from 'librechat-data-provider';
 import type { CSSProperties, NamedExoticComponent } from 'react';
+import type { TranslationKeys } from '@librechat/client';
 import { toolPanelSpacingClassName } from '../../react/parts/disclosure';
 import useExpandCollapse from './useExpandCollapse';
 import MemoryInfo from './MemoryInfo';
@@ -26,6 +27,15 @@ const isUnlinkedMemoryArtifact = (
  * list instead, avoiding a second pass per render. */
 export const hasMemoryArtifacts = (attachments?: TAttachment[]): boolean =>
   attachments?.some(isUnlinkedMemoryArtifact) ?? false;
+
+const getLabelKey = (artifacts: MemoryArtifact[], hasErrors: boolean): TranslationKeys => {
+  if (hasErrors) {
+    return 'com_ui_memory_error';
+  }
+  return artifacts.every((artifact) => artifact.type === 'delete')
+    ? 'com_ui_memory_removed'
+    : 'com_ui_memory_updated';
+};
 
 export interface MemoryArtifactsProps {
   attachments?: TAttachment[];
@@ -64,6 +74,8 @@ const MemoryArtifacts: NamedExoticComponent<MemoryArtifactsProps> = memo(functio
     return null;
   }
 
+  const label = localize(getLabelKey(memoryArtifacts, hasErrors));
+
   return (
     <>
       <div className="relative my-1.5 flex h-5 shrink-0 items-center gap-2.5">
@@ -73,7 +85,7 @@ const MemoryArtifacts: NamedExoticComponent<MemoryArtifactsProps> = memo(functio
           onClick={() => setShowInfo((prev) => !prev)}
           aria-expanded={showInfo}
           aria-controls={contentId}
-          aria-label={localize('com_ui_memory_updated')}
+          aria-label={label}
         >
           {/* The row's ink sits on this box, not on the button, which owns its own color: the
               status color at rest, the primary ink under the pointer. */}
@@ -105,9 +117,7 @@ const MemoryArtifacts: NamedExoticComponent<MemoryArtifactsProps> = memo(functio
                 fill="currentColor"
               />
             </svg>
-            <span className="tool-status-text font-medium">
-              {hasErrors ? localize('com_ui_memory_error') : localize('com_ui_memory_updated')}
-            </span>
+            <span className="tool-status-text font-medium">{label}</span>
             <ChevronDown
               className={cn(
                 disclosureChevronVariants({ expanded: showInfo }),
@@ -129,7 +139,7 @@ const MemoryArtifacts: NamedExoticComponent<MemoryArtifactsProps> = memo(functio
           } as CSSProperties
         }
         role="group"
-        aria-label={localize('com_ui_memory_updated')}
+        aria-label={label}
         aria-hidden={!showInfo || undefined}
       >
         <div className="overflow-hidden" ref={expandRef}>

@@ -33,20 +33,23 @@ async function getModelCatalog(tenantId) {
   return { modelSpecs, agents };
 }
 
+async function labelsForTenant(tenantId, restrictToLabeled) {
+  const { modelSpecs, agents } = await getModelCatalog(tenantId);
+  const agentModels = new Map(Array.from(agents, ([id, agent]) => [id, agent.model]));
+
+  return { index: buildModelLabelIndex({ modelSpecs, agentModels }), restrictToLabeled };
+}
+
 /**
  * Resolves the label index for a tenant, plus whether this caller may see the
  * unlabeled rows. Institution admins see the report their members' UI shows;
  * platform superadmins keep the raw, unfiltered view for billing.
  */
-async function resolveUsageLabels(req) {
-  const { modelSpecs, agents } = await getModelCatalog(req.adminTenantId);
-  const agentModels = new Map(Array.from(agents, ([id, agent]) => [id, agent.model]));
+const resolveUsageLabels = (req) =>
+  labelsForTenant(req.adminTenantId, req.isPlatformSuperadmin !== true);
 
-  return {
-    index: buildModelLabelIndex({ modelSpecs, agentModels }),
-    restrictToLabeled: req.isPlatformSuperadmin !== true,
-  };
-}
+/** The institution admin's view of a tenant's usage: labeled models only, no cost. */
+const resolveInstitutionUsageLabels = (tenantId) => labelsForTenant(tenantId, true);
 
 /**
  * The models a tenant's members can pick today, keyed exactly as the quota
@@ -73,4 +76,4 @@ async function getQuotaModelSources(tenantId) {
   });
 }
 
-module.exports = { getQuotaModelSources, resolveUsageLabels };
+module.exports = { getQuotaModelSources, resolveInstitutionUsageLabels, resolveUsageLabels };
