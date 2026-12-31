@@ -25,6 +25,16 @@ export function useSettingsContext(): SettingsContextValue {
     permission: Permissions.USE,
   });
 
+  const canUseMemories = useHasAccess({
+    permissionType: PermissionTypes.MEMORIES,
+    permission: Permissions.USE,
+  });
+  const canReadMemories = useHasAccess({
+    permissionType: PermissionTypes.MEMORIES,
+    permission: Permissions.READ,
+  });
+  const hasMemoryAccess = canUseMemories === true && canReadMemories === true;
+
   const balanceEnabled = startupConfig?.balance?.enabled === true;
   /** The endpoint 204s for a member with no tenant or no institution, so the
    *  presence of meters is itself the signal that a policy applies. */
@@ -50,6 +60,7 @@ export function useSettingsContext(): SettingsContextValue {
       quotaInCredits,
       hasAnyPersonalizationFeature,
       hasMemoryOptOut,
+      hasMemoryAccess,
       hasStatefulCodeSessions,
       hasRemoteAgents: hasRemoteAgentsBool,
       hasUserProvidedEndpoints,
@@ -67,6 +78,7 @@ export function useSettingsContext(): SettingsContextValue {
       quotaInCredits,
       hasAnyPersonalizationFeature,
       hasMemoryOptOut,
+      hasMemoryAccess,
       hasStatefulCodeSessions,
       hasRemoteAgentsBool,
       hasUserProvidedEndpoints,

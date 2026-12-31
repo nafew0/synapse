@@ -11,6 +11,7 @@ jest.mock('~/hooks', () => ({
     const translations: Record<string, string> = {
       com_ui_memory_updated: 'Updated saved memory',
       com_ui_memory_error: 'Memory Error',
+      com_ui_memory_removed: 'Deleted memory',
     };
     return translations[key] || key;
   },
@@ -69,6 +70,15 @@ describe('MemoryArtifacts', () => {
       expect(button).toHaveClass('text-text-secondary-alt');
       expect(button).toHaveClass('hover:text-text-primary');
       expect(button).not.toHaveClass('text-status-error');
+    });
+
+    test('says a memory was deleted only when nothing else changed', () => {
+      const deleted = createMemoryAttachment('delete', 'memory1');
+      const { rerender } = render(<MemoryArtifacts attachments={[deleted]} />);
+      expect(screen.getByRole('button', { name: 'Deleted memory' })).toBeInTheDocument();
+
+      rerender(<MemoryArtifacts attachments={[deleted, createMemoryAttachment('update', 'b')]} />);
+      expect(screen.getByRole('button', { name: 'Updated saved memory' })).toBeInTheDocument();
     });
 
     test('displays error message when errors are present', () => {

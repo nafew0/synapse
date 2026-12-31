@@ -2990,6 +2990,10 @@ export enum SettingsTabValues {
    */
   LANGFUSE = 'langfuse',
   /**
+   * Tab for Memories
+   */
+  MEMORIES = 'memories',
+  /**
    * Tab for Beta Features
    */
   BETA = 'beta',
