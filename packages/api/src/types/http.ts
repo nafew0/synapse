@@ -18,6 +18,8 @@ export type RequestBody = {
   endpointOption?: Partial<TEndpointOption>;
   /** Browser IANA timezone used to resolve local-time prompt variables (e.g. `{{current_datetime}}`). */
   timezone?: string;
+  /** Whether the turn is sent from a temporary chat; multipart requests send it as text. */
+  isTemporary?: boolean | string | null;
 };
 
 export type ServerRequest = Request<unknown, unknown, RequestBody> & {

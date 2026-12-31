@@ -1,9 +1,17 @@
 import { Types } from 'mongoose';
-import { Tools, MemoryScope } from 'librechat-data-provider';
+import {
+  Tools,
+  Permissions,
+  MemoryScope,
+  EModelEndpoint,
+  PermissionTypes,
+  AgentCapabilities,
+} from 'librechat-data-provider';
 import { Run, Providers, GraphEvents } from '@librechat/agents';
 import { logger } from '@librechat/data-schemas';
 import type { UsageMetadata } from '~/stream/interfaces/IJobStore';
-import type { IUser } from '@librechat/data-schemas';
+import type { IUser, IRole } from '@librechat/data-schemas';
+import type { ServerRequest } from '~/types';
 import type { Response } from 'express';
 import {
   processMemory,
@@ -16,6 +24,7 @@ import {
   invalidateRequestMemories,
   agentHasInlineMemoryTools,
   buildInlineMemoryContext,
+  buildInlineMemoryTool,
   mergeMemoryValue,
   createMemoryLedger,
   compactMemories,
@@ -962,6 +971,44 @@ describe('buildInlineMemoryContext', () => {
       }),
     ).resolves.toBe('');
     expect(getFormattedMemories).not.toHaveBeenCalled();
+  });
+});
+
+describe('buildInlineMemoryTool in temporary chats', () => {
+  const build = (toolName: string, body: { isTemporary?: boolean }) =>
+    buildInlineMemoryTool({
+      toolName,
+      req: {
+        body,
+        user: createTestUser(),
+        config: {
+          memory: {},
+          endpoints: { [EModelEndpoint.agents]: { capabilities: [AgentCapabilities.memory] } },
+        },
+      } as unknown as ServerRequest,
+      agent: { id: 'agent_memory', memoryToolsRegistered: true },
+      userId: 'user-1',
+      memoryMethods: {
+        setMemory: jest.fn(),
+        deleteMemory: jest.fn(),
+        getFormattedMemories: jest
+          .fn()
+          .mockResolvedValue({ withKeys: '', withoutKeys: '', totalTokens: 0 }),
+      },
+      getRoleByName: jest.fn().mockResolvedValue({
+        permissions: {
+          [PermissionTypes.MEMORIES]: {
+            [Permissions.USE]: true,
+            [Permissions.CREATE]: true,
+            [Permissions.UPDATE]: true,
+          },
+        },
+      } as unknown as IRole),
+    });
+
+  it.each(['set_memory', 'delete_memory'])('withholds %s only there', async (toolName) => {
+    await expect(build(toolName, { isTemporary: true })).resolves.toBeNull();
+    await expect(build(toolName, {})).resolves.toMatchObject({ name: toolName });
   });
 });
 
