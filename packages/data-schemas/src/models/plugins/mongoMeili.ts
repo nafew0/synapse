@@ -209,8 +209,9 @@ const createMeiliMongooseModel = ({
   const syncConfig = { ...getSyncConfig(), ...syncOptions };
 
   /**
-   * Shapes a stored record for the index. Message `content` is reduced to its
-   * readable text so tool commands and tool output never become searchable.
+   * Shapes a stored record for the index. Message `content` is reduced to
+   * what the reader sees, so reasoning, tool commands and tool output never
+   * become searchable.
    */
   const formatObjectForIndex = (raw: Record<string, unknown>): Record<string, unknown> => {
     const object = _.omitBy(_.pick(raw, attributesToIndex), (_v, k) => k.startsWith('$'));
@@ -220,9 +221,9 @@ const createMeiliMongooseModel = ({
     }
 
     if (Array.isArray(object.content)) {
-      /** Search indexes the full conversational record, steered words included. */
+      /** Words the user sent while the reply was running are indexed too. */
       if (object.content.length > 0 || !object.text) {
-        object.text = parseTextParts(object.content, false, { includeSteer: true });
+        object.text = parseTextParts(object.content, true, { includeSteer: true });
       }
       delete object.content;
     }

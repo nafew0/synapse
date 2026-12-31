@@ -1032,14 +1032,14 @@ describe('Meilisearch Mongoose plugin', () => {
       ...fields,
     });
 
-    test('indexes readable text only, never tool commands or tool output', async () => {
+    test('indexes visible text only, never reasoning, tool commands or tool output', async () => {
       const messageModel = createMessageModel(mongoose) as unknown as SchemaWithMeiliMethods;
       await messageModel.deleteMany({});
       await messageModel.collection.insertMany([
         backlogMessage({
           text: '',
           content: [
-            { type: 'think', think: 'Checking the figures' },
+            { type: 'think', think: 'secret-reasoning' },
             {
               type: 'tool_call',
               tool_call: { name: 'bash_tool', args: 'secret-command', output: 'secret-output' },
@@ -1055,7 +1055,7 @@ describe('Meilisearch Mongoose plugin', () => {
 
       const [documents] = mockAddDocumentsInBatches.mock.calls[0];
       expect(documents.map((doc: { text: string }) => doc.text)).toEqual([
-        'Checking the figures Your report is ready.',
+        'Your report is ready.',
         'Plain question',
         'Text beside empty content',
       ]);
@@ -1071,6 +1071,7 @@ describe('Meilisearch Mongoose plugin', () => {
         sender: 'Assistant',
         text: '',
         content: [
+          { type: 'think', think: 'Listing the files first' },
           { type: 'tool_call', tool_call: { name: 'bash_tool', args: 'ls', output: 'files' } },
           { type: 'text', text: 'Done.' },
         ],
@@ -1083,6 +1084,7 @@ describe('Meilisearch Mongoose plugin', () => {
       await syncModel.syncWithMeili();
 
       const [[synced]] = mockAddDocumentsInBatches.mock.calls[0];
+      expect(saved.text).toBe('Done.');
       expect(synced).toEqual(saved);
     });
 
