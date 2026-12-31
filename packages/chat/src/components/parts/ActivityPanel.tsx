@@ -1,4 +1,5 @@
-import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback, useLayoutEffect } from 'react';
+import { useSetAtom } from 'jotai';
 import { cn, useLocalize } from '@librechat/client';
 import { ContentTypes } from 'librechat-data-provider';
 import { ChevronDown, ChevronRight, CircleCheck, LoaderCircle, TriangleAlert } from 'lucide-react';
@@ -12,8 +13,10 @@ import { parsePageSource, parseSearchSources } from '../../core/parts/sources';
 import { summarizeThought, latestThought } from '../../core/parts/thoughts';
 import { buildMilestones, argPath } from '../../core/parts/milestones';
 import { getToolDisplayLabel } from '../../core/parts/toolLabels';
+import { activityTimersAtom } from '../../react/generation';
 import { getToolCallIntent } from '../../react/parts/intent';
 import { describeWriting } from '../../core/parts/writing';
+import { useMessageContext } from '../../react/message';
 import { AttachmentGroup } from './Attachment';
 
 type Localize = (key: TranslationKeys, values?: Record<string, string | number>) => string;
@@ -211,6 +214,19 @@ function useStatusWord(live: boolean): TranslationKeys {
   return order[index % order.length];
 }
 
+/** Tells the message's footer that this panel shows the time, so the row never shows two timers. */
+function useClaimTimer(live: boolean): void {
+  const { messageId } = useMessageContext();
+  const changeTimers = useSetAtom(activityTimersAtom);
+  useLayoutEffect(() => {
+    if (!live || !messageId) {
+      return;
+    }
+    changeTimers(messageId, 1);
+    return () => changeTimers(messageId, -1);
+  }, [live, messageId, changeTimers]);
+}
+
 /** Seconds since the panel started working, ticking while it is live. */
 function useElapsed(live: boolean): number {
   const startRef = useRef<number | null>(null);
@@ -316,6 +332,7 @@ export default function ActivityPanel({
   const milestones = useMemo(() => buildMilestones(parts, live), [parts, live]);
   const [open, setOpen] = useState(true);
   const elapsed = useElapsed(live);
+  useClaimTimer(live);
   const statusWord = useStatusWord(live);
   const skills = useMemo(
     () => skillNames(milestones.filter((m) => m.kind === 'skill').flatMap((m) => m.calls)),

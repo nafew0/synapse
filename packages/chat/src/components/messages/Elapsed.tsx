@@ -2,7 +2,7 @@ import { memo, useEffect, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { Shimmer, useLocalize, useLanguage } from '@librechat/client';
 import type { NamedExoticComponent } from 'react';
-import { submissionStartFamily } from '../../react/generation';
+import { activityTimersAtom, submissionStartFamily } from '../../react/generation';
 import { getElapsedDurationLabels } from './duration';
 
 const elapsedSeconds = (start: number): number =>
@@ -47,13 +47,22 @@ export const shouldShowElapsed = ({
  * The reading carries the same shimmer a running tool call's label carries. It
  * only ever renders mid-generation (see `shouldShowElapsed`), so there is no
  * settled state for the animation to misrepresent.
+ *
+ * While the message's Activity panel counts time itself, this gives way to it. The empty span
+ * keeps the footer from collapsing, so the row holds its height as the two trade places.
  */
-const Elapsed: NamedExoticComponent<{ index: number }> = memo(function Elapsed({
+const Elapsed: NamedExoticComponent<{ index: number; messageId?: string }> = memo(function Elapsed({
   index,
+  messageId,
 }: {
   index: number;
+  messageId?: string;
 }) {
   const submissionStart = useAtomValue(submissionStartFamily(index));
+  const activityTimers = useAtomValue(activityTimersAtom);
+  if (messageId && activityTimers.has(messageId)) {
+    return <span aria-hidden="true" />;
+  }
   return <ElapsedTimer start={submissionStart ?? undefined} />;
 });
 

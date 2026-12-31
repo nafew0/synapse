@@ -21,6 +21,28 @@ type FlagAtom = WritableAtom<boolean, [SetStateAction<boolean>], void>;
 export const submissionStartFamily: (index: string | number) => PrimitiveAtom<number | null> =
   atomFamily((_index: string | number) => atom<number | null>(null));
 
+/** How many live Activity panels each message shows; a panel counts its own time. */
+const activityTimers = atom<ReadonlyMap<string, number>>(new Map<string, number>());
+
+/** The messages whose Activity panel shows a running timer. Writing `1` adds one, `-1` takes it back. */
+export const activityTimersAtom: WritableAtom<
+  ReadonlyMap<string, number>,
+  [messageId: string, change: 1 | -1],
+  void
+> = atom(
+  (get) => get(activityTimers),
+  (get, set, messageId: string, change: 1 | -1) => {
+    const next = new Map(get(activityTimers));
+    const count = (next.get(messageId) ?? 0) + change;
+    if (count > 0) {
+      next.set(messageId, count);
+    } else {
+      next.delete(messageId);
+    }
+    set(activityTimers, next);
+  },
+);
+
 /**
  * The conversation object of the submission this pane last launched, written by `useTurns` just
  * before it publishes the submission. An app that ties its composer drafts to a launch subscribes

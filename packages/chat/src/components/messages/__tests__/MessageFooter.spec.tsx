@@ -2,13 +2,17 @@
  * @jest-environment jsdom
  */
 import { Provider, createStore } from 'jotai';
+import { ContentTypes } from 'librechat-data-provider';
 import { render, screen, act } from '@testing-library/react';
+import type { StoredContentPart } from 'librechat-data-provider';
 import type { RowReach } from '../../../react/messages/offscreen';
 import type { MessageFooterProps } from '../MessageFooter';
 import { PlaygroundEditingContext } from '../../../react/messages/host';
 import { RowReachProvider } from '../../../react/messages/offscreen';
 import { submissionStartFamily } from '../../../react/generation';
 import { initEnglish } from '../../../__fixtures__/i18n';
+import { MessageContext } from '../../../react/message';
+import ActivityPanel from '../../parts/ActivityPanel';
 import SiblingSwitch from '../SiblingSwitch';
 import MessageFooter from '../MessageFooter';
 
@@ -95,6 +99,66 @@ describe('MessageFooter', () => {
       jest.advanceTimersByTime(2_000);
     });
     expect(screen.getByTestId('stream-elapsed')).toHaveTextContent(/^7s$/);
+  });
+
+  describe('with an Activity panel in the reply', () => {
+    const toolCall = {
+      part: {
+        type: ContentTypes.TOOL_CALL,
+        [ContentTypes.TOOL_CALL]: { id: 'c1', name: 'bash_tool', args: '{}', output: '' },
+      } as StoredContentPart,
+      idx: 0,
+    };
+
+    const row = (panelMessageId: string, panelIsLast: boolean, showPanel = true) => (
+      <>
+        {showPanel && (
+          <MessageContext.Provider value={{ messageId: panelMessageId, isExpanded: false }}>
+            <ActivityPanel parts={[toolCall]} isSubmitting isLast={panelIsLast} />
+          </MessageContext.Provider>
+        )}
+        <MessageFooter
+          index={0}
+          messageId="reply"
+          isSubmitting
+          isLatestMessage
+          isUserSide={false}
+          siblingIdx={0}
+          siblingCount={1}
+          setSiblingIdx={() => undefined}
+          toolbar={null}
+        />
+      </>
+    );
+
+    const renderRow = (ui: ReturnType<typeof row>) => {
+      const jotaiStore = createStore();
+      jotaiStore.set(submissionStartFamily(0), Date.now() - 5_000);
+      const wrap = (node: ReturnType<typeof row>) => <Provider store={jotaiStore}>{node}</Provider>;
+      const view = render(wrap(ui));
+      return (next: ReturnType<typeof row>) => view.rerender(wrap(next));
+    };
+
+    it('leaves the time to the panel while the panel counts it', () => {
+      renderRow(row('reply', true));
+      expect(screen.getByText('0:00')).toBeInTheDocument();
+      expect(screen.queryByTestId('stream-elapsed')).not.toBeInTheDocument();
+    });
+
+    it('takes the time back once the panel is done or gone', () => {
+      const update = renderRow(row('reply', true));
+      update(row('reply', false));
+      expect(screen.getByTestId('stream-elapsed')).toHaveTextContent(/^5s$/);
+      update(row('reply', true));
+      expect(screen.queryByTestId('stream-elapsed')).not.toBeInTheDocument();
+      update(row('reply', true, false));
+      expect(screen.getByTestId('stream-elapsed')).toHaveTextContent(/^5s$/);
+    });
+
+    it('keeps its time while only another message has a working panel', () => {
+      renderRow(row('another', true));
+      expect(screen.getByTestId('stream-elapsed')).toHaveTextContent(/^5s$/);
+    });
   });
 
   it('shows no elapsed time once the row settles', () => {

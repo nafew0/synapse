@@ -10,6 +10,8 @@ import SubRow from './SubRow';
 export type MessageFooterProps = {
   /** The pane the row renders in. */
   index: number;
+  /** The row's message, whose Activity panel may already show the time. */
+  messageId?: string;
   isSubmitting: boolean;
   isLatestMessage: boolean;
   isCreatedByUser?: boolean;
@@ -27,6 +29,7 @@ export type MessageFooterProps = {
 /** A message row's footer: elapsed time while it streams, sibling navigation and the toolbar. */
 export default function MessageFooter({
   index,
+  messageId,
   isSubmitting,
   isLatestMessage,
   isCreatedByUser,
@@ -58,7 +61,7 @@ export default function MessageFooter({
         isCreatedByUser,
         siblingIdx,
         siblingCount,
-      }) && <Elapsed index={index} />}
+      }) && <Elapsed index={index} messageId={messageId} />}
       {/* A user turn is right-aligned, so its retry navigation can belong at the
           outer edge under the bubble rather than inboard of the actions.
 

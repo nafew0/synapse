@@ -243,6 +243,7 @@ export default function ContentRow({
     footer: (
       <MessageFooter
         index={index}
+        messageId={message.messageId}
         isSubmitting={isSubmitting}
         isLatestMessage={isLatestMessage}
         isCreatedByUser={message.isCreatedByUser}
