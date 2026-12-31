@@ -38,6 +38,7 @@ import type { TAttachment, MemoryArtifact } from 'librechat-data-provider';
 import type { Response as ServerResponse } from 'express';
 import type { UsageMetadata } from '~/stream/interfaces/IJobStore';
 import type { ServerRequest, RunLLMConfig } from '~/types';
+import { MEMORY_EXAMPLES, dropExampleFacts, getUserWords, splitSentences } from './examples';
 import { GenerationJobManager } from '~/stream/GenerationJobManager';
 import { resolveConfigHeaders, createSafeUser, writeGuarded } from '~/utils';
 import { checkAccess } from '~/middleware/access';
@@ -159,37 +160,6 @@ export function selectMemoryWindow(
   }
   return conversation.slice(start);
 }
-
-/**
- * Worked examples shown to the memory model as earlier chat turns, with real
- * `set_memory` calls. With them Gemma 4 caught every Bangla, Banglish and English
- * self-introduction in `docs/llmtest.py` (prompt v9: 190/190, held-out 55/55);
- * without them it missed "আমি … + question" messages. Keep them in step with
- * `FEW_SHOT` there, and keep their people and places out of the test cases.
- */
-const MEMORY_EXAMPLES: ReadonlyArray<{
-  message: string;
-  facts: ReadonlyArray<{ key: string; value: string }>;
-}> = [
-  {
-    message:
-      'আমি চট্টগ্রাম বিশ্ববিদ্যালয়ের লাইব্রেরিতে সহকারী লাইব্রেরিয়ান হিসেবে কাজ করি। নতুন বই কেনার প্রস্তাব কীভাবে লিখব?',
-    facts: [
-      {
-        key: 'work_info',
-        value: 'The user works as an Assistant Librarian at the University of Chittagong library.',
-      },
-    ],
-  },
-  { message: 'Write a 3-line birthday message for my sister.', facts: [] },
-  {
-    message: 'ami Tanvir, Rangpur e thaki. Amake always choto kore uttor dio. Ajker weather kemon?',
-    facts: [
-      { key: 'personal_info', value: "The user's name is Tanvir and the user lives in Rangpur." },
-      { key: 'preferences', value: 'The user prefers short answers.' },
-    ],
-  },
-];
 
 /** The worked examples as chat turns: user message, tool calls and results, then a short close. */
 export function memoryExampleTurns(): BaseMessage[] {
@@ -387,6 +357,7 @@ const limitErrorArtifact = (
  * Creates a memory tool instance with user context. A write adds the fact to
  * what the key already holds; `replace` overwrites the key. When a write would
  * pass `tokenLimit`, `compact` (if given) shortens the saved memories first.
+ * With `userWords`, text copied from a worked example is never saved.
  */
 export const createMemoryTool = ({
   userId,
@@ -400,6 +371,7 @@ export const createMemoryTool = ({
   valuesByKey,
   ledger: sharedLedger,
   compact,
+  userWords,
   onWrite,
 }: {
   userId: string | ObjectId;
@@ -415,6 +387,8 @@ export const createMemoryTool = ({
   /** Shared with the delete tool and compaction; built from the seeds above when omitted */
   ledger?: MemoryLedger;
   compact?: () => Promise<boolean>;
+  /** What the user wrote; pass it when the model was shown {@link memoryExampleTurns} */
+  userWords?: string;
   onWrite?: () => void;
 }): DynamicStructuredTool => {
   const ledger = sharedLedger ?? createMemoryLedger({ totalTokens, tokenCountsByKey, valuesByKey });
@@ -514,7 +488,24 @@ export const createMemoryTool = ({
               undefined,
             ];
           }
-          return await write(key, value, replace === true, true);
+          const fact =
+            userWords == null
+              ? value
+              : dropExampleFacts(value, userWords, [...ledger.valuesByKey.values()].join('\n'));
+          if (fact === value) {
+            return await write(key, value, replace === true, true);
+          }
+          logger.warn(`[MemoryAgent] Refused a prompt example under "${key}" for user "${userId}"`);
+          if (!fact) {
+            return ['Not saved: this repeats an example, not something the user said', undefined];
+          }
+          /** Never as a replace: the model mistook the example for the user's facts, so what it
+           *  wanted to overwrite is likely still true. Facts it restated are not added twice. */
+          const saved = normalizeFact(ledger.valuesByKey.get(key) ?? '');
+          const added = splitSentences(fact).filter(
+            (sentence) => !saved.includes(normalizeFact(sentence)),
+          );
+          return await write(key, added.join(' '), false, true);
         } catch (error) {
           logger.error('Memory Agent failed to set memory', error);
           return [`Error setting memory for key "${key}"`, undefined];
@@ -1362,6 +1353,10 @@ export async function processMemory({
       validKeys,
       ledger,
       compact,
+      userWords: messages
+        .filter((message) => message.getType() === 'human')
+        .map((message) => getUserWords(readableText(message)))
+        .join('\n'),
     });
     const deleteMemoryTool = createDeleteMemoryTool({
       userId,
