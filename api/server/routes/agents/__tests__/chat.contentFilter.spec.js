@@ -28,6 +28,7 @@ jest.mock('@librechat/api', () => ({
     '../../../../../packages/api/src/middleware/messageIds',
   ).validateChatMessageIds,
   createMessageFilterPii: mockCreateMessageFilterPii,
+  createFileMarkIntake: () => (_req, _res, next) => next(),
   generateCheckAccess: jest.fn(() => (_req, _res, next) => next()),
   createOpenIDTokenRefresh: jest.fn(() => (_req, _res, next) => next()),
   createQueuedSessionMiddleware: jest.fn(() => (_req, _res, next) => next()),
@@ -66,6 +67,7 @@ jest.mock('~/server/services/Agents/balance', () => ({
   admitResume: ({ resume }) => resume,
 }));
 jest.mock('~/server/services/Endpoints/agents/title', () => jest.fn());
+jest.mock('~/server/services/Files/strategies', () => ({ getStrategyFunctions: jest.fn() }));
 jest.mock('~/models', () => ({
   getFiles: mockGetFiles,
   getRoleByName: jest.fn(),

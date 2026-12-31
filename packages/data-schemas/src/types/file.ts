@@ -3,6 +3,7 @@ import type {
   CodeEnvRef,
   CodeEnvRefMap,
   FileContext,
+  FileVersionInfo,
   FilePreparationMetadata,
   MCPFileTransferMetadata,
   RunFileProvenance,
@@ -149,6 +150,7 @@ export type CodeFileCommitData = Omit<
   status?: TFile['status'] | null;
   previewError?: string | null;
   previewRevision?: string | null;
+  currentVersion?: FileVersionInfo;
   createdAt?: Date | string;
   updatedAt?: Date | string;
 };
@@ -170,6 +172,19 @@ export interface StoredBlobFile {
   user: string;
   tenantId?: string;
   filepath: string;
+}
+
+/** An earlier version of a delivered file, with what is needed to read its bytes back. */
+export interface IFileVersion extends FileVersionInfo {
+  filepath: string;
+  bytes: number;
+  type?: string;
+  source: string;
+  storageKey?: string;
+  storageRegion?: string;
+  /** The user and tenant in the stored object's key, which a later member move does not change. */
+  storageUserId: string;
+  storageTenantId: string | null;
 }
 
 export interface IMongoFile extends Omit<Document, 'model'> {
@@ -227,6 +242,12 @@ export interface IMongoFile extends Omit<Document, 'model'> {
    * and for files that never expect a preview.
    */
   previewRevision?: string;
+  /** Format number of the stored HTML preview; see `PREVIEW_FORMAT` in `packages/api`. */
+  previewFormat?: number;
+  /** The version the stored bytes are. Absent on records from before versions: read as version 1. */
+  currentVersion?: FileVersionInfo;
+  /** Earlier versions, oldest first. Not selected by default; read with `getFileVersions`. */
+  versions?: IFileVersion[];
   filename: string;
   originalName?: string;
   filepath: string;
@@ -287,6 +308,10 @@ export interface IMongoFile extends Omit<Document, 'model'> {
     routingMimeType?: string;
     /** Copies placed in attached workspaces. */
     workspaceImports?: TFileWorkspaceImports;
+    /** The user's upload this generated file was first made from. */
+    sourceFileId?: string;
+    /** The sandbox copies no longer match the stored bytes, so the next run uploads them again. */
+    codeEnvStale?: boolean;
   };
   /** Upload-time inference, not a durable contract. See the schema field for why. */
   llmDeliveryPath?: string;

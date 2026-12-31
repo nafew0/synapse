@@ -232,6 +232,8 @@ export const appMessagePartsHost: MessagePartsHost = {
   renderMarkdown: (props) => getAppPartRenderers().renderMarkdown(props),
   renderStreamingText: (text) => <AnimatedText text={text} />,
   renderImage: (props) => getAppPartRenderers().renderImage(props),
+  renderImageMarks: (props) => getAppPartRenderers().renderImageMarks(props),
+  renderImageOutcome: (props) => getAppPartRenderers().renderImageOutcome(props),
   renderFilePreview: (props) => getAppPartRenderers().renderFilePreview(props),
   useSmoothStreaming,
   useAgent: useTranscriptAgent,

@@ -7,15 +7,19 @@ import { buildTurn, shownTurnMessages } from '../../core/turns/build';
 import { findRerunParent } from '../../core/parts/rerunParent';
 
 /** The fields of a turn the server reads from its prompt beside the text. */
-export type Carried = Pick<TMessage, 'files' | 'manualSkills' | 'quotes' | 'reasoningOverride'>;
+export type Carried = Pick<
+  TMessage,
+  'files' | 'manualSkills' | 'quotes' | 'marks' | 'reasoningOverride'
+>;
 
 /** What a turn takes over from the prompt it replays or replaces: its files, skills, quoted
- *  excerpts and reasoning choice, so the new turn is sent the same context as the first. */
+ *  excerpts, file comments and reasoning choice, so the new turn is sent the same context as the first. */
 export function carry(prompt: Carried): Carried {
   return {
     files: prompt.files,
     manualSkills: prompt.manualSkills,
     quotes: prompt.quotes,
+    marks: prompt.marks,
     reasoningOverride: prompt.reasoningOverride,
   };
 }
@@ -120,6 +124,7 @@ export function branchTurn({
     userKey: undefined,
     manualSkills: source.manualSkills ?? [],
     quotes: source.quotes ?? [],
+    marks: source.marks ?? [],
     reasoningOverride: source.reasoningOverride,
     code: { approvalMode: undefined, environmentMode: undefined, workspaces: undefined },
   });

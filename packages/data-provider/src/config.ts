@@ -5005,6 +5005,8 @@ export const interfaceSchema = z
         }),
       ])
       .optional(),
+    /** Let users mark parts of a file preview and ask the assistant to change only those. */
+    fileMarks: z.boolean().optional(),
     currency: z
       .object({
         code: z.string(),
@@ -5300,6 +5302,7 @@ export const interfaceSchema = z
     insights: true,
     usageStats: false,
     usageStatsRetentionDays: 90,
+    fileMarks: false,
     peoplePicker: {
       users: true,
       groups: true,
@@ -8504,6 +8507,10 @@ export enum ErrorTypes {
    * The newest message's PDFs hold more pages than one request may carry; `pages` and `limit`
    */
   DOCUMENT_PAGE_LIMIT = 'document_page_limit',
+  /**
+   * A part marked in a file preview cannot be used, e.g. the file changed since it was marked.
+   */
+  INVALID_FILE_MARK = 'invalid_file_mark',
 }
 
 /**
@@ -9035,6 +9042,8 @@ export enum LocalStorageKeys {
   TEXT_DRAFT = 'textDraft_',
   /** Key for saving file drafts */
   FILES_DRAFT = 'filesDraft_',
+  /** Prefix key for comments on parts of a file that wait to be sent, per conversation ID */
+  PENDING_MARKS = 'pendingMarks_',
   /** Key for last Selected Prompt Category */
   LAST_PROMPT_CATEGORY = 'lastPromptCategory',
   /** Key for rendering User Messages as Markdown */

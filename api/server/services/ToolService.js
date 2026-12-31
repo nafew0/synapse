@@ -193,6 +193,10 @@ const toolCapabilityGates = {
   ...MARKER_CAPABILITY_GATES,
 };
 
+/** Tools that work in the code sandbox, so the role must allow code even when the agent lists only
+ *  these and not `execute_code` itself. */
+const CODE_BACKED_TOOLS = new Set([FIND_PHOTOS_TOOL_NAME, INSTITUTION_FORMAT_TOOL_NAME]);
+
 /**
  * Resolves the role grants for an agent's gated tools. A tool already switched
  * off by its `AgentCapabilities` entry is skipped, so a disabled deployment
@@ -207,7 +211,9 @@ const toolCapabilityGates = {
 const resolveAgentToolPermissions = (req, tools, enabledCapabilities) =>
   resolveToolRolePermissions({
     req,
-    tools,
+    tools: tools?.some((tool) => CODE_BACKED_TOOLS.has(tool))
+      ? [...tools, Tools.execute_code]
+      : tools,
     getRoleByName,
     isEligible: (tool) => enabledCapabilities.has(toolCapabilityGates[tool]),
   });

@@ -5,6 +5,7 @@ const {
   rejectSessionBudgetModeration,
   getPreinspectedPrivateText,
   reportLocatorTraversalFailure,
+  createFileMarkIntake,
   generateCheckAccess,
   skipAgentCheck,
   createChatResumeContext,
@@ -37,8 +38,10 @@ const AgentController = require('~/server/controllers/agents/request');
 const ResumeController = require('~/server/controllers/agents/resume');
 const addTitle = require('~/server/services/Endpoints/agents/title');
 const balance = require('~/server/services/Agents/balance');
+const { getStrategyFunctions } = require('~/server/services/Files/strategies');
 const {
   getFiles,
+  getMessages,
   getRoleByName,
   getAgentWithVersionCount,
   getFixedScheduleJob,
@@ -106,6 +109,8 @@ router.use(
   }),
 );
 
+const checkFileMarks = createFileMarkIntake({ getFiles, getMessages, getStrategyFunctions });
+
 const controller = async (req, res, next) => {
   await AgentController(req, res, next, initializeClient, addTitle.generateTitle);
 };
@@ -142,7 +147,7 @@ router.post(
  * @returns {void}
  */
 router.post('/fixed/dispatch', controller);
-router.post('/', controller);
+router.post('/', checkFileMarks, controller);
 
 /**
  * @route POST /:endpoint (ephemeral agents)
@@ -152,6 +157,6 @@ router.post('/', controller);
  * @param {express.Response} res - The response object, used to send back a response.
  * @returns {void}
  */
-router.post('/:endpoint', controller);
+router.post('/:endpoint', checkFileMarks, controller);
 
 module.exports = router;

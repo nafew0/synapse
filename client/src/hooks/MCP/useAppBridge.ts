@@ -515,6 +515,7 @@ export function useAppBridge({
               overrideFiles: [],
               overrideManualSkills: [],
               overrideQuotes: [],
+              overrideMarks: [],
               overrideReasoning: null,
             },
           );

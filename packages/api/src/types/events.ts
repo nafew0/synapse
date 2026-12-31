@@ -1,4 +1,9 @@
-import type { TPendingSteer, TPromotedSteer, ChatCreatedTurn } from 'librechat-data-provider';
+import type {
+  TPendingSteer,
+  TPromotedSteer,
+  ChatCreatedTurn,
+  FileMark,
+} from 'librechat-data-provider';
 
 /** SSE streaming event (on_run_step, on_message_delta, etc.) */
 export type StreamEvent = {
@@ -20,6 +25,8 @@ export type CreatedEvent = {
     /** Quoted excerpts referenced on this turn, carried through resumable job
      *  metadata so reconstructed user messages keep their `MessageQuotes`. */
     quotes?: string[];
+    /** Parts of a file marked on this turn, carried the same way as `quotes`. */
+    marks?: FileMark[];
   };
   streamId: string;
   /** The turn's shape, for a client that watches the turn without having started it. */

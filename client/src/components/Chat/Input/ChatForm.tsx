@@ -5,19 +5,26 @@ import { Button, DialogLayer } from '@librechat/client';
 import { isInlineablePastedText } from '@librechat/chat';
 import { useNavigate, useParams } from 'react-router-dom';
 import { PastedTextDialog, QuoteButton, composerHintId } from '@librechat/chat/components';
-import { Constants, Permissions, PermissionTypes, isAgentsEndpoint } from 'librechat-data-provider';
 import {
-  useSteering,
-  useComposerItems,
-  showStopButtonByIndex,
-  useComposerRestoreHost,
-} from '@librechat/chat/react';
+  Constants,
+  Permissions,
+  hasMarkNotes,
+  PermissionTypes,
+  isAgentsEndpoint,
+} from 'librechat-data-provider';
 import {
   submitFromComposer,
   composerClearance,
   ComposerFrame,
   ComposerFieldPlaceholder,
 } from '@librechat/chat/components';
+import {
+  useSteering,
+  useComposerItems,
+  pendingMarksByConvoId,
+  showStopButtonByIndex,
+  useComposerRestoreHost,
+} from '@librechat/chat/react';
 import type { TChatProject, TMessage, TConversation } from 'librechat-data-provider';
 import type { QueuedMessageContext } from '@librechat/chat';
 import type { SetterOrUpdater } from 'recoil';
@@ -78,6 +85,7 @@ import { lazyWithRecovery } from '~/lib/assets/lazy';
 import PlaygroundChip from '../Playground/Bar';
 import TextareaHeader from './TextareaHeader';
 import { composerTextareaId } from '~/common';
+import { canSendMarks } from '~/utils/marks';
 import AutoPlayAudio from './AutoPlayAudio';
 import Actions from './Composer/Actions';
 import AccessEnded from './AccessEnded';
@@ -241,6 +249,9 @@ const ChatForm = memo(function ChatForm({
     () => getModelSpec({ specName: conversation?.spec, startupConfig }),
     [conversation?.spec, startupConfig],
   );
+  const marksEnabled =
+    startupConfig?.interface?.fileMarks === true &&
+    (isAgentsEndpoint(endpoint) || modelSpec?.imageMarks === true);
   const filesLoading = useMemo(() => hasIncompleteFiles(files), [files]);
   /** Agents carry their own tool configuration, so the composer's
    *  ephemeral tool controls only apply elsewhere, and a spec can suppress them
@@ -253,6 +264,7 @@ const ChatForm = memo(function ChatForm({
     () => conversation?.conversationId ?? Constants.NEW_CONVO,
     [conversation?.conversationId],
   );
+  const pendingMarks = useAtomValue(pendingMarksByConvoId(conversationId));
   const { conversationId: routeId } = useParams();
   const slot = useAtomValue(sessionWorkspaceSlot);
   const isNewConversation = conversationId === '' || conversationId === Constants.NEW_CONVO;
@@ -400,14 +412,15 @@ const ChatForm = memo(function ChatForm({
   const WorkspaceLayer = slot?.sheet ? DialogLayer : Fragment;
 
   /** Queued/steered sends carry their FULL submission context: explicit
-   *  (possibly empty) overrides stop `ask` from vacuuming quotes or skill
-   *  picks the user has staged in the composer for their NEXT message. */
+   *  (possibly empty) overrides stop `ask` from vacuuming quotes, skill picks
+   *  or file comments the user has staged for their NEXT message. */
   const sendNow = useCallback(
     (text: string, overrideFiles?: TMessage['files'], context?: QueuedMessageContext) =>
       submitMessage({
         text,
         overrideFiles,
         overrideQuotes: context?.quotes ?? [],
+        overrideMarks: [],
         overrideManualSkills: context?.manualSkills ?? [],
         overrideReasoning: context?.reasoningOverride ?? null,
         overrideClientRequestId: context?.clientRequestId,
@@ -518,11 +531,15 @@ const ChatForm = memo(function ChatForm({
     enterToSend,
   });
 
-  /** Attachments stand in for text only on the normal send path. Answer mode
+  /** Attachments and file comments stand in for text only on the normal send path. Answer mode
    *  hands the composer text straight to the paused run, which answers with
    *  values and cannot consume files, so an empty draft must stay unsubmittable
    *  there rather than enabling a button whose submit is silently dropped. */
-  const submittableFileCount = composerReserved ? 0 : files.size;
+  const areMarksSendable =
+    hasMarkNotes(pendingMarks) &&
+    canSendMarks(pendingMarks, { endpoint, startupConfig, specName: conversation?.spec });
+  const sendableMarkCount = areMarksSendable ? pendingMarks.length : 0;
+  const submittableFileCount = composerReserved ? 0 : files.size + sendableMarkCount;
   const hasInlinePaste = useMemo(() => {
     if (composerReserved || filesLoading) return false;
     for (const file of files.values()) if (isInlineablePastedText(file)) return true;
@@ -538,7 +555,7 @@ const ChatForm = memo(function ChatForm({
     ),
   });
 
-  const composerItems = useComposerItems(conversationId, true);
+  const composerItems = useComposerItems(conversationId, true, marksEnabled);
   const attachTarget = useAttachTarget(conversation, disableInputs);
   const hasPromptsAccess = useHasAccess({
     permissionType: PermissionTypes.PROMPTS,

@@ -387,6 +387,7 @@ function getPreliminaryUserMessage(
   },
   conversationId,
   subagentTriggerProjection,
+  fileMarks,
 ) {
   if (typeof messageId !== 'string' || messageId.length === 0) {
     return null;
@@ -406,6 +407,7 @@ function getPreliminaryUserMessage(
     conversationId,
     text,
     ...(referencedQuotes != null && { quotes: referencedQuotes }),
+    ...(fileMarks?.length > 0 && { marks: fileMarks }),
     // Persist the turn's uploaded files on this AWAITED preliminary write so they land on
     // job.metadata.userMessage BEFORE the run can reach its first interrupt. onStart's
     // later writes are fire-and-forget, so a fast approval could otherwise read the job
@@ -574,6 +576,7 @@ async function saveErrorTurn(
                 req.body,
                 conversationId,
                 readChatTurnState(req).projection,
+                req.fileMarks,
               ),
             );
       if (!userMessage) {
@@ -1933,6 +1936,7 @@ async function continueRequest({
               { ...req.body, messageId: preallocatedUserMessageId },
               conversationId,
               readChatTurnState(req).projection,
+              req.fileMarks,
             ),
           ),
         );
@@ -2693,6 +2697,7 @@ async function continueRequest({
                 privacyRevision: userMsg.privacyRevision,
                 reasoningOverride: userMsg.reasoningOverride,
                 trigger: userMsg.trigger,
+                marks: userMsg.marks,
                 // Persist the turn's uploaded files here (authoritative job metadata) so a
                 // HITL resume sources them from the job, not the user DB row — which the
                 // approval prompt can race (the row save may still be in flight when a fast

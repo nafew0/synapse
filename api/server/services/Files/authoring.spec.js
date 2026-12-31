@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
-const { FileSources } = require('librechat-data-provider');
+const { Constants, FileSources } = require('librechat-data-provider');
 
 const mockStored = new Map();
 const mockCodeUpload = jest.fn();
@@ -39,7 +39,7 @@ jest.mock('~/models', () => {
 
 require('module-alias/register');
 const { bringDeferredCodeFiles, hasDeferredCodeFiles } = require('@librechat/api');
-const { createWebImageSaver } = require('./authoring');
+const { createWebImageSaver, createWebPageRecorder } = require('./authoring');
 const db = require('~/models');
 
 const sandbox = { baseUrl: 'http://code.test/v1', executionProfile: 'default' };
@@ -148,5 +148,44 @@ describe('createWebImageSaver', () => {
 
     expect(await bringDeferredCodeFiles(req)).toHaveLength(1);
     expect(mockCodeUpload).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('createWebPageRecorder', () => {
+  const url = 'https://example.org/report';
+  const read = { asked: [url], pages: [{ urls: [url], text: '105 Total staff' }] };
+
+  const recordWith = async (body, path) => {
+    const req = { user: { id: 'user-1' }, body, path };
+    createWebPageRecorder(req, sandbox)(read);
+    const mounted = await bringDeferredCodeFiles(req);
+    const [{ stream, filename }] = mockCodeUpload.mock.calls.at(-1);
+    const chunks = [];
+    for await (const chunk of stream) {
+      chunks.push(chunk);
+    }
+    return { mounted, filename, saved: JSON.parse(Buffer.concat(chunks).toString()) };
+  };
+
+  beforeEach(() => {
+    mockCodeUpload.mockReset();
+    mockCodeUpload.mockResolvedValue({ storage_session_id: 'session-1', file_id: 'page-1' });
+  });
+
+  it('puts the page text beside the deck outline and keeps no chat file', async () => {
+    const { mounted, filename, saved } = await recordWith({
+      parentMessageId: Constants.NO_PARENT,
+    });
+    expect(filename).toMatch(/^qa\/read\/[\w-]+\.json$/);
+    expect(mounted).toEqual([
+      expect.objectContaining({ id: 'page-1', name: filename, storage_session_id: 'session-1' }),
+    ]);
+    expect(saved).toEqual({ complete: true, ...read });
+  });
+
+  it('does not claim to hold every page when an earlier turn or run may have read some', async () => {
+    const later = await recordWith({ parentMessageId: 'message-1' });
+    const resumed = await recordWith({ parentMessageId: Constants.NO_PARENT }, '/resume');
+    expect([later.saved.complete, resumed.saved.complete]).toEqual([false, false]);
   });
 });

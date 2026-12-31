@@ -1,6 +1,7 @@
 import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
 import { ArrowDownToLine, ImageOff } from 'lucide-react';
 import { cn, Button, Skeleton, useLocalize } from '@librechat/client';
+import type { FileVersionInfo } from 'librechat-data-provider';
 import type { CSSProperties } from 'react';
 import {
   isImagePainted,
@@ -12,6 +13,7 @@ import {
 } from '../../core/dimensions';
 import { useMediaBase, useProtectedImage } from '../../react/parts/media';
 import { toDownloadFilename, triggerDownload } from '../../core/download';
+import { useMessagePartsHost } from '../../react/host';
 import { toAbsoluteFilePath } from '../../core/media';
 import DialogImage from './DialogImage';
 
@@ -39,6 +41,11 @@ export interface ImageProps {
   };
   width?: number;
   height?: number;
+  /** With `type`, lets the reader mark areas of the picture in its dialog. */
+  fileId?: string;
+  type?: string;
+  /** What became of the comments that asked for this picture. */
+  currentVersion?: FileVersionInfo;
 }
 
 const Image = ({
@@ -50,8 +57,12 @@ const Image = ({
   args,
   width,
   height,
+  fileId,
+  type,
+  currentVersion,
 }: ImageProps): React.JSX.Element => {
   const localize = useLocalize();
+  const { renderImageOutcome } = useMessagePartsHost();
   const [isOpen, setIsOpen] = useState(false);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -208,6 +219,9 @@ const Image = ({
           )}
         />
       </button>
+      {currentVersion?.marks?.length
+        ? renderImageOutcome?.({ version: currentVersion, onOpen: () => setIsOpen(true) })
+        : null}
       <DialogImage
         isOpen={isOpen}
         onOpenChange={setIsOpen}
@@ -216,6 +230,9 @@ const Image = ({
         args={args}
         triggerRef={triggerRef}
         title={altText || undefined}
+        fileId={fileId}
+        type={type}
+        currentVersion={currentVersion}
       />
     </div>
   );

@@ -17,6 +17,8 @@ export interface TurnCaller {
 
 /** What a chat turn's request carries that its run reads: nothing of HTTP. */
 type TurnFields =
+  | 'fileMarks'
+  | 'markedPicture'
   | 'turnStartedAt'
   | 'historyBranch'
   | 'chatProjectFiles'

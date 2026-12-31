@@ -37,6 +37,8 @@ setAppPartRenderers({
   renderMarkdown: () => null,
   renderAgentIcon: () => null,
   renderImage: (props) => <Image {...props} />,
+  renderImageMarks: () => null,
+  renderImageOutcome: () => null,
   renderFilePreview: (props) => <FilePreviewDialog {...props} />,
 });
 

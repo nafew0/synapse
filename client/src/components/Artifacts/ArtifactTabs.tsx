@@ -18,6 +18,8 @@ interface ArtifactTabsProps {
   artifact: Artifact;
   previewRef: React.MutableRefObject<SandpackPreviewRef>;
   isSharedConvo?: boolean;
+  /** The artifact cannot be edited, such as an earlier version of a file. */
+  readOnly?: boolean;
   onMermaidExportReady?: (data: ProcessedMermaidSvg | null) => void;
 }
 

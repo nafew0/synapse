@@ -16,6 +16,7 @@ import type { StatefulCodeEnvironment } from '../stateful-code';
 import type { DispatchedToolCall } from '../toolDispatch';
 import type { SummaryContentPart } from './content';
 import type { TSkillLearningStamp } from './skills';
+import type { FileMark } from '../marks';
 import type { TFile } from './files';
 import { StepTypes, ContentTypes, ToolCallTypes } from './runs';
 import { ArtifactModes } from '../artifacts';
@@ -367,6 +368,8 @@ export namespace Agents {
     parentMessageId?: string;
     conversationId?: string;
     text?: string;
+    /** Parts of a file marked on the turn, kept for a reconstructed requestMessage. */
+    marks?: FileMark[];
     /** Skill selections on the turn, carried so a HITL-resumed turn's reconstructed
      *  requestMessage keeps its skill pills (they aren't on the DB row the client refetches
      *  until reload). */
@@ -1259,6 +1262,11 @@ export type Agent = {
    * so a capability holder can edit agents this flag reports as not editable.
    */
   isEditable?: boolean;
+  /**
+   * Whether the agent has the code tool. Set by the single-agent VIEW response, which leaves
+   * `tools` out; a response with `tools` omits it.
+   */
+  can_run_code?: boolean;
   version?: number;
   category?: string;
   support_contact?: SupportContact;

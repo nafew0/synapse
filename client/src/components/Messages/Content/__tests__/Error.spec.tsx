@@ -207,10 +207,11 @@ describe('LibreChat attachment limits', () => {
   );
 });
 
-/** Error types that only the app's friendly slots render: the usage-limit notice and ended access. */
+/** Error types only the app's friendly slots render: usage limits, ended access, refused marks. */
 const appRenderedTypes = new Set<string>([
   ErrorTypes.TOKEN_QUOTA_EXCEEDED,
   ErrorTypes.CHAT_ACCESS_ENDED,
+  ErrorTypes.INVALID_FILE_MARK,
 ]);
 /** A sign-in redirect error shown on the login page; it never reaches a chat message. */
 const loginOnlyTypes = new Set<string>([ErrorTypes.ACCOUNT_NOT_LINKED]);

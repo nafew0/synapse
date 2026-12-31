@@ -96,6 +96,8 @@ export function useAttachmentHandler(
             (next as Partial<TFile>).text = existing.text;
             (next as Partial<TFile>).textFormat = existing.textFormat;
             (next as Partial<TFile>).previewError = existing.previewError;
+            (next as Partial<TFile>).currentVersion =
+              existing.currentVersion ?? incoming.currentVersion;
           }
           const merged = [...messageAttachments];
           merged[existingIndex] = next;

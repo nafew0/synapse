@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from pptx import Presentation
+from pptx.util import Inches
 
 SCRIPTS = Path(__file__).resolve().parents[3] / 'skill' / 'pptx' / 'scripts'
 PALETTES = json.loads((SCRIPTS / 'palettes.json').read_text())
@@ -295,3 +296,83 @@ def test_steps_with_a_note_always_fit(tmp_path, design):
     page = {'title': "A visitor's login is checked at home, not at the venue", 'flow': [{'type': 'steps', 'items': items}, {'type': 'note', 'text': 'eduroam does not share credentials with the site being visited.'}]}
     build(tmp_path, [page], design=design, palette='harbour', slideCount=1)
     assert layout_report(tmp_path / 'deck.pptx').startswith('clean')
+
+
+def text_shape(slide, text):
+    return next(shape for shape in slide.shapes if shape.has_text_frame and text in shape.text_frame.text)
+
+
+DATED = {'type': 'timeline', 'items': [['2009', 'A project under the grants commission'], ['2019', 'A trust with its own board'], ['2026', 'Every public university connected']]}
+
+
+@pytest.mark.parametrize('style', STYLES)
+@pytest.mark.parametrize('other', [
+    DATED, {'type': 'list', 'items': [['Fast', 'Ten gigabits to each campus'], ['Safe', 'Watched day and night']]},
+    {'type': 'bars', 'series': 'Members', 'items': [{'label': '2019', 'value': 40}, {'label': '2026', 'value': 78}]}])
+def test_a_lone_number_stands_beside_its_neighbour(tmp_path, style, other):
+    build(tmp_path, [{'title': 'Built on fibre', 'flow': [other, {'type': 'metrics', 'items': [['78', 'Member universities']]}, {'type': 'note', 'text': 'It leases two cores'}]}], design=style)
+    slide = Presentation(tmp_path / 'deck.pptx').slides[0]
+    number, closing = text_shape(slide, '78'), text_shape(slide, 'It leases')
+    assert number.left > closing.left + closing.width * 0.8 and number.top < closing.top
+    assert layout_report(tmp_path / 'deck.pptx').startswith('clean')
+
+
+@pytest.mark.parametrize('style', STYLES)
+@pytest.mark.parametrize('lang', ['en', 'bn'])
+@pytest.mark.parametrize('count', [2, 4, 6, 8])
+def test_timelines_and_single_numbers_fit(tmp_path, style, lang, count):
+    head, detail, second, _ = WORDS[lang]
+    labels = [f'{2019 + i}' if lang == 'en' else f'২০{19 + i}'.translate(str.maketrans('0123456789', '০১২৩৪৫৬৭৮৯')) for i in range(count)]
+    pages = [
+        {'title': head, 'flow': [{'type': 'timeline', 'items': [[label, detail] for label in labels]}]},
+        {'title': f'{head} 2', 'flow': [{'type': 'timeline', 'items': [{'label': label, 'head': second, 'detail': second} for label in labels]}, {'type': 'note', 'text': detail}]},
+        {'title': f'{head} 3', 'flow': [{'type': 'metrics', 'items': [['68,362 Mbps', detail]]}]},
+        {'title': f'{head} 4', 'columns': [{'width': 7, 'flow': [{'type': 'timeline', 'items': [[label, second] for label in labels[:4]]}]}, {'width': 4, 'flow': [{'type': 'metrics', 'items': [['1.056 million', detail]]}]}]},
+    ]
+    build(tmp_path, pages, design=style, designs=False)
+    report = layout_report(tmp_path / 'deck.pptx')
+    assert report.startswith('clean'), report
+
+
+@pytest.mark.parametrize('style', STYLES)
+def test_title_panels_change_place_through_the_deck(tmp_path, style):
+    cards = {'type': 'cards', 'items': [['Fast', 'Ten gigabits to each campus'], ['Safe', 'Watched day and night'], ['Shared', 'One bill for every member'], ['Open', 'Any college can join']]}
+    build(tmp_path, [{'title': 'Cover', 'cover': {}}] + [{'title': f'Reason {n}', 'flow': [cards]} for n in range(6)], design=style)
+    slides = list(Presentation(tmp_path / 'deck.pptx').slides)[1:]
+    assert layout_report(tmp_path / 'deck.pptx').startswith('clean')
+    places = {(round(one.left / 914400, 1), round(one.top / 914400, 1), round(one.width / 914400, 1)) for one in (text_shape(slide, 'Fast') for slide in slides)}
+    assert len(places) >= 4, places
+
+
+def test_a_building_is_not_a_hammer():
+    shown = node("const { iconsFor } = require('./icons'); console.log(JSON.stringify(iconsFor([{ icon: 'building', head: 'Office' }, { icon: 'build', head: 'Works' }])))")
+    assert shown == ['building-2', 'hammer']
+    shown = node("const { iconsFor } = require('./icons'); console.log(JSON.stringify(iconsFor([{ icon: 'city', head: 'Dhaka' }, { icon: 'building', head: 'Old buildings' }])))")
+    assert shown == ['building-2', 'house']
+
+
+RULER = """
+const { Ruler } = require('./flow');
+const ruler = new Ruler({ titleFont: 'Calibri', bodyFont: 'Calibri' });
+const text = 'Via IIG and research bandwidth through TEIN[3]';
+const before = ruler.width('Via IIG and research bandwidth through TEIN', 18, 'body') / 1.04;
+const own = ruler.width('Via IIG and research bandwidth through', 18, 'body') / 1.04;
+console.log(JSON.stringify({ before, own, tucked: ruler.tucked(text, before + 0.02, 18, 'body'), close: ruler.tucked(text, ruler.width(text, 18, 'body') / 1.04, 18, 'body'), roomy: ruler.tucked(text, 20, 18, 'body') }));
+"""
+
+
+def test_a_citation_never_starts_a_line():
+    seen = node(RULER)
+    assert seen['own'] - 0.1 < seen['tucked'] < seen['before'] and seen['roomy'] == 20
+    assert seen['close'] < seen['before'], 'a line that only just holds the citation may lose it in another renderer'
+
+
+@pytest.mark.parametrize('style', ['blocks', 'editorial'])
+def test_a_short_list_reaches_across_the_page(tmp_path, style):
+    items = [['NOC', 'Watches every link'], ['Helpdesk', 'Answers by telephone and email'], ['Consultancy', 'Designs campus networks']]
+    # Of two such pages in a row, the first gets the colour panel and the second the whole width.
+    before = [['Fibre', 'Joins the campuses'], ['Radio', 'Reaches the islands']]
+    build(tmp_path, [{'title': title, 'flow': [{'type': 'list', 'items': shown}]} for title, shown in (('Links', before), ('Support', items))], design=style, figures=False)
+    boxes = {shape.text_frame.text: shape for shape in Presentation(tmp_path / 'deck.pptx').slides[1].shapes if shape.has_text_frame}
+    head, detail = boxes['Helpdesk'], boxes['Answers by telephone and email']
+    assert detail.left > head.left + Inches(2) and detail.top == head.top

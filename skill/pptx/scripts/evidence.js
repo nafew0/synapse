@@ -1,10 +1,12 @@
 /**
  * What a deck says, checked before it is drawn. Every online source carries the sentences the deck
- * relies on, in `quotes`; a number shown with a citation must be in the source it cites. Points that
+ * relies on, in `quotes`; a number shown with a citation must be in the source it cites, and when the
+ * pages the assistant read are at hand, the quotes must be on them (pages.js). Points that
  * only repeat their heading, or name a study without its finding, and pages without speaker notes
  * are sent back too. All problems are listed at once, so one rewrite settles them.
  */
 const { MARKER, readIds } = require('./references');
+const { misquoted, saidWith } = require('./pages');
 
 const SCALES = { hundred: 1e2, thousand: 1e3, lakh: 1e5, lac: 1e5, million: 1e6, mn: 1e6, crore: 1e7, billion: 1e9, bn: 1e9, trillion: 1e12 };
 /** Bangla scale words take endings (হাজারের, কোটিরও), so they match from their start. */
@@ -15,6 +17,8 @@ const SPELLED = {
   sixty: 60, seventy: 70, eighty: 80, ninety: 90, half: 50, quarter: 25,
 };
 const MONTH = /^\s*(?:st|nd|rd|th)?\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|জানু|ফেব্রু|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|সেপ্টে|অক্টো|নভে|ডিসে)/iu;
+/** What stands before a country code: "+88 09612-223736", "(+88) 09612". */
+const DIALLING = /\+$/;
 const NUMBER = /(?<![\p{L}\p{M}\d.])(?<![\p{L}\p{M}]-)(\d+(?:,\d+)*(?:\.\d+)?)(?![\d])\s*(%|percent|per cent|শতাংশ|[\p{L}\p{M}]+)?/giu;
 
 const STOP = new Set('a an and are as at be been by can for from has have in into is it its of on or that the their them they this to was were which will with'.split(' '));
@@ -48,8 +52,8 @@ function numbersIn(value, { spelled = false } = {}) {
     }
     found.push({
       value: number, given: scale * 10 ** (scale > 1 || decimals ? -decimals : Math.min(zeros, Math.max(0, bare.length - 2))), scale, percent,
-      end: match.index + whole.trimEnd().length, shown: percent || scale > 1 ? whole.trim() : digits,
-      minor: year || MONTH.test(after) || (number <= 12 && !percent && scale === 1 && !decimals),
+      unit: word, start: match.index, end: match.index + whole.trimEnd().length, shown: percent || scale > 1 ? whole.trim() : digits,
+      minor: year || (DIALLING.test(source.slice(0, match.index)) && /^[\s)-]*\d{4}/.test(after)) || MONTH.test(after) || (number <= 12 && !percent && scale === 1 && !decimals),
     });
   }
   if (spelled) {
@@ -79,6 +83,9 @@ const partsOf = (item) => {
   if (Array.isArray(item)) return [String(item[0] ?? ''), String(item[1] ?? '')];
   return [String(item?.head ?? item?.label ?? ''), String(item?.detail ?? item?.body ?? '')];
 };
+
+/** A quote that is only a figure ("105", "4 Gbps") says nothing about what is counted. A telephone number speaks for itself. */
+const isBare = (quote) => (plain(quote).match(/[\p{L}\p{M}]{2,}/gu) ?? []).length < 2 && !/\d{5}/.test(latin(quote).replace(/,/g, ''));
 
 /** The page's statements: text that stands or falls together, with the ids it cites. */
 function statements(page) {
@@ -120,10 +127,34 @@ function statements(page) {
 /** "[add the warning signs here]": three or more words left in square brackets. */
 const UNFILLED = /\[[^\[\]@]*\p{L}+[^\[\]@]*\s[^\[\]@]*\s[^\[\]@]*\]/u;
 
+/** A label that places something in time without a number: a month, a part of the day or year, now, next, a phase. */
+const WHEN = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(?:spring|summer|autumn|winter|monsoon|today|tomorrow|now|next|then|later|soon|currently?|present|ongoing|future|early|mid|late|morning|noon|afternoon|evening|night|before|after|during|start|finish|end|launch|first|second|third|final|last|phase|stage|week|month|quarter|year|decade|century|since|until)\b|জানু|ফেব্রু|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|সেপ্টে|অক্টো|নভে|ডিসে|আজ|এখন|বর্তমান|পরে|পরবর্তী|আগে|আগামী|ভবিষ্যৎ|সকাল|দুপুর|বিকাল|বিকেল|সন্ধ্যা|রাত|শুরু|শেষ|প্রথম|দ্বিতীয়|তৃতীয়|ধাপ|পর্যায়|সপ্তাহ|মাস|বছর|দশক|চলমান|শীত|গ্রীষ্ম|বর্ষা/iu;
+
+/** Timeline labels that are no point in time, on a timeline whose other labels are dates. */
+function undated(block) {
+  const labels = (Array.isArray(block.items) ? block.items : []).map((item) => plain(String((Array.isArray(item) ? item[0] : item?.label ?? item?.head) ?? '')).normalize('NFC').trim()).filter(Boolean);
+  const dated = labels.filter((label) => /\d/.test(latin(label)));
+  return dated.length ? labels.filter((label) => !dated.includes(label) && !WHEN.test(label)) : [];
+}
+
+const blocksOf = (page) => [...(page.flow ?? []), ...(page.columns ?? []).flatMap((column) => column?.flow ?? [])].filter((block) => block && typeof block === 'object');
+
+/** Content slides from which a deck built on web pages needs more than a couple of them, and how many. */
+const RESEARCHED = { pages: 3, sources: 4 };
+
+/** Why a deck written from the web rests on too few pages, or null. `reason` is the outline's own explanation. */
+function thinResearch(pages, given, reason) {
+  const entries = (Array.isArray(given) ? given : []).filter((entry) => entry && typeof entry === 'object');
+  const content = pages.filter(({ page }) => !page.cover).length;
+  if (content < RESEARCHED.pages || !entries.length || entries.length >= RESEARCHED.sources || entries.some((entry) => !entry.url)) return null;
+  if (typeof reason === 'string' && wordsOf(reason).length >= 3) return null;
+  return `The deck rests on ${entries.length} web page${entries.length > 1 ? 's' : ''}. Search again and read at least ${RESEARCHED.sources} pages, looking for figures, dates, names and results the slides do not have yet, then use what you find in place of general statements. If the user asked for these sources only, or there are no more, say so in the outline: "fewSources": "why".`;
+}
+
 /** The numbers a page says the user gave, which need no source. */
 const fromUser = (page) => [page.fromUser ?? []].flat().flatMap((line) => numbersIn(String(line)));
 
-/** "0.3% = 427 / 136,929": what is worked out, and what from. */
+/** "0.3% = 427 / 136,929": what is worked out, and what from. The 100 of "60.3% = 100 - 39.7" is the whole, so no source has to give it. */
 const workings = (page) => (Array.isArray(page.derived) ? page.derived : page.derived ? [page.derived] : []).map(String).filter((line) => line.includes('=')).map((line) => {
   const [result, ...from] = line.split('=');
   return { result: numbersIn(result), from: numbersIn(from.join('=')) };
@@ -132,17 +163,31 @@ const workings = (page) => (Array.isArray(page.derived) ? page.derived : page.de
 const short = (value) => JSON.stringify(plain(value).trim().length > 60 ? `${plain(value).trim().slice(0, 60)}…` : plain(value).trim());
 
 /**
- * Checks `pages` ([{ number, page }]) against the outline's references as written. Returns the
+ * Checks `pages` ([{ number, page }]) against the outline's references as written, and those
+ * against the web pages `read` for the deck, when given. Returns the
  * quotes behind each page's numbers, for its notes; throws every problem found otherwise.
  */
-function checkContent(pages, given) {
-  const problems = [];
+function checkContent(pages, given, { fewSources, read = null } = {}) {
+  const thin = thinResearch(pages, given, fewSources);
+  const problems = thin ? [thin] : [];
   const sources = new Map((Array.isArray(given) ? given : []).filter((entry) => entry && typeof entry === 'object').map((entry) => {
     const quotes = (Array.isArray(entry.quotes) ? entry.quotes : [entry.quotes ?? entry.quote]).filter((one) => typeof one === 'string' && one.trim());
     const about = [entry.title, entry.publisher, entry.date].filter(Boolean).join(' ');
-    return [String(entry.id ?? '').replace(/^@/, ''), { entry, quotes, numbers: [...quotes, about].flatMap((one) => numbersIn(one, { spelled: true })) }];
+    const opened = entry.url && read ? read.find(entry.url) : undefined;
+    return [String(entry.id ?? '').replace(/^@/, ''), {
+      entry, quotes, opened, numbers: [...quotes.filter((one) => !isBare(one)), about].flatMap((one) => numbersIn(one, { spelled: true })),
+      onPage: opened ? numbersIn(opened.text) : [],
+    }];
   }));
-  for (const [id, { entry, quotes }] of sources) {
+  for (const [id, { entry, quotes, opened }] of sources) {
+    if (entry.url && read?.complete && !opened && !read.asked(entry.url)) {
+      problems.push(`Reference ${JSON.stringify(id)} was never opened: ${entry.url}. Read it, or drop the source and what it supports.`);
+      continue;
+    }
+    if (opened) {
+      const wrong = quotes.filter((one) => !isBare(one)).map((one) => ({ one, near: misquoted(opened, one) })).filter(({ near }) => near !== null);
+      wrong.slice(0, 4).forEach(({ one, near }) => problems.push(`Reference ${JSON.stringify(id)}: the page does not say ${short(one)}. ${near ? `The nearest it has is ${JSON.stringify(near.slice(0, 200))}: copy that if it supports the slide, or correct the slide.` : 'Copy the sentence as the page has it, or drop what it supports.'}`));
+    }
     if (entry.url && !quotes.some((one) => wordsOf(one).length >= 4)) {
       problems.push(`Reference ${JSON.stringify(id)} needs "quotes": the exact sentences on that page which the slides rely on. If you did not open the page, open it or drop the source and what it supports.`);
     }
@@ -150,20 +195,29 @@ function checkContent(pages, given) {
 
   const evidence = pages.map(({ number, page }) => {
     if (page.cover) return [];
+    for (const label of blocksOf(page).filter(({ type, kind }) => type === 'timeline' || kind === 'timeline').flatMap(undated)) {
+      problems.push(`Page ${number}: the timeline label ${short(label)} is not a date or a phase. Keep the timeline to things that happened, and say this in a note, a list or on another slide.`);
+    }
     const used = new Set();
     const worked = workings(page);
     const told = fromUser(page);
-    const explained = (one, known) => gives(known, one) || gives(told, one) || worked.some(({ result, from }) => gives(result, one) && from.length > 0 && from.every((part) => part.minor || gives([...known, ...told], part)));
+    const explained = (one, known) => gives(known, one) || gives(told, one) || worked.some(({ result, from }) => gives(result, one) && from.length > 0 && from.every((part) => part.minor || part.value === 100 || gives([...known, ...told], part)));
     for (const { text, cites, values, chart, metric, head, detail } of statements(page)) {
       const cited = cites.map((id) => sources.get(id)).filter(Boolean);
       const known = cited.flatMap(({ numbers }) => numbers);
       const shown = values ? values.map((value) => ({ value, given: 10 ** -(String(value).split('.')[1]?.length ?? 0), shown: String(value) })) : numbersIn(plain(text)).filter((one) => !one.minor || (metric && numbersIn(plain(head)).some((first) => first.value === one.value)));
       if (cited.length && cited.some(({ quotes }) => quotes.length)) {
-        const lost = shown.filter((one) => !explained(one, known));
+        const words = wordsOf(text);
+        const lost = shown.filter((one) => {
+          if (explained(one, known)) return false;
+          const passage = values ? null : cited.map(({ opened, onPage }) => opened && saidWith(opened, { numbers: onPage, matches: (other) => gives([other], one) && (!one.minor || (one.unit !== '' && other.unit === one.unit)), words, wordsOf })).find(Boolean);
+          if (passage) used.add(passage);
+          return !passage;
+        });
         if (lost.length) {
-          problems.push(`Page ${number}: ${chart ? 'the chart' : short(text)} shows ${lost.map((one) => one.shown).join(', ')}, which no quote from ${cites.map((id) => JSON.stringify(id)).join(', ')} gives. Quote the sentence that does, correct the number, or, if you worked it out, add "derived": ["result = the numbers it comes from"] to the page.`);
+          problems.push(`Page ${number}: ${chart ? 'the chart' : short(text)} shows ${lost.map((one) => one.shown).join(', ')}, which no quote from ${cites.map((id) => JSON.stringify(id)).join(', ')} gives${lost.some((one) => cited.some(({ quotes }) => quotes.some((quote) => isBare(quote) && gives(numbersIn(quote), one)))) ? ' in words (a number alone is not a quote: copy the words beside it too)' : ''}. Quote the sentence that does, correct the number, or, if you worked it out, add "derived": ["result = the numbers it comes from"] to the page.`);
         }
-        cited.forEach(({ quotes }) => quotes.filter((one) => shown.some((n) => gives(numbersIn(one, { spelled: true }), n))).forEach((one) => used.add(one.trim())));
+        cited.forEach(({ quotes }) => quotes.filter((one) => !isBare(one) && shown.some((n) => gives(numbersIn(one, { spelled: true }), n))).forEach((one) => used.add(one.trim())));
       } else if (sources.size && metric && !cites.length && shown.some((one) => !explained(one, []))) {
         problems.push(`Page ${number}: the figure ${short(text)} has no citation. Add [@id] after its label, or, when the user gave it, list it in the page's "fromUser".`);
       }
@@ -176,7 +230,7 @@ function checkContent(pages, given) {
     if ((page.flow || page.columns) && wordsOf(typeof page.notes === 'string' ? page.notes : '').length < MIN_NOTES) {
       problems.push(`Page ${number} needs "notes": two to four sentences the presenter says aloud, adding what the slide leaves out.`);
     }
-    return [...used];
+    return [...used].filter((one, i, all) => !all.some((other, n) => n !== i && other.includes(one)));
   });
   if (problems.length) throw new Error(`The content needs work before the deck is built:\n${problems.map((problem) => `- ${problem}`).join('\n')}`);
   return evidence;

@@ -1652,6 +1652,31 @@ describe('Agent Controllers - Mass Assignment Protection', () => {
       expect(response.owner_contact).toBeUndefined();
     });
 
+    test.each([
+      [[Tools.execute_code, 'web_search'], true],
+      [['web_search'], false],
+    ])(
+      'should say whether the agent runs code without listing its other tools: %j',
+      async (tools, expected) => {
+        const agent = await Agent.create({
+          id: `agent_${uuidv4()}`,
+          name: 'Code Agent',
+          provider: 'openai',
+          model: 'gpt-4',
+          author: mockReq.user.id,
+          tools,
+        });
+
+        mockReq.params = { id: agent.id };
+
+        await getAgentHandler(mockReq, mockRes);
+
+        const response = mockRes.json.mock.calls[0][0];
+        expect(response.can_run_code).toBe(expected);
+        expect(response.tools).not.toContain('web_search');
+      },
+    );
+
     test('should include conversation_starters in the basic VIEW response', async () => {
       const starters = ['Summarize this page', 'What can you do?'];
       const agent = await Agent.create({

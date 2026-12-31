@@ -63,6 +63,7 @@ const {
   extractFileContent,
   hasActiveFileFieldPolicy,
   sendUploadSuccess,
+  withVersionDeletion,
   getStorageSource,
   getStorageMetadata,
   contentFilterBlockResponse,
@@ -232,6 +233,16 @@ const processDeleteRequest = async ({ req, files }) => {
   const deletionMethods = {};
   const promises = [];
 
+  /* Only files the sandbox delivered have versions, and default queries leave them out. */
+  const generatedFileIds = files
+    .filter((file) => file.context === FileContext.execute_code)
+    .map((file) => file.file_id);
+  const versionRecords =
+    generatedFileIds.length > 0 ? await db.getFileVersions(generatedFileIds) : [];
+  const versionsByFileId = new Map(
+    versionRecords.map(({ file_id, versions }) => [file_id, versions]),
+  );
+
   for (const file of files) {
     const source = getStorageSource(file);
 
@@ -244,14 +255,18 @@ const processDeleteRequest = async ({ req, files }) => {
     enqueueDeleteOperation({
       req,
       file,
-      deleteFile: createDeleteFileWithSecondaryStorage({
-        source,
-        deleteFile,
+      deleteFile: withVersionDeletion({
+        versions: versionsByFileId.get(file.file_id),
         getDeleteFile: (src) => getDeleteMethod({ source: src, deletionMethods }),
-        clearFileEmbeddings: db.clearFileEmbeddings,
-        isFileStorageClean: db.isFileStorageClean,
-        fileStorage: getFileStorage(),
-        logger,
+        deleteFile: createDeleteFileWithSecondaryStorage({
+          source,
+          deleteFile,
+          getDeleteFile: (src) => getDeleteMethod({ source: src, deletionMethods }),
+          clearFileEmbeddings: db.clearFileEmbeddings,
+          isFileStorageClean: db.isFileStorageClean,
+          fileStorage: getFileStorage(),
+          logger,
+        }),
       }),
       promises,
       resolvedFileIds,

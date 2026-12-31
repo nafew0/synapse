@@ -3,7 +3,12 @@ import { Constants, QueryKeys } from 'librechat-data-provider';
 import type { TMessage, EventSubmission } from 'librechat-data-provider';
 import type { EventHandlerContext } from './context';
 import type { TResData } from '../../../core';
-import { resolveErrorTurn, mergeErrorMessages, resolveSettledErrorReadState } from '../../../core';
+import {
+  resolveErrorTurn,
+  mergeErrorMessages,
+  hasStreamStartFailed,
+  resolveSettledErrorReadState,
+} from '../../../core';
 
 /** The handlers for a turn that failed or was stopped. */
 export type AbortHandlers = {
@@ -21,6 +26,7 @@ export default function useAbortHandlers(ctx: EventHandlerContext): AbortHandler
     getMessages,
     queryClient,
     recoverConversation,
+    restorePendingMarks,
     reconcileFailedCodeDecision,
   } = ctx;
   const errorHandler = useCallback(
@@ -44,6 +50,10 @@ export default function useAbortHandlers(ctx: EventHandlerContext): AbortHandler
       if (recover) {
         recoverConversation(conversationId, submission);
       }
+      const neverStarted = hasStreamStartFailed(errorResponse);
+      if (conversationId && neverStarted && !submission.isRegenerate && !submission.isEdited) {
+        restorePendingMarks(conversationId, submission.userMessage.marks);
+      }
       reconcileFailedCodeDecision(submission, conversationId);
       setIsSubmitting(false);
     },
@@ -57,6 +67,7 @@ export default function useAbortHandlers(ctx: EventHandlerContext): AbortHandler
       queryClient,
       conversations,
       recoverConversation,
+      restorePendingMarks,
       reconcileFailedCodeDecision,
     ],
   );

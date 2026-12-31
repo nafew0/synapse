@@ -244,6 +244,7 @@ export { default as AskUserQuestionProgress } from './components/parts/ask/Progr
 export type { AskCardMode } from './components/parts/ask/Question';
 export { default as SkillPills } from './components/parts/SkillPills';
 export type { SkillPillsSource } from './components/parts/SkillPills';
+export { default as MessageMarks } from './components/parts/MessageMarks';
 export { default as MessageQuotes } from './components/parts/MessageQuotes';
 export { default as SteerPart } from './components/parts/SteerPart';
 export type { SteerPartProps } from './components/parts/SteerPart';

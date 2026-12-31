@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { useStore, useSetAtom } from 'jotai';
 import { QueryKeys } from 'librechat-data-provider';
 import { useQueryClient } from '@tanstack/react-query';
-import type { TMessage, TConversation, EventSubmission } from 'librechat-data-provider';
+import type { FileMark, TMessage, TConversation, EventSubmission } from 'librechat-data-provider';
 import type { EventHandlerContext, EventHandlerParams } from './context';
 import type { AttachmentHandler } from '../attachments';
 import type { TurnHandlers } from './opening';
@@ -12,6 +12,7 @@ import type { FinalHandler } from './final';
 import {
   getReasoningStateKey,
   pendingQuotesByConvoId,
+  pendingMarksByConvoId,
   pendingReasoningOverrideFamily,
 } from '../../composer';
 import { buildRecoveryPreset, shouldResetSubagentAtomsOnConversationChange } from '../../../core';
@@ -137,6 +138,18 @@ export function useEventHandlers({
     [reasoningStore, runIndex],
   );
 
+  /** Newer comments are never replaced. */
+  const restorePendingMarks = useCallback(
+    (convoId: string, marks?: FileMark[] | null) => {
+      if (marks != null && marks.length > 0) {
+        reasoningStore.set(pendingMarksByConvoId(convoId), (prev) =>
+          prev.length > 0 ? prev : marks,
+        );
+      }
+    },
+    [reasoningStore],
+  );
+
   const lastAnnouncementTimeRef = useRef(Date.now());
   const paramId = services.navigation.conversationId;
 
@@ -241,6 +254,7 @@ export function useEventHandlers({
     services,
     lastAnnouncementTimeRef,
     restorePendingContext,
+    restorePendingMarks,
     reconcileFailedCodeDecision,
     recoverConversation,
     attachmentHandler,

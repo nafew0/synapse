@@ -178,6 +178,7 @@ export function createPrivateTextIngress(options: {
       clientRequestId?: string;
       files?: object[];
       quotes?: string[];
+      marks?: object[];
       isEdited?: boolean;
       isContinued?: boolean;
       isRegenerate?: boolean;
@@ -207,7 +208,8 @@ export function createPrivateTextIngress(options: {
       body.overrideConvoId ||
       body.addedConvo ||
       body.files?.length ||
-      body.quotes?.length
+      body.quotes?.length ||
+      body.marks?.length
     ) {
       next();
       return;

@@ -21,6 +21,9 @@ jest.mock('@librechat/api', () => {
   const http = require('http');
   const https = require('https');
   return {
+    /** Versions have their own suite, `packages/api/src/files/versions`; here they are off. */
+    PREVIEW_FORMAT: 1,
+    createOutputVersions: () => undefined,
     processCodeOutput: jest.requireActual('@librechat/api').processCodeOutput,
     createFileProvisionRecovery: jest.requireActual('@librechat/api').createFileProvisionRecovery,
     createSandboxTextReader: jest.requireActual('@librechat/api').createSandboxTextReader,

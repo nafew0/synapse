@@ -62,6 +62,33 @@ const mcpFileTransferProvenanceSchema = new Schema<MCPFileTransferMetadata>(
   { _id: false },
 );
 
+const versionInfo = {
+  version: { type: Number, required: true },
+  messageId: { type: String },
+  createdAt: { type: Date },
+  restoredFrom: { type: Number },
+  marks: { type: [Schema.Types.Mixed], default: undefined },
+  changes: { type: [Schema.Types.Mixed], default: undefined },
+  check: { type: Schema.Types.Mixed, default: undefined },
+};
+
+const currentVersionSchema = new Schema(versionInfo, { _id: false });
+
+const versionSchema = new Schema(
+  {
+    ...versionInfo,
+    filepath: { type: String, required: true },
+    bytes: { type: Number, required: true },
+    type: { type: String },
+    source: { type: String, required: true },
+    storageKey: { type: String },
+    storageRegion: { type: String },
+    storageUserId: { type: String, required: true },
+    storageTenantId: { type: String, default: null },
+  },
+  { _id: false },
+);
+
 const file: Schema<IMongoFile> = new Schema(
   {
     user: {
@@ -199,6 +226,18 @@ const file: Schema<IMongoFile> = new Schema(
        * on PR #12957.) */
       type: String,
     },
+    previewFormat: {
+      type: Number,
+    },
+    currentVersion: {
+      type: currentVersionSchema,
+      default: undefined,
+    },
+    versions: {
+      type: [versionSchema],
+      default: undefined,
+      select: false,
+    },
     context: {
       type: String,
     },
@@ -257,6 +296,14 @@ const file: Schema<IMongoFile> = new Schema(
        * `source` names how its text is delivered (`text`) rather than where its bytes live. */
       storageSource: {
         type: String,
+        default: undefined,
+      },
+      sourceFileId: {
+        type: String,
+        default: undefined,
+      },
+      codeEnvStale: {
+        type: Boolean,
         default: undefined,
       },
       /** Vector namespaces this file has been embedded into. Vectors are stored per

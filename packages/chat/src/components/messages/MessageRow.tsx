@@ -134,6 +134,7 @@ export default function MessageRow({
         message?.error ||
         message?.unfinished ||
         message?.quotes?.length ||
+        message?.marks?.length ||
         message?.alwaysAppliedSkills?.length ||
         message?.manualSkills?.length,
     );

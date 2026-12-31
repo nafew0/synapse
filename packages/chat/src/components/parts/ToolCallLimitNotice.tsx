@@ -74,6 +74,7 @@ export default function ToolCallLimitNotice({
         overrideFiles: [],
         overrideManualSkills: [],
         overrideQuotes: [],
+        overrideMarks: [],
         overrideReasoning: null,
       },
     );

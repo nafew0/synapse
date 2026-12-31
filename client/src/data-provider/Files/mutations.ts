@@ -1,7 +1,7 @@
 import { useToastContext } from '@librechat/client';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { QueryKeys, dataService, MutationKeys } from 'librechat-data-provider';
-import type { UseMutationResult } from '@tanstack/react-query';
+import type { UseMutationOptions, UseMutationResult } from '@tanstack/react-query';
 import type * as t from 'librechat-data-provider';
 import { invalidateRecentFiles } from '~/utils/files';
 import { useGetStartupConfig } from '../Endpoints';
@@ -174,6 +174,26 @@ export const useDeleteFilesMutation = (
       if (vars.agent_id != null && vars.agent_id) {
         queryClient.refetchQueries([QueryKeys.agent, vars.agent_id]);
       }
+    },
+  });
+};
+
+/** Puts an earlier version of a delivered file back; its preview is rendered again. */
+export const useRestoreFileVersionMutation = (
+  options?: UseMutationOptions<
+    t.TRestoreFileVersionResponse,
+    unknown,
+    t.TRestoreFileVersionRequest
+  >,
+): UseMutationResult<t.TRestoreFileVersionResponse, unknown, t.TRestoreFileVersionRequest> => {
+  const queryClient = useQueryClient();
+  return useMutation([MutationKeys.restoreFileVersion], {
+    mutationFn: (request: t.TRestoreFileVersionRequest) => dataService.restoreFileVersion(request),
+    ...options,
+    onSuccess: (data, request, context) => {
+      queryClient.invalidateQueries([QueryKeys.fileVersions, request.file_id]);
+      queryClient.invalidateQueries([QueryKeys.filePreview, request.file_id]);
+      return options?.onSuccess?.(data, request, context);
     },
   });
 };

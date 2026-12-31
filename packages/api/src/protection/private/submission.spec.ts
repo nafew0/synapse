@@ -385,6 +385,7 @@ describe('private text submission boundary', () => {
   it.each([
     { files: [{}] },
     { quotes: ['quote'] },
+    { marks: [{ kind: 'cells', file_id: 'f1', sheet: 'S', range: 'B2', note: 'x' }] },
     { isRegenerate: true },
     { isEdited: true },
     { isContinued: true },

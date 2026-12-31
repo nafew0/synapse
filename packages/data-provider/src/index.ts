@@ -31,6 +31,9 @@ export * from './exhibits';
 export * from './hidden';
 /* drafts */
 export * from './drafts';
+/* marks on file previews */
+export * from './marks';
+export * from './changes';
 /* schema helpers  */
 export * from './parsers';
 /* custom/dynamic configurations  */

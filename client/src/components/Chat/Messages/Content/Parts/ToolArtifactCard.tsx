@@ -5,8 +5,10 @@ import type { Artifact } from '~/common';
 import { useMessagePartsHost } from '~/Providers/MessagePartsHostContext';
 import { artifactRowKind, isCodeOnlyArtifact } from '~/utils/artifacts';
 import useToolArtifactClaim, { isStrictlyNewer } from './claim';
+import { countOutsideChanges } from '~/utils/versions';
 import { displayFilename } from './attachmentTypes';
 import { useAttachmentLink } from './LogLink';
+import OutsideNotice from './OutsideNotice';
 import ArtifactRow from './ArtifactRow';
 
 interface ToolArtifactCardProps {
@@ -117,7 +119,8 @@ const ToolArtifactCard = memo(({ attachment, artifact }: ToolArtifactCardProps) 
       existingEntry != null &&
       existingEntry.content === artifact.content &&
       existingEntry.type === artifact.type &&
-      existingEntry.title === artifact.title
+      existingEntry.title === artifact.title &&
+      existingEntry.currentVersion === artifact.currentVersion
     );
     // Always register when absent or strictly newer (even if content matches,
     // so `lastUpdateTime` advances and older intermediate cards cannot later
@@ -181,14 +184,18 @@ const ToolArtifactCard = memo(({ attachment, artifact }: ToolArtifactCardProps) 
     source: file.source,
   });
 
+  const openPanel = () => {
+    // Registration already happened in the mount effect; the click only
+    // needs to focus + reveal the panel for users who have closed it.
+    open(artifact.id);
+  };
+
   const handleOpen = () => {
     if (isSelected) {
       close();
       return;
     }
-    // Registration already happened in the mount effect; the click only
-    // needs to focus + reveal the panel for users who have closed it.
-    open(artifact.id);
+    openPanel();
   };
 
   // Another card holds the message-scoped display claim for this file;
@@ -202,7 +209,7 @@ const ToolArtifactCard = memo(({ attachment, artifact }: ToolArtifactCardProps) 
   // showing the collision-suffixed name.
   const visibleTitle = displayFilename(artifact.title);
 
-  return (
+  const card = (
     <ArtifactRow
       title={visibleTitle}
       kind={artifactRowKind(artifact)}
@@ -211,6 +218,20 @@ const ToolArtifactCard = memo(({ attachment, artifact }: ToolArtifactCardProps) 
       onDownload={downloadReady ? handleDownload : undefined}
       artifactId={artifact.id}
     />
+  );
+
+  const { currentVersion } = artifact;
+  const isFromThisReply =
+    currentVersion?.messageId != null && currentVersion.messageId === attachment.messageId;
+  const outsideCount = isFromThisReply ? countOutsideChanges(currentVersion) : 0;
+  if (outsideCount === 0) {
+    return card;
+  }
+  return (
+    <div className="flex flex-col items-start">
+      {card}
+      <OutsideNotice count={outsideCount} onOpen={openPanel} />
+    </div>
   );
 });
 

@@ -94,6 +94,7 @@ export default function useFinalHandler(ctx: EventHandlerContext): FinalHandler 
     attachmentHandler,
     setSubmissionStart,
     restorePendingContext,
+    restorePendingMarks,
     reconcileFailedCodeDecision,
     preserveSubagentAtomsForNewConvoIdRef,
   } = ctx;
@@ -140,6 +141,7 @@ export default function useFinalHandler(ctx: EventHandlerContext): FinalHandler 
               requestMessage?.quotes,
               requestMessage?.reasoningOverride,
             );
+            restorePendingMarks(currentConvoId, requestMessage?.marks);
             return;
           }
 
@@ -159,6 +161,7 @@ export default function useFinalHandler(ctx: EventHandlerContext): FinalHandler 
             requestMessage?.quotes,
             requestMessage?.reasoningOverride,
           );
+          restorePendingMarks(String(Constants.NEW_CONVO), requestMessage?.marks);
           if (pathname !== `/c/${Constants.NEW_CONVO}`) {
             navigate(`/c/${Constants.NEW_CONVO}`, { replace: true });
           }
@@ -242,6 +245,7 @@ export default function useFinalHandler(ctx: EventHandlerContext): FinalHandler 
             requestMessage?.quotes,
             requestMessage?.reasoningOverride,
           );
+          restorePendingMarks(currentConvoId, requestMessage?.marks);
           if (isNewChat) {
             focus.focusComposer();
             navigate(`/c/${Constants.NEW_CONVO}`, { replace: true });
@@ -407,6 +411,7 @@ export default function useFinalHandler(ctx: EventHandlerContext): FinalHandler 
       attachmentHandler,
       setSubmissionStart,
       restorePendingContext,
+      restorePendingMarks,
       reconcileFailedCodeDecision,
       preserveSubagentAtomsForNewConvoIdRef,
     ],

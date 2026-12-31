@@ -431,6 +431,14 @@ describe('loadDefaultInterface', () => {
     expect(interfaceConfig?.toolDetails).toBe(false);
   });
 
+  it('keeps file marks off until they are switched on', async () => {
+    const load = (config: Partial<TCustomConfig>) =>
+      loadDefaultInterface({ config, configDefaults: getConfigDefaults() });
+
+    expect((await load({}))?.fileMarks).toBe(false);
+    expect((await load({ interface: { fileMarks: true } }))?.fileMarks).toBe(true);
+  });
+
   it('passes through a configured display currency', async () => {
     const config: Partial<TCustomConfig> = {
       interface: {

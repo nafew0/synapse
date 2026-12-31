@@ -20,6 +20,7 @@ import {
 import { userSubmittedMessageFieldPathSchema } from './filters';
 import { TFeedback, feedbackSchema } from './feedback';
 import { CODE_APPROVAL_MODES } from './code/approval';
+import { fileMarkSchema } from './marks';
 import { Tools } from './types/tools';
 
 export const isUUID = z.guid();
@@ -1252,6 +1253,11 @@ export const tMessageSchema = z.object({
   quotes: z.array(z.string()).optional(),
   /** Request-scoped reasoning selection that produced this user turn. */
   reasoningOverride: reasoningOverrideSchema.optional(),
+  /**
+   * Parts of a file the user marked in its preview, each with their comment. Merged into the
+   * user message text sent to the model at request time, like `quotes`.
+   */
+  marks: z.array(fileMarkSchema).optional(),
 });
 
 /** What an agent does with a person's memories when it has no memory tool. Without a value, the

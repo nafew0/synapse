@@ -47,6 +47,16 @@ jest.mock('~/server/services/Files/process', () => ({
 
 jest.mock('~/server/services/Files/OpenAI', () => ({ getOpenAIFileStream: jest.fn() }));
 
+const mockRefreshStoredPreview = jest.fn(async (_req, file) => file);
+const mockGetPreviewVersion = jest.fn(() => ({}));
+jest.mock('~/server/services/Files/versions', () => ({
+  refreshStoredPreview: (...args) => mockRefreshStoredPreview(...args),
+  getPreviewVersion: (...args) => mockGetPreviewVersion(...args),
+  listVersions: jest.fn(),
+  restoreVersion: jest.fn(),
+  previewVersion: jest.fn(),
+}));
+
 jest.mock('~/server/services/Files/strategies', () => ({
   getStrategyFunctions: jest.fn(() => ({})),
 }));
@@ -274,6 +284,33 @@ describe('GET /files/:file_id/preview', () => {
     const res = await request(buildApp()).get('/files/fid-boom/preview');
     expect(res.status).toBe(500);
     expect(res.body).toMatchObject({ error: 'Internal Server Error' });
+  });
+
+  it('answers pending, without the old page, while a page in an old format is rendered anew', async () => {
+    const file = {
+      file_id: 'fid-old',
+      user: OWNER_USER_ID,
+      filename: 'data.xlsx',
+      status: 'ready',
+      textFormat: 'html',
+    };
+    mockGetFiles.mockResolvedValueOnce([file]);
+    mockRefreshStoredPreview.mockResolvedValueOnce({ ...file, status: 'pending' });
+    const res = await request(buildApp()).get('/files/fid-old/preview');
+    expect(mockRefreshStoredPreview).toHaveBeenCalledWith(expect.anything(), file);
+    expect(res.body).toEqual({ file_id: 'fid-old', status: 'pending' });
+    expect(mockFindFileById).not.toHaveBeenCalled();
+  });
+
+  it('sends the version and its scope check with the preview', async () => {
+    const currentVersion = { version: 2, check: { status: 'done' } };
+    mockGetFiles.mockResolvedValueOnce([
+      { file_id: 'fid-v', user: OWNER_USER_ID, filename: 'data.xlsx', status: 'ready' },
+    ]);
+    mockFindFileById.mockResolvedValueOnce({ text: '<p>', textFormat: 'html' });
+    mockGetPreviewVersion.mockReturnValueOnce({ currentVersion });
+    const res = await request(buildApp()).get('/files/fid-v/preview');
+    expect(res.body).toMatchObject({ status: 'ready', text: '<p>', currentVersion });
   });
 
   describe('lazy sweep for stale pending records', () => {

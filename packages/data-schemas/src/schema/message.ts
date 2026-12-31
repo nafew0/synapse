@@ -2,6 +2,7 @@ import mongoose, { Schema } from 'mongoose';
 import type { IMessage } from '~/types/message';
 import { agentA2AContextDefinition, agentFadingContextDefinition } from './fading';
 import { contextEntrySchema } from './context';
+import { fileMarkSchema } from './mark';
 
 const messageSchema: Schema<IMessage> = new Schema(
   {
@@ -402,6 +403,11 @@ const messageSchema: Schema<IMessage> = new Schema(
       _id: false,
       default: undefined,
     },
+    /**
+     * Parts of a file the user marked in its preview, each with their comment. Like `quotes`,
+     * they are merged into the text sent to the model and not copied into the stored `text`.
+     */
+    marks: { type: [fileMarkSchema], default: undefined },
     /*
     attachments: {
       type: [

@@ -16,6 +16,9 @@ import {
   useDialogEscape,
   usePortalContainer,
 } from '@librechat/client';
+import type { FileVersionInfo } from 'librechat-data-provider';
+import type { ImageMarkingState } from '../../react/host';
+import { useMessagePartsHost } from '../../react/host';
 
 /** The lightbox is z-250 and not an OGDialogContent, so its tooltips would keep the default 150 and sit behind it. */
 const TOOLTIP_Z_INDEX = 300;
@@ -26,6 +29,7 @@ const KEYBOARD_ZOOM_STEP = 1.25;
 const KEYBOARD_PAN_STEP = 60;
 const DETAILS_PANEL_PX = 320;
 const DRAG_THRESHOLD_PX = 4;
+const NOT_MARKING: ImageMarkingState = { canMark: false, isBusy: false, hasPanel: false };
 
 const imageSizeCache = new Map<string, string>();
 
@@ -78,6 +82,9 @@ export default function DialogImage({
   triggerRef,
   showDetails = true,
   title,
+  fileId,
+  type,
+  currentVersion,
 }: {
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
@@ -94,9 +101,14 @@ export default function DialogImage({
   showDetails?: boolean;
   /** Names the dialog and the image for assistive tech, e.g. the file name. */
   title?: string;
+  /** With `type`, lets the reader mark areas of the picture. */
+  fileId?: string;
+  type?: string;
+  currentVersion?: FileVersionInfo;
 }): React.ReactElement | null {
   const localize = useLocalize();
   const portals = usePortalContainer();
+  const { renderImageMarks } = useMessagePartsHost();
   const [isPromptOpen, setIsPromptOpen] = useState(false);
   const [imageSize, setImageSize] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -119,6 +131,12 @@ export default function DialogImage({
   const panLayerRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  /** Where the last press began: a drag off the picture must not count as a background click. */
+  const pressedRef = useRef<EventTarget | null>(null);
+
+  const [marking, setMarking] = useState<ImageMarkingState>(NOT_MARKING);
+  const [marksLayer, setMarksLayer] = useState<HTMLElement | null>(null);
+  const [marksHeader, setMarksHeader] = useState<HTMLElement | null>(null);
 
   const setContainerNode = useCallback((node: HTMLDivElement | null) => {
     containerRef.current = node;
@@ -132,9 +150,11 @@ export default function DialogImage({
   const remScale = useRemScale();
   const detailsFitBesideImage = useMediaQuery(`(min-width: ${640 * remScale}px)`);
   const detailsBeside = isPromptOpen && detailsFitBesideImage;
-  const detailsBesideRef = useRef(detailsBeside);
+  const marksBeside = marking.hasPanel && detailsFitBesideImage;
+  const besideCount = Number(detailsBeside) + Number(marksBeside);
+  const besideCountRef = useRef(besideCount);
   const remScaleRef = useRef(remScale);
-  detailsBesideRef.current = detailsBeside;
+  besideCountRef.current = besideCount;
   remScaleRef.current = remScale;
 
   const hasError = Boolean(src && failedSrc === src);
@@ -150,7 +170,7 @@ export default function DialogImage({
     if (baseW <= 0 || baseH <= 0) {
       return { x: 0, y: 0 };
     }
-    const panelOffset = detailsBesideRef.current ? DETAILS_PANEL_PX * remScaleRef.current : 0;
+    const panelOffset = besideCountRef.current * DETAILS_PANEL_PX * remScaleRef.current;
     const viewW = Math.max(1, window.innerWidth - panelOffset);
     const viewH = Math.max(1, window.innerHeight);
     const maxX = Math.max(0, (baseW * scale - Math.min(baseW, viewW)) / 2);
@@ -256,7 +276,8 @@ export default function DialogImage({
   }, [commitZoomAndPan]);
 
   const getCursorClass = (): string => {
-    if (hasError || zoom <= MIN_ZOOM) return 'cursor-default';
+    if (hasError) return 'cursor-default';
+    if (zoom <= MIN_ZOOM) return marking.canMark ? 'cursor-crosshair' : 'cursor-default';
     return isDragging ? 'cursor-grabbing' : 'cursor-grab';
   };
 
@@ -505,12 +526,15 @@ export default function DialogImage({
         didDragRef.current = false;
         return;
       }
+      if (marking.isBusy || (pressedRef.current ?? e.target) !== e.target) {
+        return;
+      }
       if (zoomRef.current > MIN_ZOOM) {
         return;
       }
       onOpenChange(false);
     },
-    [onOpenChange],
+    [onOpenChange, marking.isBusy],
   );
 
   const handleKeyDown = useCallback(
@@ -597,7 +621,7 @@ export default function DialogImage({
     reclamp();
     window.addEventListener('resize', reclamp);
     return () => window.removeEventListener('resize', reclamp);
-  }, [isOpen, detailsBeside, applyTransformNow, clampPan]);
+  }, [isOpen, besideCount, applyTransformNow, clampPan]);
 
   useEffect(() => cancelPendingFrame, [cancelPendingFrame]);
 
@@ -607,12 +631,16 @@ export default function DialogImage({
 
   const handleDialogEscape = useCallback(
     (e: KeyboardEvent) => {
+      if (marking.isBusy) {
+        e.preventDefault();
+        return;
+      }
       if (zoomRef.current > MIN_ZOOM) {
         e.preventDefault();
         resetZoom();
       }
     },
-    [resetZoom],
+    [resetZoom, marking.isBusy],
   );
 
   const { composedRef: dialogContentRef, handleEscapeKeyDown } = useDialogEscape({
@@ -626,8 +654,8 @@ export default function DialogImage({
   const accessibleTitle = title || localize('com_ui_preview');
   const unavailableText = localize('com_ui_image_unavailable');
 
-  // Reserve the side panel's width (w-80 = 20rem) only when it sits beside the image
-  const getImageMaxWidth = () => (detailsBeside ? 'calc(90vw - 20rem)' : '90vw');
+  // Reserve the width of each side panel (w-80 = 20rem) that sits beside the image
+  const getImageMaxWidth = () => (besideCount > 0 ? `calc(90vw - ${besideCount * 20}rem)` : '90vw');
 
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
@@ -654,6 +682,9 @@ export default function DialogImage({
           onEscapeKeyDown={handleEscapeKeyDown}
           onKeyDown={handleKeyDown}
           onPointerDownOutside={(e) => e.preventDefault()}
+          onPointerDownCapture={(e) => {
+            pressedRef.current = e.target;
+          }}
           onClick={handleBackgroundClick}
         >
           <DialogPrimitive.Title className="sr-only">{accessibleTitle}</DialogPrimitive.Title>
@@ -684,6 +715,7 @@ export default function DialogImage({
               detailsBeside && '-translate-x-80 rtl:translate-x-80',
             )}
           >
+            <div ref={setMarksHeader} className="flex items-center gap-2 empty:hidden" />
             {zoom > MIN_ZOOM && (
               <TooltipAnchor
                 zIndex={TOOLTIP_Z_INDEX}
@@ -742,7 +774,8 @@ export default function DialogImage({
           <div
             className={cn(
               'transition-transform duration-300 motion-reduce:transition-none',
-              detailsBeside && '-translate-x-40 rtl:translate-x-40',
+              detailsBeside && !marksBeside && '-translate-x-40 rtl:translate-x-40',
+              marksBeside && !detailsBeside && 'translate-x-40 rtl:-translate-x-40',
             )}
             onClick={(e) => e.stopPropagation()}
           >
@@ -773,6 +806,7 @@ export default function DialogImage({
                 <div
                   ref={panLayerRef}
                   className={cn(
+                    'relative',
                     !isDragging &&
                       'transition-transform duration-100 ease-out motion-reduce:transition-none',
                   )}
@@ -797,10 +831,27 @@ export default function DialogImage({
                     }}
                     draggable={false}
                   />
+                  <div ref={setMarksLayer} className="pointer-events-none absolute inset-0" />
                 </div>
               </div>
             )}
           </div>
+
+          {fileId &&
+            !hasError &&
+            renderImageMarks?.({
+              fileId,
+              type,
+              version: currentVersion,
+              zoom,
+              imageRef,
+              containerRef,
+              layerSlot: marksLayer,
+              headerSlot: marksHeader,
+              resetZoom,
+              onChange: setMarking,
+              onClose: () => onOpenChange(false),
+            })}
 
           {/* Side Panel */}
           {showDetails && (

@@ -1141,6 +1141,9 @@ const ResumeAgentController = async (req, res, next, initializeClient, addTitle)
   // retryable, with no resource initialization or externally visible side
   // effect beyond owner-scoped reads.
   req.body.parentMessageId = job.metadata.userMessage?.parentMessageId ?? Constants.NO_PARENT;
+  // The marks were checked when the paused turn started; delivery compares edits against them.
+  req.fileMarks = job.metadata.userMessage?.marks;
+
   // Rebuild the same persistence/retention mode as the paused turn. The resume body
   // is not authoritative: tools inspect this field during client initialization.
   req.observedHistory = { revision: job.metadata.messageHistoryRevision };

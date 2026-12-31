@@ -73,6 +73,9 @@ jest.mock('@librechat/api', () => {
     dedupeInjectedFiles: (files) => files,
     isDeferredCodeFile: (file) => file.type?.startsWith('image/') === true && !!file.width,
     deferCodeFiles: jest.fn(),
+    /** Versions have their own suite, `packages/api/src/files/versions`; here: when they are kept. */
+    PREVIEW_FORMAT: 1,
+    createOutputVersions: jest.requireActual('@librechat/api').createOutputVersions,
     withFileProvisioning: jest.requireActual('@librechat/api').withFileProvisioning,
     getPreparedCodeOutputBuffer: jest.requireActual('@librechat/api').getPreparedCodeOutputBuffer,
     cachePreparedCodeOutputBuffer:
@@ -254,6 +257,9 @@ jest.mock('~/models', () => ({
   commitFileProvision: (...args) => mockCommitFileProvision(...args),
   claimCodeFile: (...args) => mockClaimCodeFile(...args),
   commitCodeFile: mockCommitCodeFile,
+  getConvoFiles: jest.fn(async () => []),
+  pushFileVersion: jest.fn(async () => ({ dropped: [] })),
+  getFileVersions: jest.fn(async () => []),
 }));
 
 // Mock permissions (must be before process.js import)
@@ -278,7 +284,7 @@ jest.mock('~/server/utils', () => ({
 
 const http = require('http');
 const https = require('https');
-const { createFile, getFiles } = require('~/models');
+const { createFile, getFiles, pushFileVersion } = require('~/models');
 const { getStrategyFunctions } = require('~/server/services/Files/strategies');
 const { convertImage } = require('~/server/services/Files/images/convert');
 const { determineFileType } = require('~/server/utils');
@@ -304,6 +310,7 @@ const {
   readSandboxImage,
   writeSandboxFile,
   primeFiles,
+  startPreview,
 } = require('./process');
 
 describe('Code Process', () => {
@@ -314,6 +321,10 @@ describe('Code Process', () => {
       fileStrategy: 'local',
       imageOutputType: 'webp',
     },
+  };
+  const marksReq = {
+    ...mockReq,
+    config: { ...mockReq.config, interfaceConfig: { fileMarks: true } },
   };
 
   const getExpiry = jest.fn(async () => ({}));
@@ -1112,6 +1123,82 @@ describe('Code Process', () => {
       });
     });
 
+    describe('versions', () => {
+      const params = { ...baseParams, req: marksReq, name: 'plan.txt' };
+      const claimed = {
+        file_id: 'existing-id',
+        user: 'user-123',
+        filename: 'plan.txt',
+        filepath: '/uploads/existing-id__plan.txt',
+        source: 'local',
+        messageId: 'reply-1',
+        usage: 1,
+        createdAt: '2024-01-01T00:00:00.000Z',
+        metadata: { sourceFileId: 'upload-1', codeEnvStale: true },
+      };
+      const committed = () => mockCommitCodeFile.mock.calls[0][0];
+
+      it('keeps the stored bytes as a version before overwriting them', async () => {
+        const saveBuffer = jest.fn(async ({ fileName }) => `/uploads/${fileName}`);
+        const getDownloadStream = jest.fn(async () => Readable.from([Buffer.from('first')]));
+        getStrategyFunctions.mockReturnValue({ saveBuffer, getDownloadStream });
+        mockClaimCodeFile.mockResolvedValue(claimed);
+
+        await processCodeOutput({
+          ...params,
+          messageId: 'reply-2',
+          preparedBuffer: Buffer.from('second'),
+        });
+
+        expect(saveBuffer.mock.calls.map(([{ buffer }]) => buffer.toString())).toEqual([
+          'first',
+          'second',
+        ]);
+        expect(pushFileVersion).toHaveBeenCalledWith(
+          'existing-id',
+          expect.objectContaining({ version: 1 }),
+          expect.any(Number),
+        );
+        expect(committed()).toMatchObject({
+          file_id: 'existing-id',
+          context: FileContext.execute_code,
+          messageId: 'reply-1',
+          usage: 2,
+          createdAt: claimed.createdAt,
+          currentVersion: { version: 2, messageId: 'reply-2' },
+          metadata: { sourceFileId: 'upload-1', codeEnvStale: false },
+        });
+      });
+
+      it('starts a new file at version 1 and links the upload it was made from', async () => {
+        getFiles.mockResolvedValue([{ file_id: 'upload-1' }]);
+
+        await processCodeOutput({ ...params, preparedBuffer: Buffer.from('first') });
+
+        expect(mockClaimCodeFile).toHaveBeenCalledWith(
+          expect.not.objectContaining({ snapshot: true }),
+        );
+        expect(pushFileVersion).not.toHaveBeenCalled();
+        expect(committed()).toMatchObject({
+          currentVersion: { version: 1, messageId: 'msg-123' },
+          metadata: { sourceFileId: 'upload-1' },
+        });
+      });
+
+      it.each([
+        ['file marks are off', { ...params, req: mockReq }],
+        ['the file is a working file', { ...params, name: 'qa/build.py' }],
+      ])('saves a snapshot without versions when %s', async (_label, given) => {
+        await processCodeOutput({ ...given, preparedBuffer: Buffer.from('first') });
+
+        expect(mockClaimCodeFile).toHaveBeenCalledWith(expect.objectContaining({ snapshot: true }));
+        expect(pushFileVersion).not.toHaveBeenCalled();
+        expect(committed().context).toBe(FileContext.execute_code_snapshot);
+        expect(committed()).not.toHaveProperty('currentVersion');
+        expect(committed().metadata).not.toHaveProperty('sourceFileId');
+      });
+    });
+
     describe('file size limit enforcement', () => {
       it('treats a zero configured limit as unlimited within the hard transport ceiling', async () => {
         fileSizeLimitConfig.value = 0;
@@ -1544,8 +1631,62 @@ describe('Code Process', () => {
             textFormat: 'html',
             status: 'ready',
             previewError: null,
+            previewFormat: 1,
           },
           { previewRevision: 'mock-uuid-1234' },
+        );
+      });
+
+      it('delivers a marked file at once and saves what changed with the preview', async () => {
+        const mark = {
+          kind: 'cells',
+          file_id: 'existing-id',
+          sheet: 'S',
+          range: 'A1',
+          note: 'Bold',
+        };
+        getStrategyFunctions.mockReturnValue({
+          saveBuffer: jest.fn(async ({ fileName }) => `/uploads/${fileName}`),
+          getDownloadStream: jest.fn(async () => Readable.from([Buffer.from('before')])),
+        });
+        mockClaimCodeFile.mockResolvedValue({
+          file_id: 'existing-id',
+          user: 'user-123',
+          filename: 'data.xlsx',
+          filepath: '/uploads/data.xlsx',
+          source: 'local',
+        });
+        mockAxios.mockResolvedValue({ data: Buffer.from('after') });
+        mockExtractCodeArtifactText.mockResolvedValueOnce('<table></table>');
+
+        const { file, finalize } = await processCodeOutput({
+          ...baseParams,
+          req: { ...marksReq, fileMarks: [mark] },
+          name: 'data.xlsx',
+        });
+
+        expect(file.currentVersion).toMatchObject({ version: 2, check: { status: 'pending' } });
+        await finalize();
+        const [update] = mockUpdateFile.mock.calls.at(-1);
+        expect(update).toMatchObject({
+          file_id: 'existing-id',
+          status: 'ready',
+          currentVersion: { version: 2, messageId: 'msg-123' },
+        });
+        expect(update.currentVersion.check.status).not.toBe('pending');
+      });
+
+      it('leaves the stored page in place when rendering it anew fails', async () => {
+        startPreview({
+          buffer: Buffer.from('x'),
+          file: { file_id: 'old', filename: 'data.xlsx', type: 'x' },
+          isRefresh: true,
+        });
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(updateFile).toHaveBeenCalledWith(
+          { file_id: 'old', status: 'ready', previewError: null, previewFormat: 1 },
+          { previewRevision: null },
         );
       });
 
@@ -3597,6 +3738,52 @@ describe('Code Process', () => {
         expect.objectContaining({ signal: undefined }),
       );
       expect(handleFileUpload).toHaveBeenCalledTimes(1);
+    });
+
+    it('uploads a restored file again and drops every ref to its replaced bytes', async () => {
+      const ref = (executionProfile) => ({
+        kind: 'user',
+        id: 'user-123',
+        storage_session_id: `${executionProfile}-session`,
+        file_id: `${executionProfile}-id`,
+        executionProfile,
+      });
+      getFiles.mockResolvedValue([
+        {
+          file_id: 'plan',
+          filename: 'plan.xlsx',
+          filepath: '/uploads/plan.xlsx',
+          source: 'local',
+          context: 'execute_code',
+          metadata: {
+            codeEnvStale: true,
+            codeEnvRef: ref('default'),
+            codeEnvRefs: { default: ref('default'), stateful: ref('stateful') },
+          },
+        },
+      ]);
+      setupReuploadMocks({ storage_session_id: 'NEW_SESSION', file_id: 'NEW_ID' });
+
+      const result = await primeFiles({
+        req: { user: { id: 'user-123', role: 'USER' } },
+        tool_resources: { execute_code: { file_ids: ['plan'], files: [] } },
+        agentId: 'agent-id',
+      });
+
+      const newRef = expect.objectContaining({
+        ...ref('default'),
+        storage_session_id: 'NEW_SESSION',
+        file_id: 'NEW_ID',
+      });
+      expect(result.files).toEqual([
+        expect.objectContaining({ id: 'NEW_ID', storage_session_id: 'NEW_SESSION' }),
+      ]);
+      expect(mockUpdateFile).toHaveBeenCalledWith({
+        file_id: 'plan',
+        'metadata.codeEnvRef': newRef,
+        'metadata.codeEnvRefs': { default: newRef },
+        'metadata.codeEnvStale': false,
+      });
     });
 
     it('reuploads instead of reusing a ref from the other execution profile', async () => {

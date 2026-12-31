@@ -1227,6 +1227,23 @@ export const getFilePreview = (fileId: string): Promise<f.TFilePreview> => {
   return request.get(endpoints.filePreview(fileId));
 };
 
+/** Versions of a delivered file, newest first. */
+export const getFileVersions = (fileId: string): Promise<f.TFileVersionsResponse> => {
+  return request.get(endpoints.fileVersions(fileId));
+};
+
+/** Preview of one version, rendered on request. */
+export const getFileVersionPreview = (fileId: string, version: number): Promise<f.TFilePreview> => {
+  return request.get(endpoints.fileVersionPreview(fileId, version));
+};
+
+export const restoreFileVersion = ({
+  file_id,
+  version,
+}: f.TRestoreFileVersionRequest): Promise<f.TRestoreFileVersionResponse> => {
+  return request.post(endpoints.restoreFileVersion(file_id, version));
+};
+
 /** Preview status for a file of a shared chat, opened by its link or its project. */
 export const getSharedFilePreview = (
   shareId: string,

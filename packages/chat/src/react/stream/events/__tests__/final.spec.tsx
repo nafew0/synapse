@@ -88,6 +88,7 @@ function setup(initial = original as TConversation) {
     setSubmissionStart: jest.fn(),
     lastAnnouncementTimeRef: { current: 0 },
     restorePendingContext: jest.fn(),
+    restorePendingMarks: jest.fn(),
     reconcileFailedCodeDecision: jest.fn(),
     recoverConversation: jest.fn(),
     attachmentHandler: jest.fn(),

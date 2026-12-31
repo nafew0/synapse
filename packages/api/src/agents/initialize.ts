@@ -195,6 +195,7 @@ import { resolveTurnDeliveryRouting } from './files/delivery';
 import { filterFilesByEndpointRuntimeConfig } from '~/files';
 import { isTemporaryTurn } from '~/conversations/retention';
 import { readUpstreamSource } from '~/auth/openid/upstream';
+import { fitPictureShape } from '~/files/marks/image/shape';
 import { getCodeFileLocation } from '~/files/code/priming';
 import { assertToolOptionsWithinLimits } from './options';
 import { hasActiveFilePolicy } from '../protection/files';
@@ -2999,7 +3000,10 @@ export async function initializeAgent(
     tools = structuredTools.concat(providerTools as GenericTool[]);
   }
 
-  agent.model_parameters = { ...options.llmConfig } as Agent['model_parameters'];
+  agent.model_parameters = fitPictureShape(
+    { ...options.llmConfig },
+    params.req?.fileMarks,
+  ) as Agent['model_parameters'];
   if (options.configOptions) {
     (agent.model_parameters as Record<string, unknown>).configuration = options.configOptions;
   }

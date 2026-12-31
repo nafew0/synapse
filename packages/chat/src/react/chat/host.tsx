@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react';
 import type {
   TUser,
   Agent,
+  FileMark,
   TMessage,
   TModelSpec,
   TSubmission,
@@ -97,6 +98,8 @@ export type TurnServices = {
   readCodeInputs: () => TurnCodeInputs;
   /** Refuses a send until the host's configuration and selected targets are ready. */
   canSubmit?: (conversation: TConversation | null) => boolean;
+  /** Whether the chat's model can act on these comments on parts of a file. Without it none are sent. */
+  takesMarks?: (marks: FileMark[], conversation: TConversation | null) => boolean;
   /** Moves the pane to the route a new chat starts from. */
   openNewChat: (path: string) => void;
   /** Marks composer files as submitted, so draft cleanup keeps them. */

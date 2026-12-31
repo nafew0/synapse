@@ -247,6 +247,7 @@ export const admitAssistantRequest: RequestHandler = (req, res, next) => {
     body.editedContent != null ||
     body.files?.length ||
     body.quotes?.length ||
+    body.marks?.length ||
     body.responseMessageId != null ||
     (toolText &&
       ((req.path !== '/' && req.path !== `/${EModelEndpoint.agents}`) ||

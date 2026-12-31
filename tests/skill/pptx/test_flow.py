@@ -240,8 +240,7 @@ def test_the_first_steps_page_takes_a_library_design_and_later_ones_stay_plain(t
     outline = json.loads((tmp_path / 'outline.json').read_text())
     (tmp_path / 'outline.json').write_text(json.dumps({**outline, 'designs': False}))
     subprocess.run(['node', str(SCRIPTS / 'compose.js'), str(tmp_path / 'outline.json'), str(deck)], check=True, capture_output=True)
-    plain = list(Presentation(deck).slides)
-    assert len(plain[0].shapes) == len(plain[1].shapes)
+    assert len(Presentation(deck).slides[0].shapes) == len(second.shapes)
 
 
 def test_a_chart_says_what_it_measures(tmp_path):

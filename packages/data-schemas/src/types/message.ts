@@ -1,4 +1,5 @@
 import type {
+  FileMark,
   TFeedbackRating,
   TFeedbackTag,
   TReasoningOverride,
@@ -204,6 +205,8 @@ export interface IMessage extends Document {
   quotes?: string[];
   /** Request-scoped reasoning selection that produced this user turn. */
   reasoningOverride?: TReasoningOverride;
+  /** Parts of a file the user marked in its preview, each with their comment on it. */
+  marks?: FileMark[];
   expiredAt?: Date | null;
   createdAt?: Date;
   updatedAt?: Date;

@@ -5779,6 +5779,7 @@ class GenerationJobManagerClass {
               text: jobData.userMessage.text ?? '',
               quotes: jobData.userMessage.quotes,
               privacyRevision: jobData.userMessage.privacyRevision,
+              marks: jobData.userMessage.marks,
               isCreatedByUser: true,
               ...(jobData.userMessage.trigger != null && { trigger: jobData.userMessage.trigger }),
             }
@@ -9310,6 +9311,7 @@ class GenerationJobManagerClass {
         text: message.text,
         quotes: message.quotes,
         privacyRevision: message.privacyRevision,
+        marks: message.marks,
         // Persist the turn's uploaded files so a HITL resume sources them from the job
         // (this authoritative writer), not a user DB row whose save can still be racing
         // the approval prompt.

@@ -13,6 +13,7 @@ export function isLegacyPiiFragment(fragment: TextContentFragment): boolean {
   if (fragment.source === 'assembled_context') {
     return (
       fragment.id === 'chat.assembled.quote-text' ||
+      /^chat\.mark\.\d+$/.test(fragment.id) ||
       fragment.id === 'stored-message.assembled' ||
       fragment.id === 'stored-message.user-submitted-assembled'
     );

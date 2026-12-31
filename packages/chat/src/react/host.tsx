@@ -6,6 +6,7 @@ import type {
   BalanceDisplay,
   EModelEndpoint,
   TFile,
+  FileVersionInfo,
   TAttachment,
   SearchResultData,
   ToolCallPartParams,
@@ -229,6 +230,44 @@ export type MessagePartsImageProps = {
   className?: string;
   width?: number;
   height?: number;
+  /** With `type`, lets the reader mark areas of the picture in its dialog. */
+  fileId?: string;
+  type?: string;
+  /** What became of the comments that asked for this picture. */
+  currentVersion?: FileVersionInfo;
+};
+
+/** What a picture's dialog has to know about the marks on it. */
+export type ImageMarkingState = {
+  /** Dragging on the picture draws a box. */
+  canMark: boolean;
+  /** A box or a comment is open, so the dialog must not close on Escape or a background click. */
+  isBusy: boolean;
+  /** The list of comments is open beside the picture. */
+  hasPanel: boolean;
+};
+
+/** What a picture's dialog hands the host's marking layer. */
+export type MessagePartsImageMarksProps = {
+  fileId: string;
+  type?: string;
+  version?: FileVersionInfo;
+  zoom: number;
+  imageRef: RefObject<HTMLImageElement | null>;
+  containerRef: RefObject<HTMLElement | null>;
+  /** Lies over the picture and moves with it. */
+  layerSlot: HTMLElement | null;
+  headerSlot: HTMLElement | null;
+  resetZoom: () => void;
+  onChange: (state: ImageMarkingState) => void;
+  onClose: () => void;
+};
+
+/** What goes under a picture that was made from comments. */
+export type MessagePartsImageOutcomeProps = {
+  version: FileVersionInfo;
+  /** Opens the picture, where each comment has its own result. */
+  onOpen: () => void;
 };
 
 /** A link to a file the run produced, which a markdown `/mnt/data/...` reference resolved to. */
@@ -359,6 +398,10 @@ export interface MessagePartsHost {
   /** Renders an attached image, for a host with a viewer of its own. Without it a part draws the
    *  package's `Image`. */
   renderImage?: (props: MessagePartsImageProps) => ReactNode;
+  /** Lets the reader mark areas of a picture in its dialog. Without it pictures cannot be marked. */
+  renderImageMarks?: (props: MessagePartsImageMarksProps) => ReactNode;
+  /** Renders, under a picture, what became of the comments that asked for it. */
+  renderImageOutcome?: (props: MessagePartsImageOutcomeProps) => ReactNode;
   /** Renders the app's preview dialog for an attached file. */
   renderFilePreview: (props: MessagePartsFilePreviewProps) => ReactNode;
   /** Whether streamed text fades in word by word: the viewer's setting, unless motion is reduced. */

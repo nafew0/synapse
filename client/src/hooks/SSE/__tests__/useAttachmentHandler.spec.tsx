@@ -398,6 +398,20 @@ describe('useAttachmentHandler upsert-by-file_id', () => {
       expect(ctx.queryClient.getQueryData([QueryKeys.files])).toHaveLength(1);
     });
 
+    it('keeps the checked version when the pending snapshot is replayed, and refreshes the list', () => {
+      const ctx = setup();
+      const invalidateSpy = jest.spyOn(ctx.queryClient, 'invalidateQueries');
+      const checked = { version: 2, messageId, check: { status: 'done' as const } };
+      const pending = { version: 2, messageId, check: { status: 'pending' as const } };
+
+      ctx.handle(makeAttachment({ status: 'pending', currentVersion: pending }));
+      ctx.handle(makeAttachment({ status: 'ready', text: '<p/>', currentVersion: checked }));
+      ctx.handle(makeAttachment({ status: 'pending', currentVersion: pending }));
+
+      expect((ctx.list[0] as AttachmentFixture).currentVersion).toEqual(checked);
+      expect(invalidateSpy).toHaveBeenCalledWith([QueryKeys.fileVersions, 'fid-1']);
+    });
+
     it('does NOT use invalidateQueries (would leave stale cache readable per round-3 review)', () => {
       /* Lock in the choice of `removeQueries` over `invalidateQueries`.
        * Invalidate marks data stale but does not remove it; an

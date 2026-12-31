@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import { useRecoilValue, useSetRecoilState } from 'recoil';
 import { replaceSpecialVars } from 'librechat-data-provider';
-import type { TMessage, TReasoningOverride } from 'librechat-data-provider';
+import type { FileMark, TMessage, TReasoningOverride } from 'librechat-data-provider';
 import { useChatContext, useChatFormContext, useAddedChatContext } from '~/Providers';
 import { useGetLatestMessage } from '~/hooks/Messages/useLatestMessage';
 import { notifyDraftSubmission } from '~/utils/drafts';
@@ -24,6 +24,7 @@ export default function useSubmitMessage() {
       text: string;
       overrideFiles?: TMessage['files'];
       overrideQuotes?: string[];
+      overrideMarks?: FileMark[];
       overrideManualSkills?: string[];
       overrideReasoning?: TReasoningOverride | null;
       overrideClientRequestId?: string;
@@ -56,6 +57,7 @@ export default function useSubmitMessage() {
           // quote chips, and manual skill picks (undefined = drain composer).
           overrideFiles: data.overrideFiles,
           overrideQuotes: data.overrideQuotes,
+          overrideMarks: data.overrideMarks,
           overrideManualSkills: data.overrideManualSkills,
           overrideReasoning: data.overrideReasoning,
           overrideClientRequestId: data.overrideClientRequestId,

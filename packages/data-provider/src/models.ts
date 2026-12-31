@@ -107,6 +107,11 @@ export type TModelSpec = {
   artifacts?: string | boolean;
   /** Adds the rule that puts letters, emails and posts in editable draft blocks. On unless false. */
   drafts?: boolean;
+  /**
+   * The model returns a picture and can change one it is given, so users may mark areas of a
+   * picture and ask for changes there. Needs `interface.fileMarks`.
+   */
+  imageMarks?: boolean;
   mcpServers?: string[];
   skills?: boolean | string[];
   subagents?: ModelSpecSubagentsConfig;
@@ -245,6 +250,7 @@ export const tModelSpecSchema = z.object({
   deferLoading: z.union([z.boolean(), z.array(z.string())]).optional(),
   artifacts: z.union([z.string(), z.boolean()]).optional(),
   drafts: z.boolean().optional(),
+  imageMarks: z.boolean().optional(),
   mcpServers: z.array(z.string()).optional(),
   skills: z.union([z.boolean(), z.array(z.string())]).optional(),
   subagents: modelSpecSubagentsSchema.optional(),

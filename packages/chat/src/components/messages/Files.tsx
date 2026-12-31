@@ -78,6 +78,8 @@ const MessageFiles: NamedExoticComponent<FilesProps> = memo(function MessageFile
               height: dims?.height,
               width: dims?.width,
               altText: file.filename ?? localize('com_ui_attached_image'),
+              fileId: file.file_id,
+              type: file.type,
             })}
           </Fragment>
         );

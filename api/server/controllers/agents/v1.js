@@ -416,6 +416,7 @@ const getAgentHandler = async (req, res, expandProperties) => {
         allow_caller_instructions: agent.allow_caller_instructions,
         isPublic: agent.isPublic,
         version: agent.version,
+        can_run_code: agent.tools?.includes(Tools.execute_code) === true,
         // Safe metadata
         createdAt: agent.createdAt,
         updatedAt: agent.updatedAt,

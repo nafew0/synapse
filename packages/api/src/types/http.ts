@@ -7,6 +7,7 @@ import type {
   CodeEnvironmentMode,
   CodeWorkspaceSelection,
   TFile,
+  FileMark,
   TEndpointOption,
   TReasoningOverride,
   Agents,
@@ -20,6 +21,7 @@ import type {
 } from '@librechat/data-schemas';
 import type { Request } from 'express';
 import type { ResolvedChatProjectContext } from '../projects/context';
+import type { MarkedPicture } from '~/files/marks/image/intake';
 import type { HistoryBranch } from '../messages/history';
 
 /**
@@ -53,6 +55,9 @@ export type RequestBody = {
   /** On a resume: the pending action it decides, and the generation the browser saw it in. */
   actionId?: string;
   generationCreatedAt?: number;
+  files?: Array<{ file_id?: string }>;
+  /** Parts of a file marked in its preview, as sent; use `req.fileMarks` for the checked ones. */
+  marks?: unknown;
 };
 
 /** The authenticated caller as plain data. A request's `user` document satisfies it. */
@@ -91,6 +96,10 @@ export type ServerRequest = Request<unknown, unknown, RequestBody> & {
   /** Subagents that run on their parent's attached machine this turn, keyed by saved agent ID.
    *  Derived per request from the sealed decision and never persisted. */
   codeWorkspaceInheritance?: ReadonlyMap<string, string>;
+  /** Marks of this message after `createFileMarkIntake` checked them; absent when there are none. */
+  fileMarks?: FileMark[];
+  /** The picture `fileMarks` are on, kept until its edit is made; absent for any other file. */
+  markedPicture?: MarkedPicture;
   authStrategy?: string;
   /** The user's institution as read by `tenantContextMiddleware`; absent for users without one. */
   institution?: Pick<IInstitution, 'tenantId' | 'status' | 'name' | 'chatAccess'>;

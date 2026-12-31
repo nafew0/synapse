@@ -39,7 +39,10 @@ export type {
   ContentPartsSlotProps,
   MessagePartMessage,
   MessagePartsMarkdownProps,
+  ImageMarkingState,
   MessagePartsImageProps,
+  MessagePartsImageMarksProps,
+  MessagePartsImageOutcomeProps,
   MessagePartsFileLinkProps,
   MessagePartsFilePreviewProps,
   MarkdownCodeBlockProps,
@@ -102,6 +105,7 @@ export type { RestoreToComposer, RewakeDrain, ComposerRestoreHost } from './reac
 export {
   getReasoningStateKey,
   pendingQuotesByConvoId,
+  pendingMarksByConvoId,
   pendingManualSkillsByConvoId,
   clearPendingComposerContext,
   pendingReasoningOverrideFamily,

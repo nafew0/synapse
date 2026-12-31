@@ -97,6 +97,7 @@ const EditMessage = ({
         /** Carry the edited user message's quoted excerpts forward so the new
          *  turn sends the same referenced context the pills still show. */
         overrideQuotes: message.quotes,
+        overrideMarks: message.marks ?? [],
         overrideReasoning: message.reasoningOverride ?? null,
         addedConvo: getAddedConvo() || undefined,
       },
@@ -136,6 +137,7 @@ const EditMessage = ({
          *  the regenerated response is primed and given the same context as the first. */
         overrideManualSkills: parentMessage.manualSkills,
         overrideQuotes: parentMessage.quotes,
+        overrideMarks: parentMessage.marks ?? [],
         overrideReasoning: parentMessage.reasoningOverride ?? null,
         addedConvo: getAddedConvo() || undefined,
       },

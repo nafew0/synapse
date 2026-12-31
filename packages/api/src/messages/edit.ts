@@ -1,5 +1,5 @@
 import { ContentTypes, stripReasoningLabelMetadata } from 'librechat-data-provider';
-import type { TMessageContentParts } from 'librechat-data-provider';
+import type { FileMark, TMessageContentParts } from 'librechat-data-provider';
 import type { AppConfig } from '@librechat/data-schemas';
 import type { Request, Response } from 'express';
 import type {
@@ -10,6 +10,7 @@ import type { applyForcedRetention, ForcedRetentionStore } from '../conversation
 import type { mergeUserSubmittedPaths } from '../agents/hitl/protection';
 import type { isContentFilterError } from '../middleware/contentFilter';
 import type { mergeQuotedTextForCount } from '../utils/quotes';
+import { mergeMarkedText } from '../files/marks/prompt';
 import { sendHistoryReadError } from './history';
 
 type EditRequest = Request<
@@ -25,6 +26,7 @@ type Row = {
   content?: TMessageContentParts[];
   tokenCount?: number;
   quotes?: string[];
+  marks?: FileMark[];
   isCreatedByUser?: boolean;
   userSubmittedPaths?: string[];
   playgroundOrigin?: boolean;
@@ -67,7 +69,7 @@ export async function handleMessageEdit(
     const message = (
       await deps.getMessages(
         { messageId, conversationId, user: req.user.id },
-        'conversationId content tokenCount quotes isCreatedByUser userSubmittedPaths playgroundOrigin',
+        'conversationId content tokenCount quotes marks isCreatedByUser userSubmittedPaths playgroundOrigin',
       )
     )?.[0];
     if (!message || message.conversationId !== conversationId) {
@@ -90,15 +92,18 @@ export async function handleMessageEdit(
     if (index === undefined) {
       deps.assertStoredMessageMutationAllowed(req.config?.filters, { text });
 
-      /** A user turn's persisted `quotes` are re-prepended into the prompt on
+      /** A user turn's persisted `quotes` and `marks` are re-prepended into the prompt on
        *  every send, but this edit only changes `text`. Count the merged
        *  text+quotes so the stored `tokenCount` stays authoritative (matching the
        *  send path); a plain text-only count under-reports by the quote block. */
-      const textToCount = deps.mergeQuotedTextForCount(
+      const quotedText = deps.mergeQuotedTextForCount(
         text,
         message.quotes,
         message.isCreatedByUser === true,
       );
+      const textToCount = message.marks?.length
+        ? mergeMarkedText(quotedText, message.marks)
+        : quotedText;
       deps.assertChatMutationAllowed(req.config?.filters, {
         text,
         quotes: message.isCreatedByUser === true ? message.quotes : undefined,

@@ -57,6 +57,7 @@ export function updateAttachmentCaches(
    * leaves a fresh mount nothing to read, so it must fetch. */
   if (fileId) {
     queryClient.removeQueries([QueryKeys.filePreview, fileId]);
+    queryClient.invalidateQueries([QueryKeys.fileVersions, fileId]);
   }
 }
 

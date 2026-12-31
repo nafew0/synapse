@@ -170,11 +170,13 @@ export default function useAttachmentPreviewSync(
     const current = attachment as Partial<TFile> & TAttachment;
     const nextText = polled.text ?? current.text ?? null;
     const nextTextFormat = polled.textFormat ?? current.textFormat ?? null;
+    const nextVersion = polled.currentVersion ?? current.currentVersion;
     if (
       current.status === polled.status &&
       current.text === nextText &&
       current.textFormat === nextTextFormat &&
-      current.previewError === polled.previewError
+      current.previewError === polled.previewError &&
+      current.currentVersion === nextVersion
     ) {
       return;
     }
@@ -186,6 +188,7 @@ export default function useAttachmentPreviewSync(
         text: polled.text ?? null,
         textFormat: polled.textFormat ?? null,
         previewError: polled.previewError,
+        ...(polled.currentVersion && { currentVersion: polled.currentVersion }),
       };
       /* Fan out to EVERY entry sharing this file_id: sibling tool calls
        * (or handoff agents) can legitimately hold the same claimed file,

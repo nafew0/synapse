@@ -10,6 +10,7 @@ import {
   Tools,
   MCP_APP_MIME_TYPE,
 } from 'librechat-data-provider';
+import type { FileMark } from 'librechat-data-provider';
 import type { AppConfig, IMessage } from '..';
 import {
   createMessageMethods,
@@ -1034,6 +1035,47 @@ describe('Message Operations', () => {
         'app-0',
         'app-1',
       ]);
+    });
+
+    it('saves and reloads the marks of a message', async () => {
+      const marks: FileMark[] = [
+        {
+          kind: 'cells',
+          file_id: 'f1',
+          sheet: 'Sheet1',
+          range: 'B2:D9',
+          note: 'Round these',
+          label: 'Sheet1!B2:D9',
+          filename: 'plan.xlsx',
+        },
+        {
+          kind: 'text',
+          file_id: 'f1',
+          quote: 'late',
+          paragraph: 'It was late.',
+          occurrence: 2,
+          target: { paragraph: 14 },
+        },
+        { kind: 'shape', file_id: 'f1', slide: 3, shapeIds: [4, 7] },
+        {
+          kind: 'area',
+          file_id: 'f1',
+          page: 2,
+          rect: [0.1, 0.2, 0.3, 0.4],
+          target: { image: { width: 640, height: 480 } },
+        },
+      ];
+      await saveMessage(mockCtx, { ...mockMessageData, marks });
+
+      const [saved] = await getMessages({ messageId: 'msg123' }, CLIENT_MESSAGE_SELECT);
+      expect(saved.marks).toEqual(marks);
+    });
+
+    it('stores no marks field on a message without marks', async () => {
+      await saveMessage(mockCtx, mockMessageData);
+
+      const [saved] = await getMessages({ messageId: 'msg123' });
+      expect(saved).not.toHaveProperty('marks');
     });
 
     it('treats undefined private fields as omissions exactly as MongoDB does', async () => {

@@ -5,6 +5,7 @@ import type { HistoryContextInput, HistoryLedger } from './contextUpdates';
 import type { countFormattedMessageTokens } from './client';
 import {
   appendEvent,
+  prependMarks,
   prependQuotes,
   prependFileContext,
   prependContextText,
@@ -16,7 +17,7 @@ import { dropUnusableSummaryParts } from './compaction';
 import { isStableContextEnabled } from './promptCache';
 
 type HistoryRow = Parameters<typeof formatMessage>[0]['message'] &
-  Pick<TMessage, 'tokenCount' | 'files' | 'quotes' | 'trigger'> & {
+  Pick<TMessage, 'tokenCount' | 'files' | 'quotes' | 'marks' | 'trigger'> & {
     id?: string;
     messageId?: string;
     fileContext?: string | null;
@@ -92,6 +93,7 @@ export function createHistoryPrompt({
   function canonical(row: HistoryRow, files: TMessage['files']): PromptRow {
     const message = base(row);
     if (Array.isArray(row.quotes) && row.quotes.length > 0) prependQuotes(message, row.quotes);
+    prependMarks(message, row.marks);
     applyAttachmentOnlyText(message, files);
     return message;
   }
@@ -103,6 +105,8 @@ export function createHistoryPrompt({
       if (hasFile) prependFileContext(message, row.fileContext);
       const hasQuotes = Array.isArray(row.quotes) && row.quotes.length > 0;
       if (hasQuotes) prependQuotes(message, row.quotes);
+      const hasMarks = Array.isArray(row.marks) && row.marks.length > 0;
+      if (hasMarks) prependMarks(message, row.marks);
       const event = appendEvent(message, row.trigger);
       applyAttachmentOnlyText(message, files);
 
@@ -123,6 +127,7 @@ export function createHistoryPrompt({
         db === 0 ||
         Boolean(isVisionModel && (row.image_urls || row.files)) ||
         hasQuotes ||
+        hasMarks ||
         event.recount;
       let stored = db;
       if (recounted && differs) {

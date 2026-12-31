@@ -1,7 +1,12 @@
 import { useEffect, useRef } from 'react';
 import { useStore, useSetAtom } from 'jotai';
 import { useQueryClient } from '@tanstack/react-query';
-import { Constants, EModelEndpoint, isRetiredEndpoint } from 'librechat-data-provider';
+import {
+  Constants,
+  EModelEndpoint,
+  hasMarkNotes,
+  isRetiredEndpoint,
+} from 'librechat-data-provider';
 import type { TAskFunction, TRegenerateFunction } from '../../core';
 import type { ChatTurnsParams, TurnServices } from './host';
 import {
@@ -18,6 +23,7 @@ import {
 import {
   getReasoningStateKey,
   pendingQuotesByConvoId,
+  pendingMarksByConvoId,
   pendingManualSkillsByConvoId,
   pendingReasoningOverrideFamily,
 } from '../composer';
@@ -102,6 +108,7 @@ export function useTurns(
       targetResponseMessageId,
       overrideManualSkills,
       overrideQuotes,
+      overrideMarks,
       overrideReasoning,
       addedConvo,
       overrideClientRequestId,
@@ -115,17 +122,29 @@ export function useTurns(
      * Attached files make an otherwise empty draft submittable, e.g. replying to an agent that
      * asked for a document upload. When a caller supplies `overrideFiles`, that array is
      * authoritative, even when empty. A text-only App action must not become submittable just
-     * because the user has staged a file for a different, unsent composer message.
+     * because the user has staged a file for a different, unsent composer message. Comments on
+     * parts of a file say what to do, so they too are enough without text.
      */
     const availableFileCount = overrideFiles == null ? (files?.size ?? 0) : overrideFiles.length;
     /** A compaction sends no text: it replays the branch, like a regenerate, with the response
      *  placeholder parented onto the leaf. */
     const regenerateShaped = isRegenerate || compact;
+    const marksAtom = pendingMarksByConvoId(
+      conversationId ?? immutableConversation?.conversationId ?? Constants.NEW_CONVO,
+    );
+    const takeMarks = overrideMarks == null && !regenerateShaped && !isContinued && !isEdited;
+    const stagedMarks = takeMarks ? store.get(marksAtom) : [];
+    /** Marks the chat's model cannot act on stay staged. */
+    const sendsStagedMarks =
+      stagedMarks.length > 0 &&
+      services.takesMarks?.(stagedMarks, immutableConversation ?? null) === true;
+    const marks = overrideMarks ?? (sendsStagedMarks ? stagedMarks : []);
+    const markCount = hasMarkNotes(marks) ? marks.length : 0;
     if (
       askInFlightRef.current ||
       !!isSubmitting ||
       store.get(revealedQueuedTurnFamily(immutableConversation?.conversationId ?? '')) != null ||
-      (!regenerateShaped && !isSubmittableMessage(text, availableFileCount))
+      (!regenerateShaped && !isSubmittableMessage(text, availableFileCount + markCount))
     ) {
       return false;
     }
@@ -268,6 +287,7 @@ export function useTurns(
       userKey: endpoint !== EModelEndpoint.agents ? services.getUserKey() : undefined,
       manualSkills,
       quotes,
+      marks,
       reasoningOverride,
       code: codeDecision.code,
     });
@@ -282,6 +302,9 @@ export function useTurns(
     }
     if (takeQuotes && quotes.length > 0) {
       store.set(quotesAtom, []);
+    }
+    if (sendsStagedMarks) {
+      store.set(marksAtom, []);
     }
     if (stagedReasoning != null && !keepReasoning) {
       store.set(reasoningAtom, undefined);

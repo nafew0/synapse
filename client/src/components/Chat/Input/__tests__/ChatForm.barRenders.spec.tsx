@@ -232,6 +232,12 @@ function renderComposer({
   return { ...view, queryClient };
 }
 
+/** Requests still in flight settle into renders of their own, which would be counted as the form's. */
+async function settle(queryClient: QueryClient) {
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0), { timeout: 5000 });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+}
+
 /** Names of the props whose identity differs between two renders of the bar. */
 function changedProps(previous: BarProps, next: BarProps): string[] {
   const keys = Object.keys(next) as Array<keyof BarProps>;
@@ -266,8 +272,9 @@ describe('ChatForm action bar', () => {
   ])(
     'does not re-render while the draft is typed in $name',
     async (scenario) => {
-      renderComposer(scenario);
+      const { queryClient } = renderComposer(scenario);
       const textarea = await screen.findByTestId('text-input');
+      await settle(queryClient);
       await userEvent.click(textarea);
       const rendersBefore = mockBarRenders.length;
       const runsBefore = mockBarBody.runs;
@@ -290,8 +297,9 @@ describe('ChatForm action bar', () => {
   ])(
     'the form body does not re-run while the draft is typed in $name',
     async (scenario) => {
-      renderComposer(scenario);
+      const { queryClient } = renderComposer(scenario);
       const textarea = await screen.findByTestId('text-input');
+      await settle(queryClient);
       await userEvent.click(textarea);
       await userEvent.keyboard('h');
       const runsBefore = mockFormBody.runs;
@@ -363,6 +371,7 @@ describe('ChatForm while a reply streams', () => {
       queryClient.setQueryData(historyKey, turn(''));
     });
     await waitFor(() => expect(mockHistory.renders).toBeGreaterThan(1));
+    await settle(queryClient);
 
     const formBefore = mockFormBody.runs;
     const barBefore = mockBarBody.runs;

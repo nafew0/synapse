@@ -1,4 +1,4 @@
-import type { TMessage, TConversation, EventSubmission } from 'librechat-data-provider';
+import type { FileMark, TMessage, TConversation, EventSubmission } from 'librechat-data-provider';
 import type { Dispatch, SetStateAction, MutableRefObject } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import type { NewConversationParams } from '../../chat/contract';
@@ -43,6 +43,8 @@ export type EventHandlerContext = Required<
       quotes?: string[],
       reasoningOverride?: TMessage['reasoningOverride'],
     ) => void;
+    /** Puts the comments of a message that was not accepted back in the waiting list. */
+    restorePendingMarks: (convoId: string, marks?: FileMark[] | null) => void;
     reconcileFailedCodeDecision: (submission: EventSubmission, conversationId?: string) => void;
     recoverConversation: (conversationId: string, submission: EventSubmission) => void;
     attachmentHandler: AttachmentHandler;

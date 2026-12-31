@@ -117,6 +117,7 @@ export async function loadDefaultInterface({
     usageStats: interfaceConfig?.usageStats ?? defaults.usageStats,
     usageStatsRetentionDays:
       interfaceConfig?.usageStatsRetentionDays ?? defaults.usageStatsRetentionDays,
+    fileMarks: interfaceConfig?.fileMarks ?? defaults.fileMarks,
     currency: interfaceConfig?.currency ?? defaults.currency,
     theme: interfaceConfig?.theme,
     logo: interfaceConfig?.logo,

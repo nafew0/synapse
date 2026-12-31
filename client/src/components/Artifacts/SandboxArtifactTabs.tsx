@@ -14,10 +14,12 @@ export default function SandboxArtifactTabs({
   artifact,
   previewRef,
   isSharedConvo,
+  readOnly = false,
 }: {
   artifact: Artifact;
   previewRef: React.MutableRefObject<SandpackPreviewRef>;
   isSharedConvo?: boolean;
+  readOnly?: boolean;
 }) {
   const { shareId, projectId } = useShareContext();
   const shouldUseSharedConfig =
@@ -55,7 +57,7 @@ export default function SandboxArtifactTabs({
         <ArtifactCodeEditor
           artifact={artifact}
           monacoRef={monacoRef}
-          readOnly={isSharedConvo === true}
+          readOnly={isSharedConvo === true || readOnly}
         />
       </Tabs.Content>
 

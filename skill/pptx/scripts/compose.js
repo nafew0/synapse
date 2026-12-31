@@ -25,11 +25,12 @@ const { chooseLook } = require('./look');
 const { dress } = require('./style');
 const { backdrop } = require('./backdrop');
 const { strokes } = require('./icons');
-const { ARROW_POINT, Ruler, UNIT, dressPages, layoutPages, sharedTitleSize, splitTitles, textsOf, withoutDesigns } = require('./flow');
+const { ARROW_POINT, Ruler, UNIT, dressPages, layoutPages, sharedTitleSize, splitTitles, textsOf, tuckCitations, withoutDesigns } = require('./flow');
 const { illustrate, onTopic } = require('./topics');
 const { caption, creditRuns, crop, creditTexts, fullCredit, placePhotos, readPhotos, sharpBox } = require('./photos');
 const { echo, echoTones, frameSides, lightGround, varyGrounds } = require('./ground');
 const { checkContent } = require('./evidence');
+const { readPagesFrom } = require('./pages');
 const { cite, isReferences, readReferences, referencePages, referenceTexts, uncited, usesBangla } = require('./references');
 
 const WIDTH = 40 / 3;
@@ -419,7 +420,9 @@ function renderPage(deck, slide, page, theme, base, frame) {
     const box = bounds(place);
     slide.addImage({ ...picture(found.file), x: box.x, y: box.y, ...crop(found, place), altText: found.alt, objectName: 'Photo' });
     const value = caption(found, frame.bn);
-    const strip = { y: box.y + box.h - CREDIT_STRIP, h: CREDIT_STRIP };
+    // At 9 points a letter is about half as wide as it is tall; a narrow photo needs a second line, and Bangla lines are taller.
+    const tall = CREDIT_STRIP + (frame.bn ? 0.26 : 0.15) * (Math.ceil((value.length * 9 * 0.54) / 72 / (box.w - 0.3)) - 1);
+    const strip = { y: box.y + box.h - tall, h: tall };
     slide.addShape(deck.ShapeType.rect, { ...strip, x: box.x, w: box.w, fill: { color: '000000', transparency: 40 }, line: { transparency: 100 }, objectName: 'Photo credit strip' });
     slide.addText([{ text: value, options: { color: 'FFFFFF', ...(found.url ? { hyperlink: { url: found.url } } : {}) } }], {
       ...strip, x: box.x + 0.15, w: box.w - 0.3, isTextBox: true, objectName: 'Photo credit',
@@ -762,7 +765,7 @@ async function main() {
   if (selected !== null && outline.slides[selected - 1].dropped) throw new Error('compose.js makes the References slide itself: build the whole deck to see it.');
 
   const pages = readPages(outline, base, selected);
-  const evidence = process.env.PPTX_CONTENT_CHECKS === 'off' ? [] : checkContent(pages, outline.references);
+  const evidence = process.env.PPTX_CONTENT_CHECKS === 'off' ? [] : checkContent(pages, outline.references, { read: readPagesFrom(base), fewSources: selected === null ? outline.fewSources : 'one page of the deck' });
   const cited = cite(pages, given, { complete: selected === null, bn });
   cited.pages.forEach((page, i) => { pages[i].page = { ...page, evidence: evidence[i] ?? [] }; });
   outline.slides[0].title = uncited(outline.slides[0].title);
@@ -779,7 +782,7 @@ async function main() {
   const illustrated = illustrate(pages, outline.slides[0].title, seed, outline.figures !== false && selected === null);
   illustrated.pages.forEach((page, i) => { pages[i].page = page; });
   theme.notes.push(...illustrated.notes);
-  if (outline.designs !== false && !theme.design?.dark) dressPages(pages.map(({ page }) => page), hasDesign).forEach((page, i) => { pages[i].page = page; });
+  if (outline.designs !== false && !theme.design?.dark) dressPages(pages.map(({ page }) => page), hasDesign, Boolean(theme.design)).forEach((page, i) => { pages[i].page = page; });
   if ((theme.light || theme.design) && selected === null) varyGrounds(pages.map(({ page }) => page), look.cover.endsWith('-dark')).forEach((page, i) => { pages[i].page = page; });
   if (theme.design) frameSides(styleGrounds(pages.map(({ page }) => page), theme.design)).forEach((page, i) => { pages[i].page = page; });
   const ruler = new Ruler(theme);
@@ -831,7 +834,7 @@ async function main() {
     deck.theme = { headFontFace: theme.titleFont, bodyFontFace: theme.bodyFont };
     const placements = [];
     credited = [];
-    let previous = [];
+    let previous = { last: [], seen: new Map() };
     let slideIndex = 0;
     splits = [];
     for (const { number, file, page, subject } of pages) {
@@ -842,10 +845,11 @@ async function main() {
         if (slides.length > 1) splits.push(`page ${number} did not fit one slide and became slides ${slideIndex + 1} and ${slideIndex + 2}.`);
         for (const { page: part, layout } of slides) {
           slideIndex += 1;
-          previous = layout?.names ?? [];
+          const names = layout?.names ?? [];
+          previous = { last: names, seen: new Map([...previous.seen, ...names.map((name) => [name, (previous.seen.get(name) ?? 0) + 1])]) };
           const last = number === pages.at(-1).number && part === slides.at(-1).page;
           const shown = selected === null ? slideIndex : number;
-          const drawn = layout ? { ...part, background: layout.background ?? part.background, heading: layout.heading, elements: layout.elements, ...(layout.panel ? { panel: layout.panel, footX: layout.footX, numberX: layout.numberX } : {}) } : part;
+          const drawn = layout ? { ...part, background: layout.background ?? part.background, heading: layout.heading, elements: tuckCitations(layout.elements, ruler), ...(layout.panel ? { panel: layout.panel, footX: layout.footX, numberX: layout.numberX } : {}) } : part;
           const behind = await behindPage(drawn, look, theme, ruler);
           renderPage(deck, deck.addSlide(), behind.page, theme, base, {
             echo: behind.echo, picture: behind.picture,

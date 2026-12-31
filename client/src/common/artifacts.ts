@@ -1,3 +1,5 @@
+import type { FileVersionInfo } from 'librechat-data-provider';
+
 export interface CodeBlock {
   id: string;
   language: string;
@@ -35,6 +37,8 @@ export interface Artifact {
   title?: string;
   type?: string;
   download?: ArtifactDownload;
+  /** For a delivered file: the version `content` shows. */
+  currentVersion?: FileVersionInfo;
 }
 
 export type ArtifactFiles =

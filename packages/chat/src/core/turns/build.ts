@@ -10,6 +10,7 @@ import {
 } from 'librechat-data-provider';
 import type {
   TUser,
+  FileMark,
   TMessage,
   TModelSpec,
   TSubmission,
@@ -74,6 +75,8 @@ export type BuildTurnInput = {
   userKey: string | undefined;
   manualSkills: string[];
   quotes: string[];
+  /** Comments on parts of a file this turn carries. */
+  marks?: FileMark[];
   reasoningOverride: TMessage['reasoningOverride'];
   code: {
     approvalMode: TSubmission['codeApprovalMode'];
@@ -147,6 +150,7 @@ export function buildTurn({
   userKey,
   manualSkills,
   quotes,
+  marks = [],
   reasoningOverride,
   code,
   conversationId: resolvedConversationId,
@@ -292,6 +296,8 @@ export function buildTurn({
      * also merges these into the model-facing user text at request time.
      */
     quotes: quotes.length > 0 ? quotes : undefined,
+    /** Comments on parts of a file; the server checks them and echoes them back labelled. */
+    marks: marks.length > 0 ? marks : undefined,
     reasoningOverride,
   };
 

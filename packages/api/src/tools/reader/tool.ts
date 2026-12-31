@@ -9,18 +9,19 @@ import type { FirecrawlLedger } from '~/tools/firecrawl/ledger';
 import type { WebpageReaderSettings } from './settings';
 import type { WebReaderConfig } from './reader';
 import type { WebReaderStore } from './store';
+import type { PageRecorder } from './record';
 import type { ImageSaver } from './images';
-import { getWebpageReaderSettings, hasFirecrawlFallback } from './settings';
 import { WEBPAGE_READER_TOOL_NAME, webpageReaderDefinitionFor } from './definitions';
+import { getWebpageReaderSettings, hasFirecrawlFallback } from './settings';
 import { SAVED_FILES_ARTIFACT_KEY } from '~/files/authoring/definitions';
-import { downloadImages, MAX_IMAGES_PER_TURN } from './images';
 import { refusalFor, reporterFor } from '~/tools/firecrawl/ledger';
+import { downloadImages, MAX_IMAGES_PER_TURN } from './images';
 import { getFirecrawlConfig } from '~/tools/firecrawl/client';
 import { reserveCall } from '~/tools/firecrawl/budget';
-import { getWebReaderConfig } from './reader';
-import { getWebReaderStore } from './store';
 import { readWebPages, PAGE_SEPARATOR } from './batch';
 import { READER_FIRST_TURN } from '../citations';
+import { getWebReaderConfig } from './reader';
+import { getWebReaderStore } from './store';
 import { citePages } from './citations';
 
 interface ToolRunConfig {
@@ -52,6 +53,8 @@ export interface WebpageReaderToolOptions {
   saveImage?: ImageSaver;
   /** `saveImage` also sends images to the code sandbox; the result then names their path there. */
   sandboxPaths?: boolean;
+  /** Keeps what the model was shown of each page, for a build that checks its quotes. */
+  recordPages?: PageRecorder;
 }
 
 /** What the attachment callback reads: the images the model sees, and the stored originals. */
@@ -123,6 +126,7 @@ export function createWebpageReaderTool({
   ledger,
   saveImage,
   sandboxPaths = false,
+  recordPages,
 }: WebpageReaderToolOptions = {}): DynamicStructuredTool {
   const fallback = settings.fallback ? firecrawl : null;
   const usedNames = new Set<string>();
@@ -142,6 +146,7 @@ export function createWebpageReaderTool({
               {
                 deps: { firecrawl: fallback, reader, store, maxChars: settings.maxChars },
                 parallel: settings.parallel,
+                record: recordPages,
                 reserve: () => reserveCall(budgetScope, 'scrape', settings.maxReads),
                 chargeFor: (index) => ({
                   onCredits: reporterFor(ledger, 'scrape', `${callId}:${index}`),

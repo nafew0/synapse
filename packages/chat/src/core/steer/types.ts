@@ -1,4 +1,4 @@
-import type { TMessage, CodeApprovalMode } from 'librechat-data-provider';
+import type { FileMark, TMessage, CodeApprovalMode } from 'librechat-data-provider';
 import type { GenerationProtocolVersion } from '../protocol';
 
 /**
@@ -132,6 +132,7 @@ export type QueuedTurnAsk = (
   options: {
     overrideFiles: NonNullable<QueuedMessage['files']>;
     overrideQuotes: string[];
+    overrideMarks: FileMark[];
     overrideManualSkills: string[];
     overrideReasoning: QueuedMessage['reasoningOverride'] | null;
     overrideClientRequestId?: string;

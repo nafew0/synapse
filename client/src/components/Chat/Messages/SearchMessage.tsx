@@ -151,7 +151,7 @@ function SearchMessage({ message }: Pick<TMessageProps, 'message'>) {
             </SubRow>
           }
         >
-          <SearchContent message={message} authorHeader={authorHeader} />
+          <SearchContent message={message} authorHeader={authorHeader} hideReasoning />
         </MessageRow>
       </div>
     </div>

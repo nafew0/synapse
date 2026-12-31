@@ -1,3 +1,4 @@
+const path = require('path');
 const { Readable } = require('stream');
 const { logger } = require('@librechat/data-schemas');
 const { getCodeBaseURL } = require('@librechat/agents');
@@ -7,6 +8,8 @@ const {
   getBasePath,
   deferCodeFiles,
   isDeferredCodeFile,
+  createOutputVersions,
+  PREVIEW_FORMAT,
   logAxiosError,
   hasOfficeHtmlPath,
   sanitizeArtifactPath,
@@ -63,7 +66,15 @@ const {
   getEndpointFileConfig,
 } = require('librechat-data-provider');
 const { filterFilesByAgentAccess } = require('~/server/services/Files/permissions');
-const { getFiles, updateFile, claimCodeFile, commitCodeFile } = require('~/models');
+const {
+  getFiles,
+  updateFile,
+  claimCodeFile,
+  getConvoFiles,
+  commitCodeFile,
+  pushFileVersion,
+  getFileVersions,
+} = require('~/models');
 const { getStrategyFunctions } = require('~/server/services/Files/strategies');
 const { getFileStorage } = require('~/server/services/Files/operations');
 const { convertImage } = require('~/server/services/Files/images/convert');
@@ -267,6 +278,48 @@ const createDownloadFallback = ({
 const PREVIEW_FINALIZE_TIMEOUT_MS = 60_000;
 
 /**
+ * Renders a code-execution file's preview without storing it, under the
+ * outer time limit. `text` is null when there is nothing to show;
+ * `previewError` then says why.
+ *
+ * @param {object} params
+ * @param {Buffer} params.buffer
+ * @param {string} params.filename - Basename for classification.
+ * @param {string} params.mimeType
+ * @param {string} [params.category] - Classifier output, when the caller has it.
+ * @param {object} [params.officeHtmlOptions]
+ * @returns {Promise<{ text: string | null, textFormat: 'html' | 'text' | null, previewError?: string }>}
+ */
+const renderPreview = async ({
+  buffer,
+  filename,
+  mimeType,
+  category = classifyCodeArtifact(filename, mimeType),
+  officeHtmlOptions,
+}) => {
+  try {
+    const text = await withTimeout(
+      extractCodeArtifactText(buffer, filename, mimeType, category, officeHtmlOptions),
+      PREVIEW_FINALIZE_TIMEOUT_MS,
+      `Preview extraction exceeded ${PREVIEW_FINALIZE_TIMEOUT_MS}ms`,
+    );
+    return {
+      text,
+      textFormat: getExtractedTextFormat(filename, mimeType, text),
+      ...(text == null ? { previewError: 'parser-error' } : {}),
+    };
+  } catch (_error) {
+    /* `extractCodeArtifactText` swallows its own errors and returns null,
+     * so the only way to reach here is a `withTimeout` rejection — i.e.
+     * the queue + render combined exceeded the outer 60s ceiling. */
+    logger.warn(
+      `[renderPreview] "${filename}": extraction timed out after ${PREVIEW_FINALIZE_TIMEOUT_MS}ms`,
+    );
+    return { text: null, textFormat: null, previewError: 'timeout' };
+  }
+};
+
+/**
  * Render the inline HTML preview for a code-execution file (or plain
  * text for non-office buckets that still benefit from caching), then
  * atomically transition the DB record to `status: 'ready'` (with
@@ -302,6 +355,10 @@ const PREVIEW_FINALIZE_TIMEOUT_MS = 60_000;
  *   the revision before this render finishes, `updateFile` returns
  *   null and the stale render is silently discarded rather than
  *   overwriting the newer record.
+ * @param {() => Promise<FileVersionInfo>} [params.checkVersion] - Compares
+ *   the file with what the user marked; its result is saved with the preview.
+ * @param {boolean} [params.isRefresh] - The record already has a page for
+ *   these bytes, which a failed render must not remove.
  * @returns {Promise<MongoFile | null>} The post-update record on
  *   success; `null` if the DB update itself failed (extraction failure
  *   is reflected as `status: 'failed'`, not a thrown error) or if the
@@ -315,33 +372,25 @@ const finalizePreview = async ({
   file_id,
   previewRevision,
   officeHtmlOptions,
+  checkVersion,
+  isRefresh = false,
 }) => {
-  let text = null;
-  let previewError;
-  try {
-    text = await withTimeout(
-      extractCodeArtifactText(buffer, leafName, mimeType, category, officeHtmlOptions),
-      PREVIEW_FINALIZE_TIMEOUT_MS,
-      `Preview extraction exceeded ${PREVIEW_FINALIZE_TIMEOUT_MS}ms`,
-    );
-  } catch (_error) {
-    /* `extractCodeArtifactText` swallows its own errors and returns null,
-     * so the only way to reach here is a `withTimeout` rejection — i.e.
-     * the queue + render combined exceeded the outer 60s ceiling. */
-    previewError = 'timeout';
-    logger.warn(
-      `[finalizePreview] ${file_id}: extraction timed out after ${PREVIEW_FINALIZE_TIMEOUT_MS}ms`,
-    );
-  }
+  const [{ text, textFormat, previewError }, currentVersion] = await Promise.all([
+    renderPreview({ buffer, filename: leafName, mimeType, category, officeHtmlOptions }),
+    checkVersion?.(),
+  ]);
   /* HTML-or-null contract (PR #12934): null result on an office file
    * must NOT fall back to plain text — surface as failed. Caller gates
    * on `hasOfficeHtmlPath`, so reaching here always means office. */
-  const textFormat = getExtractedTextFormat(leafName, mimeType, text);
   const failed = text == null;
   const status = failed ? 'failed' : 'ready';
-  if (failed && !previewError) {
-    previewError = 'parser-error';
-  }
+  const preview =
+    failed && isRefresh
+      ? { status: 'ready', previewError: null }
+      : { text, textFormat, status, previewError: failed ? previewError : null };
+  /* A refresh keeps the revision, so a record without one is matched as such. */
+  const revisionFilter =
+    previewRevision || isRefresh ? { previewRevision: previewRevision ?? null } : undefined;
   try {
     /* Conditional update: commit only if `previewRevision` still
      * matches what the immediate persist step stamped. If a newer
@@ -351,12 +400,11 @@ const finalizePreview = async ({
     const updated = await updateFile(
       {
         file_id,
-        text,
-        textFormat,
-        status,
-        previewError: failed ? previewError : null,
+        ...preview,
+        previewFormat: PREVIEW_FORMAT,
+        ...(currentVersion ? { currentVersion } : {}),
       },
-      previewRevision ? { previewRevision } : undefined,
+      revisionFilter,
     );
     if (!updated && previewRevision) {
       logger.debug(
@@ -467,6 +515,23 @@ const runPreviewFinalize = ({ finalize, fileId, previewRevision, onResolved }) =
     });
 };
 
+/**
+ * Starts the background preview render of a record already written as
+ * `pending`, for writers other than `processCodeOutput`.
+ *
+ * @param {{ buffer: Buffer, file: MongoFile, isRefresh?: boolean }} params
+ */
+const startPreview = ({ buffer, file, isRefresh }) => {
+  const { file_id, type: mimeType, previewRevision } = file;
+  const leafName = path.basename(file.filename);
+  runPreviewFinalize({
+    fileId: file_id,
+    previewRevision,
+    finalize: () =>
+      finalizePreview({ buffer, leafName, mimeType, file_id, previewRevision, isRefresh }),
+  });
+};
+
 const processCodeOutput = (params) =>
   processCodeOutputWithDeps(params, {
     getCodeOutputFileSettings,
@@ -476,6 +541,15 @@ const processCodeOutput = (params) =>
     getStrategyFunctions,
     determineFileType,
     claimCodeFile,
+    openVersion: createOutputVersions(params.req, {
+      getFiles,
+      getConvoFiles,
+      claimCodeFile,
+      pushFileVersion,
+      getFileVersions,
+      getStorageMetadata,
+      getStrategyFunctions,
+    }),
     commitCodeFile,
     fileStorage: getFileStorage(),
     finalizePreview,
@@ -555,6 +629,34 @@ const getReuploadFailureCategory = (error) => {
   }
   return 'reupload_failed';
 };
+
+/**
+ * Puts bytes that are no chat file into the sandbox, under the path given in `filename`.
+ *
+ * @param {object} params
+ * @param {ServerRequest} params.req
+ * @param {string} [params.codeApiBaseUrl]
+ * @param {'default' | 'stateful'} params.executionProfile
+ * @param {string} [params.bridgeWorkerId]
+ * @returns {(filename: string, content: NodeJS.ReadableStream | Buffer) => Promise<object>} The mounted file's ref.
+ */
+const uploadToSandbox =
+  ({ req, codeApiBaseUrl, executionProfile, bridgeWorkerId }) =>
+  async (filename, content) => {
+    const { handleFileUpload } = getStrategyFunctions(FileSources.execute_code);
+    const id = req.user.id;
+    const { file_id, storage_session_id } = await handleFileUpload({
+      req,
+      stream: Buffer.isBuffer(content) ? Readable.from(content) : content,
+      filename,
+      kind: 'user',
+      id,
+      codeApiBaseUrl,
+      executionProfile,
+      bridgeWorkerId,
+    });
+    return { id: file_id, resource_id: id, storage_session_id, name: filename, kind: 'user' };
+  };
 
 /**
  * Copies an attached image into the sandbox the first time a call needs it (see `deferCodeFiles`),
@@ -792,6 +894,9 @@ const primeFiles = async (options) => {
       });
     };
 
+    /* A restored file's bytes are not the ones its sandbox copies hold. */
+    const isStale = file.metadata?.codeEnvStale === true;
+
     const reuploadFile = async () => {
       try {
         const newRef = await withFileProvisioning({
@@ -873,7 +978,7 @@ const primeFiles = async (options) => {
               executionRouteKey,
             });
 
-            const updatedRefs = mergeCodeEnvRef(file.metadata, newRef);
+            const updatedRefs = mergeCodeEnvRef(isStale ? undefined : file.metadata, newRef);
 
             return {
               value: newRef,
@@ -887,7 +992,16 @@ const primeFiles = async (options) => {
             };
           },
         });
-        file.metadata = { ...file.metadata, ...mergeCodeEnvRef(file.metadata, newRef) };
+        const updatedRefs = mergeCodeEnvRef(isStale ? undefined : file.metadata, newRef);
+        if (isStale) {
+          await updateFile({
+            file_id: file.file_id,
+            'metadata.codeEnvRef': updatedRefs.codeEnvRef,
+            'metadata.codeEnvRefs': updatedRefs.codeEnvRefs,
+            'metadata.codeEnvStale': false,
+          });
+        }
+        file.metadata = { ...file.metadata, ...updatedRefs, codeEnvStale: false };
         pushFile(newRef.storage_session_id, newRef.file_id, newRef.sandboxFilename);
         logger.debug(`[primeCodeFiles] file=${file.file_id} path=reupload-success`);
       } catch (error) {
@@ -909,6 +1023,11 @@ const primeFiles = async (options) => {
         `[primeCodeFiles] file=${file.file_id} path=reupload reason=profile-missing ` +
           `requestedProfile=${executionProfile}`,
       );
+      await reuploadFile();
+      continue;
+    }
+    if (isStale) {
+      logger.debug(`[primeCodeFiles] file=${file.file_id} path=reupload reason=restored`);
       await reuploadFile();
       continue;
     }
@@ -1693,6 +1812,7 @@ async function writeSandboxFile({
 module.exports = {
   CodeResourceRecoveryError,
   copyDeferredFile,
+  uploadToSandbox,
   primeFiles,
   checkIfActive,
   getSessionInfo,
@@ -1711,4 +1831,6 @@ module.exports = {
   readSandboxImage,
   writeSandboxFile,
   runPreviewFinalize,
+  renderPreview,
+  startPreview,
 };

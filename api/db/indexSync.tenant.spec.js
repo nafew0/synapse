@@ -5,6 +5,7 @@ const mockIndex = {
   getDocuments: jest.fn().mockResolvedValue({ results: [] }),
   addDocumentsInBatches: jest.fn().mockResolvedValue([{ taskUid: 1 }]),
   deleteDocuments: jest.fn().mockResolvedValue({ taskUid: 1 }),
+  waitForTasks: jest.fn((uids) => Promise.resolve(uids.map(() => ({ status: 'succeeded' })))),
 };
 
 jest.mock('meilisearch', () => ({

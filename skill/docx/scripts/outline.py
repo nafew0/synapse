@@ -1,9 +1,15 @@
 """Show a Word document's structure in one call, numbered so you can refer to it.
 
     python3 outline.py <file.docx> [--limit 400]
+    python3 outline.py <file.docx> --paragraph N [--context K]
 
 Prints body paragraphs with their style, tables with row and column counts and cell text,
 headers, footers and the number of pictures. Use it instead of writing inspection code.
+
+--paragraph N prints body paragraph N alone, with K paragraphs on each side. N is the number a
+marked edit gives and replace.py --paragraph takes: it counts every paragraph of the body, those
+in tables and the empty ones included. The P numbers of the full outline leave tables out, so
+they are not the same numbers.
 """
 
 import argparse
@@ -14,13 +20,34 @@ from docx import Document
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from paragraphs import body_paragraphs, paragraph_text  # noqa: E402
+
+
+def show_paragraphs(document, number, context):
+    body = body_paragraphs(document.element)
+    if not 1 <= number <= len(body):
+        print(f"no paragraph {number}: the body has {len(body)} paragraphs")
+        return 2
+    for index in range(max(1, number - context), min(len(body), number + context) + 1):
+        element = body[index - 1]
+        place = " in a table" if element.getparent().tag.endswith("}tc") else ""
+        style = Paragraph(element, document._body).style.name
+        print(f"{'>' if index == number else ' '} {index} [{style}]{place} {paragraph_text(element) or '(empty)'}")
+    return 0
+
 
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("path", type=Path)
     parser.add_argument("--limit", type=int, default=400, help="most lines to print")
+    parser.add_argument("--paragraph", type=int, metavar="N",
+                        help="print body paragraph N only: a marked edit's number, not a P number")
+    parser.add_argument("--context", type=int, default=0, metavar="K", help="with --paragraph: K paragraphs each side")
     args = parser.parse_args(argv)
     document = Document(str(args.path))
+    if args.paragraph is not None:
+        return show_paragraphs(document, args.paragraph, max(0, args.context))
     lines = []
     para = table = 0
     for block in document.iter_inner_content():

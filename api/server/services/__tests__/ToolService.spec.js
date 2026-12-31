@@ -5237,6 +5237,41 @@ describe('ToolService - Action Capability Gating', () => {
       },
     );
 
+    it.each([
+      ['find_photos', true],
+      ['find_photos', false],
+      ['institution_format', true],
+      ['institution_format', false],
+    ])(
+      'omits %s from an agent without execute_code when RUN_CODE.USE is denied (definitionsOnly: %s)',
+      async (tool, definitionsOnly) => {
+        const names = ['PEXELS_API_KEY', 'ANTHROPIC_API_KEY', 'WEB_READER_URL'];
+        const saved = names.map((name) => [name, process.env[name]]);
+        const loader = definitionsOnly ? mockLoadToolDefinitions : mockLoadToolsUtil;
+        denyPermission(PermissionTypes.RUN_CODE);
+        try {
+          names.forEach((name) => {
+            process.env[name] = 'http://127.0.0.1:3088';
+          });
+          await loadAgentTools({
+            req: createMockReq(capabilities),
+            res: {},
+            agent: { id: 'agent_123', tools: [Tools.web_search, tool] },
+            definitionsOnly,
+          });
+          expect(loader.mock.calls[0][0].tools).toEqual([Tools.web_search]);
+        } finally {
+          saved.forEach(([name, value]) => {
+            if (value === undefined) {
+              delete process.env[name];
+            } else {
+              process.env[name] = value;
+            }
+          });
+        }
+      },
+    );
+
     it('omits execute_code when RUN_CODE.USE is denied', async () => {
       denyPermission(PermissionTypes.RUN_CODE);
       mockPrimeSearchFiles.mockResolvedValueOnce({

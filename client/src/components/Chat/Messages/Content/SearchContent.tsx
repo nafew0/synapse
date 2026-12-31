@@ -28,12 +28,15 @@ const SearchContent = ({
   attachments,
   searchResults,
   authorHeader,
+  hideReasoning = false,
 }: {
   message: TMessage;
   attachments?: TAttachment[];
   searchResults?: { [key: string]: SearchResultData };
   /** Author icon + label re-rendered before content that resumes after an inline steer. */
   authorHeader?: ReactNode;
+  /** Leaves out the model's thoughts, which search does not match on. */
+  hideReasoning?: boolean;
 }) => {
   const { enableUserMsgMarkdown } = useMessagePartsHost().useUserTextPreferences();
   const messageContext = useMessageContext();
@@ -58,7 +61,9 @@ const SearchContent = ({
 
   if (Array.isArray(message.content) && message.content.length > 0) {
     const shown = withoutQuietGuide(message.content) ?? [];
-    const parts = shown.flatMap((part, index) => (part != null ? [{ part, index }] : []));
+    const parts = shown.flatMap((part, index) =>
+      part != null && !(hideReasoning && part.type === ContentTypes.THINK) ? [{ part, index }] : [],
+    );
     /** Active agent from the latest preceding AGENT_UPDATE: post-steer content
      *  after a handoff belongs to that agent, not the message-level author.
      *  Captured BEFORE the current part's own handoff applies, mirroring

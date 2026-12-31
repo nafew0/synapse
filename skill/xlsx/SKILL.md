@@ -86,6 +86,34 @@ or missing the shared value, is not what the paper shows.
 - **Split a record into plain rows only when the user asks** for one row per person, for
   example to sort or filter. Then repeat the shared value in every row, never leave it blank.
 
+## Marked edits
+
+When the request begins "The user marked these parts of", the user pointed at cells in the
+preview and wrote a request for each mark. The sheet and the cell addresses are already given.
+
+1. **Change only the marked cells.** When a request cannot be met inside its mark (a total that
+   lives in another cell, say), do what the mark allows, leave the rest alone, and say in your
+   reply what else would need to change.
+2. **Do not outline the workbook first.** Read cells only when a request depends on what they
+   hold, and then only that sheet: `outline.py file.xlsx --sheet NAME`.
+3. **Edit a working copy, check it against the file as it was, then put it in place under the
+   same name**, in one call:
+   ```bash
+   cd /mnt/data && mkdir -p qa && \
+   python3 /mnt/data/skills/xlsx/scripts/cells.py budget.xlsx qa/budget.xlsx \
+     --set 'Sheet1!D11==SUM(D2:D10)' --set 'Sheet1!B4=1200' && \
+   python3 /mnt/data/skills/xlsx/scripts/check.py qa/budget.xlsx --original budget.xlsx \
+     --allow 'Sheet1!D11' --allow 'Sheet1!B2:B9' --formula 'Sheet1!D11' && \
+   mv qa/budget.xlsx budget.xlsx
+   ```
+4. **`--allow` lists the marked ranges exactly as given, no wider.** If the check reports a
+   change outside them, redo the edit from the untouched file. Never widen `--allow` to make the
+   check pass.
+5. **Several marks: work from the last one back to the first.** Every address is for the file as
+   it was when marked, so a change that inserts or removes rows or columns moves what comes
+   after it.
+6. **Reply with one line per numbered request**: what you changed, or why you could not.
+
 ## Editing a user's workbook
 
 A file the user gave you is usually a form they depend on. Change only what they asked for, and

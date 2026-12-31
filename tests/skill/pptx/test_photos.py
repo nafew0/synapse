@@ -240,3 +240,14 @@ def test_the_finished_deck_passes_the_checks(tmp_path):
     build(tmp_path, [cover(STREET), page(RICE), page('office meeting', given, 'Next steps')])
     done = subprocess.run(['python3', str(SCRIPTS / 'check.py'), str(tmp_path / 'deck.pptx')], capture_output=True, text=True)
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+@drawn_design
+def test_a_long_credit_gets_a_second_line_inside_a_narrow_photo(tmp_path):
+    save_photo(tmp_path, RICE, size=(1800, 3000), creator='Department of Foreign Affairs and Trade', source='Wikimedia Commons')
+    full = {'type': 'cards', 'items': [[f'Season {i}', 'Growers check the forecast before they cut and dry the crop, and lose less of it to rain [@1].'] for i in range(1, 7)]}
+    slides, _ = build(tmp_path, [cover(), page(RICE, full), page('office meeting', CARDS, 'Next steps')])
+    [photo], [credit] = named(slides[1], 'Photo'), named(slides[1], 'Photo credit')
+    text = credit.text_frame.text
+    lines = -(-len(text) * 9 * 0.54 / 72 // (credit.width / 914400))
+    assert credit.height >= Inches(0.15) * lines and credit.top + credit.height <= photo.top + photo.height + 20

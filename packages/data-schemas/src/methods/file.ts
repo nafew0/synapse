@@ -16,6 +16,7 @@ import type {
 import type { QueryFilter, PipelineStage, SortOrder, Model } from 'mongoose';
 import type {
   IMongoFile,
+  IFileVersion,
   StoredBlobFile,
   RunArtifactFile,
   ResponseArtifactFile,
@@ -542,6 +543,9 @@ type CatalogRecord = Omit<TFile, '_id' | 'user' | 'updatedAt'> & {
   updatedAt?: Date;
 };
 
+/** A file's earlier versions, oldest first. */
+export type FileVersionsRecord = { file_id: string; versions: IFileVersion[] };
+
 /** Largest `qa/` working file restored to the sandbox on a later request. */
 const MAX_WORKING_FILE_BYTES = 256 * 1024;
 
@@ -641,6 +645,12 @@ export function createFileMethods(mongoose: typeof import('mongoose')): ReturnTy
     files: LegacySearchFileRef[];
     agentId: string;
   }) => Promise<string[]>;
+  getFileVersions: (fileIds: string[]) => Promise<FileVersionsRecord[]>;
+  pushFileVersion: (
+    file_id: string,
+    version: IFileVersion,
+    keep: number,
+  ) => Promise<{ dropped: IFileVersion[] } | null>;
   updateFileUsage: (data: {
     file_id: string;
     inc?: number;
@@ -2192,6 +2202,46 @@ export function createFileMethods(mongoose: typeof import('mongoose')): ReturnTy
     return adopted;
   }
 
+  /** Reads the earlier versions of the given files; files that have none are left out. */
+  async function getFileVersions(fileIds: string[]): Promise<FileVersionsRecord[]> {
+    if (fileIds.length === 0) {
+      return [];
+    }
+    const File = mongoose.models.File as Model<IMongoFile>;
+    return File.find({ file_id: { $in: fileIds }, 'versions.0': { $exists: true } })
+      .select({ _id: 0, file_id: 1, versions: 1 })
+      .lean<FileVersionsRecord[]>();
+  }
+
+  /**
+   * Adds an earlier version to a file and keeps the newest `keep`.
+   *
+   * `timestamps: false`: archiving is not a content write, and the background harvest's stale
+   * guard can fall back to `updatedAt`.
+   *
+   * @returns The entries that fell off the end, whose stored bytes the caller deletes, or `null`
+   *   when the file is gone or already has an entry with this number.
+   */
+  async function pushFileVersion(
+    file_id: string,
+    version: IFileVersion,
+    keep: number,
+  ): Promise<{ dropped: IFileVersion[] } | null> {
+    const File = mongoose.models.File as Model<IMongoFile>;
+    const previous = await File.findOneAndUpdate(
+      { file_id, 'versions.version': { $ne: version.version } },
+      { $push: { versions: { $each: [version], $slice: -keep } } },
+      { returnDocument: 'before', timestamps: false },
+    )
+      .select({ _id: 0, file_id: 1, versions: 1 })
+      .lean<Partial<FileVersionsRecord>>();
+    if (!previous) {
+      return null;
+    }
+    const versions = previous.versions ?? [];
+    return { dropped: versions.slice(0, Math.max(0, versions.length + 1 - keep)) };
+  }
+
   /**
    * Increments the usage of a file identified by file_id.
    * @param data - The data to update, must contain file_id and the increment value for usage
@@ -2707,6 +2757,8 @@ export function createFileMethods(mongoose: typeof import('mongoose')): ReturnTy
     reconcileOfflineFileEmbeddings,
     isFileStorageClean,
     adoptLegacySearchEmbeddings,
+    getFileVersions,
+    pushFileVersion,
     updateFileUsage,
     deleteFile,
     deleteFiles,

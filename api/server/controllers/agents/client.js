@@ -187,6 +187,7 @@ const {
   filterMalformedContentParts,
   countFormattedMessageTokens,
   createHistoryPrompt,
+  addMarkedPicture,
   hydrateMissingIndexTokenCounts,
   formatTranscript,
   resolveTurnContext,
@@ -2470,6 +2471,14 @@ class AgentClient extends BaseClient {
       countRepeatedExtractedText: true,
     };
     logAgentMemorySnapshot('before_context_assembly', this.attachmentMemoryContext);
+
+    const latestIndex = orderedMessages.length - 1;
+    if (this.options.req?.markedPicture && latestIndex >= 0) {
+      orderedMessages[latestIndex] = await addMarkedPicture(
+        this.options.req,
+        orderedMessages[latestIndex],
+      );
+    }
 
     /** Note: Bedrock uses legacy RAG API handling */
     if (this.message_file_map && !isAgentsEndpoint(this.options.endpoint)) {

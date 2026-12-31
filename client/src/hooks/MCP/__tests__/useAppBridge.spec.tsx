@@ -1249,6 +1249,7 @@ describe('useAppBridge', () => {
         {
           overrideFiles: [],
           overrideManualSkills: [],
+          overrideMarks: [],
           overrideQuotes: [],
           overrideReasoning: null,
         },

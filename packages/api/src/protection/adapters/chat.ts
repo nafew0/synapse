@@ -12,6 +12,7 @@ import {
   getContentTraversalScopes,
 } from './nested';
 import { getReferencedQuoteEntries, mergeQuotedText } from '../../utils/quotes';
+import { getMarkFilterTexts } from '../../files/marks/prompt';
 
 export interface ChatSubmissionDecision {
   readonly responseText?: string;
@@ -46,6 +47,7 @@ export interface ChatSubmissionBody extends ModelParameterContentInput {
   readonly input?: string;
   readonly text?: string;
   readonly quotes?: unknown;
+  readonly marks?: unknown;
   readonly answer?: string;
   readonly promptPrefix?: string | null;
   readonly system?: string;
@@ -182,6 +184,22 @@ export function extractChatContent(
         'inspect_only',
       ),
     );
+  }
+
+  if (body?.marks != null) {
+    getMarkFilterTexts(body.marks, text).forEach((markText, index) => {
+      fragments.push(
+        createFragment(
+          `chat.mark.${index}`,
+          `/$assembled/marks/${index}`,
+          markText,
+          'assembled_context',
+          'assembled_context',
+          'plain',
+          'inspect_only',
+        ),
+      );
+    });
   }
 
   if (typeof body?.answer === 'string' && body.answer.length > 0) {

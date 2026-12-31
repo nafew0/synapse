@@ -12,6 +12,7 @@ const {
   PrincipalType,
   FileSources,
 } = require('librechat-data-provider');
+const { extractCodeArtifactText } = require('@librechat/api');
 const { createAgent, createFile } = require('~/models');
 
 // Only mock the external dependencies that we don't want to test
@@ -41,6 +42,8 @@ jest.mock('sharp', () =>
 
 jest.mock('@librechat/api', () => ({
   ...jest.requireActual('@librechat/api'),
+  /** The built package loads its readers with `import()`, which Jest cannot run. */
+  extractCodeArtifactText: jest.fn(jest.requireActual('@librechat/api').extractCodeArtifactText),
   refreshS3FileUrls: jest.fn(),
   getCodeExecutionBaseUrl: jest.fn((profile, environment) => {
     if (environment?.baseURL) {
@@ -89,6 +92,7 @@ describe('File Routes - Delete with Agent Access', () => {
   let methods;
   let requestConfig;
   let modelsToCleanup = [];
+  let fileMarks = true;
 
   beforeAll(async () => {
     mongoServer = await MongoMemoryServer.create();
@@ -125,12 +129,16 @@ describe('File Routes - Delete with Agent Access', () => {
         id: otherUserId?.toString() || 'default-user',
         role: SystemRoles.USER,
       };
-      req.config = requestConfig;
+      req.config = { ...requestConfig, interfaceConfig: { fileMarks } };
       req.app.locals = {};
       next();
     });
 
     app.use('/files', router);
+  });
+
+  beforeEach(() => {
+    fileMarks = true;
   });
 
   afterAll(async () => {
@@ -1558,6 +1566,147 @@ describe('File Routes - Delete with Agent Access', () => {
         .post('/files/usage')
         .send({ file_ids: [fileId] });
       expect(response.status).toBe(401);
+    });
+  });
+
+  describe('file versions', () => {
+    let objects;
+
+    beforeEach(async () => {
+      objects = new Map([
+        ['/uploads/notes.txt', Buffer.from('second')],
+        ['/uploads/notes-v1.txt', Buffer.from('first')],
+      ]);
+      getStrategyFunctions.mockReturnValue({
+        saveBuffer: async ({ fileName, buffer }) => {
+          objects.set(`/uploads/${fileName}`, buffer);
+          return `/uploads/${fileName}`;
+        },
+        getDownloadStream: async (_req, filepath) => Readable.from([objects.get(filepath)]),
+      });
+      await createFile(
+        {
+          user: otherUserId,
+          file_id: 'notes',
+          filename: 'notes.txt',
+          filepath: '/uploads/notes.txt',
+          bytes: 6,
+          type: 'text/plain',
+          context: 'execute_code',
+          source: FileSources.local,
+          currentVersion: { version: 2, messageId: 'reply-2' },
+        },
+        true,
+      );
+      await methods.pushFileVersion(
+        'notes',
+        {
+          version: 1,
+          bytes: 5,
+          source: FileSources.local,
+          filepath: '/uploads/notes-v1.txt',
+          storageUserId: otherUserId.toString(),
+          storageTenantId: null,
+        },
+        10,
+      );
+    });
+
+    afterEach(() => {
+      getStrategyFunctions.mockReturnValue({});
+    });
+
+    it('lists, previews and restores a version', async () => {
+      const listed = await request(app).get('/files/notes/versions');
+      expect(listed.status).toBe(200);
+      expect(listed.body.current).toBe(2);
+      expect(listed.body.versions.map(({ version }) => version)).toEqual([2, 1]);
+
+      const preview = await request(app).get('/files/notes/versions/1/preview');
+      expect(preview.body).toEqual({
+        file_id: 'notes',
+        status: 'ready',
+        text: 'first',
+        textFormat: 'text',
+      });
+
+      const restored = await request(app).post('/files/notes/versions/1/restore');
+      expect(restored.status).toBe(200);
+      expect(restored.body).toEqual({ file_id: 'notes', status: 'ready', version: 3, bytes: 5 });
+      const file = await File.findOne({ file_id: 'notes' }).lean();
+      expect(objects.get(file.filepath).toString()).toBe('first');
+    });
+
+    it('has no history to show or restore while file marks are off', async () => {
+      fileMarks = false;
+      expect((await request(app).get('/files/notes/versions')).body.versions).toEqual([]);
+      expect((await request(app).get('/files/notes/versions/1/preview')).status).toBe(404);
+      expect((await request(app).post('/files/notes/versions/1/restore')).status).toBe(404);
+    });
+
+    describe('previews stored in an old format', () => {
+      const getPreview = async () => (await request(app).get('/files/notes/preview')).body;
+      const waitForPreview = async () => {
+        for (let attempt = 0; attempt < 100; attempt++) {
+          const body = await getPreview();
+          if (body.status !== 'pending') {
+            return body;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        throw new Error('The preview stayed pending');
+      };
+
+      beforeEach(async () => {
+        const bytes = Buffer.from('workbook');
+        objects.set('/uploads/plan.xlsx', bytes);
+        await File.updateOne(
+          { file_id: 'notes' },
+          {
+            filename: 'plan.xlsx',
+            filepath: '/uploads/plan.xlsx',
+            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            bytes: bytes.length,
+            text: '<html>old page</html>',
+            textFormat: 'html',
+            status: 'ready',
+            previewRevision: 'revision-1',
+          },
+        );
+      });
+
+      it('are rendered again once, then served as they are', async () => {
+        extractCodeArtifactText.mockImplementationOnce(async (buffer) => `<html>${buffer}</html>`);
+        expect(await getPreview()).toMatchObject({ file_id: 'notes', status: 'pending' });
+        const fresh = await waitForPreview();
+        expect(fresh).toMatchObject({ status: 'ready', textFormat: 'html' });
+        expect(fresh.text).toBe('<html>workbook</html>');
+        expect(fresh.currentVersion).toMatchObject({ version: 2, messageId: 'reply-2' });
+        const file = await File.findOne({ file_id: 'notes' }).lean();
+        expect(file).toMatchObject({
+          previewFormat: require('@librechat/api').PREVIEW_FORMAT,
+          previewRevision: 'revision-1',
+        });
+
+        await File.updateOne({ file_id: 'notes' }, { text: '<html>kept</html>' });
+        expect(await getPreview()).toMatchObject({ status: 'ready', text: '<html>kept</html>' });
+      });
+
+      it('are served as they are while file marks are off', async () => {
+        fileMarks = false;
+        expect(await getPreview()).toEqual({
+          file_id: 'notes',
+          status: 'ready',
+          text: '<html>old page</html>',
+          textFormat: 'html',
+        });
+      });
+    });
+
+    it("refuses another user's file", async () => {
+      await File.updateOne({ file_id: 'notes' }, { user: authorId });
+      expect((await request(app).get('/files/notes/versions')).status).toBe(403);
+      expect((await request(app).post('/files/notes/versions/1/restore')).status).toBe(403);
     });
   });
 

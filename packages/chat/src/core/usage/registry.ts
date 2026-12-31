@@ -181,12 +181,15 @@ export function messageChars(message: Partial<TMessage>): number {
   return 0;
 }
 
-/** Quoted excerpts the send path merges into a user message's prompt. */
+/** Quoted excerpts and file comments the send path merges into a user message's prompt. */
 export function quoteChars(message: Partial<TMessage>): number {
-  if (!Array.isArray(message.quotes)) {
-    return 0;
-  }
   let chars = 0;
+  for (const mark of message.marks ?? []) {
+    chars += (mark.label?.length ?? 0) + (mark.note?.length ?? 0);
+  }
+  if (!Array.isArray(message.quotes)) {
+    return chars;
+  }
   for (const quote of message.quotes) {
     if (typeof quote === 'string') {
       chars += quote.length;
@@ -199,7 +202,10 @@ export function toEntry(message: Partial<TMessage>): TokenEntry {
   const summaryUsedTokens = normalizeTokenCount(message.metadata?.summaryUsedTokens);
   const tokenCount = normalizeTokenCount(message.tokenCount);
   const isCreatedByUser = message.isCreatedByUser === true;
-  const quoted = isCreatedByUser && Array.isArray(message.quotes) && message.quotes.length > 0;
+  const quoted =
+    isCreatedByUser &&
+    ((Array.isArray(message.quotes) && message.quotes.length > 0) ||
+      (message.marks?.length ?? 0) > 0);
   /** A quoted user turn's stored `tokenCount` is unreliable: a text-only Save edit
    *  recomputes it from `text` alone, and the send path recounts the quote-merged
    *  prompt every turn regardless (`needsCanonicalTokenCount` in agents/client.js).

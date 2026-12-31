@@ -9,6 +9,9 @@ jest.mock('@librechat/api', () => {
     buildModelEndUsageEvent,
     captureResponseAccountingUsage,
     collectGoogleThoughtSignatures,
+    editMarkedPicture,
+    writeGuarded,
+    getReplacer,
   } = jest.requireActual('@librechat/api');
   return {
     sendEvent: jest.fn(),
@@ -21,6 +24,10 @@ jest.mock('@librechat/api', () => {
     buildModelEndUsageEvent,
     captureResponseAccountingUsage,
     collectGoogleThoughtSignatures,
+    editMarkedPicture,
+    writeGuarded,
+    getReplacer,
+    buildDescriptiveImageFilename: (text, prefix) => text || prefix,
   };
 });
 jest.mock('~/server/services/Files/Citations', () => ({
@@ -436,5 +443,86 @@ describe('ModelEndHandler: Gemini output budget (issue #18649)', () => {
     );
 
     expect(truncationSink).toEqual({});
+  });
+});
+
+describe('ModelEndHandler: pictures returned on the reply', () => {
+  const sharp = require('sharp');
+  const { saveBase64Image } = require('~/server/services/Files/process');
+
+  const picture = (background) =>
+    sharp({ create: { width: 64, height: 48, channels: 3, background } })
+      .png()
+      .toBuffer();
+  const toUrl = (bytes) => `data:image/png;base64,${bytes.toString('base64')}`;
+  const mark = {
+    kind: 'area',
+    file_id: 'p1',
+    page: 1,
+    rect: [0, 0, 1, 1],
+    note: 'Make it blue',
+    label: 'Area 1',
+    target: { image: { width: 64, height: 48 } },
+  };
+
+  const run = async (req, urls, res = { headersSent: false, write: jest.fn() }) => {
+    const artifactPromises = [];
+    const handler = new ModelEndHandler([], null, null, null, { req, res, artifactPromises });
+    handler.handleInlineImages(
+      { additional_kwargs: { images: urls.map((url) => ({ image_url: { url } })) } },
+      { run_id: 'reply', thread_id: 'c1', provider: 'openrouter' },
+    );
+    return Promise.all(artifactPromises);
+  };
+
+  beforeEach(() => {
+    saveBase64Image.mockReset();
+    saveBase64Image.mockImplementation(async (_url, { fields }) => ({ file_id: 'new', ...fields }));
+  });
+
+  it('saves the edit of a marked picture with its version, for the first picture only', async () => {
+    const [grey, blue] = await Promise.all(['#cccccc', '#2030a0'].map(picture));
+    const req = {
+      body: { text: '' },
+      fileMarks: [mark],
+      markedPicture: { file: { file_id: 'p1' }, bytes: grey },
+    };
+    const res = { headersSent: true, write: jest.fn() };
+
+    const [first, second] = await run(req, [toUrl(blue), toUrl(blue)], res);
+
+    expect(saveBase64Image).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ filename: 'Make it blue', keepSize: true }),
+    );
+    expect(first).toMatchObject({
+      file_id: 'new',
+      messageId: 'reply',
+      conversationId: 'c1',
+      metadata: { sourceFileId: 'p1' },
+      currentVersion: {
+        version: 1,
+        messageId: 'reply',
+        marks: [{ kind: 'area', label: 'Area 1', result: 'done' }],
+        changes: [],
+        check: { status: 'done' },
+      },
+    });
+    expect(second).not.toHaveProperty('currentVersion');
+    expect(res.write.mock.calls.map(([event]) => event).join('')).toContain('"sourceFileId":"p1"');
+  });
+
+  it('saves an ordinary picture as it came', async () => {
+    const url = toUrl(await picture('#2030a0'));
+
+    const [file] = await run({ body: { text: 'A lake' } }, [url]);
+
+    expect(saveBase64Image).toHaveBeenCalledWith(url, {
+      req: { body: { text: 'A lake' } },
+      filename: 'A lake',
+      endpoint: 'openrouter',
+      context: 'image_generation',
+    });
+    expect(file).toEqual({ file_id: 'new', messageId: 'reply', conversationId: 'c1' });
   });
 });

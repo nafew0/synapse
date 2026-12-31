@@ -5,8 +5,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useLocalize, useToastContext } from '@librechat/client';
 import { launchedConversationFamily } from '@librechat/chat/react';
 import { QueryKeys, isForcedTemporaryRetention } from 'librechat-data-provider';
+import type { TStartupConfig, TEndpointsConfig } from 'librechat-data-provider';
 import type { ChatTurnsParams, TurnServices } from '@librechat/chat/react';
-import type { TEndpointsConfig } from 'librechat-data-provider';
 import {
   logger,
   requestChatFocus,
@@ -24,7 +24,9 @@ import { useAgentsMapContext } from '~/Providers/AgentsMapContext';
 import { useChatSettings } from '~/Providers/ChatSettingsContext';
 import useCodeWorkspace from '~/hooks/Agents/useCodeWorkspace';
 import { cancelUploads } from '~/hooks/Files/useFileHandling';
+import { startupConfigKey } from '~/data-provider';
 import useUserKey from '~/hooks/Input/useUserKey';
+import { canSendMarks } from '~/utils/marks';
 import { isTargetReady } from './ask/guards';
 
 /** The app's side of a pane's turns: its catalogs, router, composer files, code workspace and
@@ -77,6 +79,8 @@ export default function useTurnServices({
     approval: codeApprovalState.readInputs,
   };
 
+  const queryConfig = () => queryClient.getQueryData<TStartupConfig>(startupConfigKey(true));
+
   const readiness = useRef({ config, addedConversation });
   readiness.current = { config, addedConversation };
 
@@ -109,6 +113,12 @@ export default function useTurnServices({
         (addedConversation == null || isTargetReady(queryClient, addedConversation))
       );
     },
+    takesMarks: (marks, target) =>
+      canSendMarks(marks, {
+        endpoint: target?.endpoint,
+        specName: target?.spec,
+        startupConfig: queryConfig(),
+      }),
     readCodeInputs: () => ({
       workspace: codeReaders.current.workspace(),
       approval: codeReaders.current.approval(),

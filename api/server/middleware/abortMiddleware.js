@@ -126,6 +126,7 @@ async function abortMessage(req, res) {
           text: jobData.userMessage.text,
           quotes: jobData.userMessage.quotes,
           reasoningOverride: jobData.userMessage.reasoningOverride,
+          marks: jobData.userMessage.marks,
           isCreatedByUser: true,
         })
       : null,

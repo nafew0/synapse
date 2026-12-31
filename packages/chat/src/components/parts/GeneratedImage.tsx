@@ -1,10 +1,11 @@
 import { useLocalize } from '@librechat/client';
-import type { TAttachment } from 'librechat-data-provider';
+import type { TFile, TAttachment } from 'librechat-data-provider';
 import type { ReactNode } from 'react';
 import Container from './Container';
 import Image from './Image';
 
-type GeneratedImageFile = TAttachment & { file_id?: string; width?: number; height?: number };
+type GeneratedImageFile = TAttachment &
+  Partial<Pick<TFile, 'file_id' | 'type' | 'width' | 'height' | 'currentVersion'>>;
 
 /** An image a model returned inline on its reply, as opposed to one a tool produced. */
 export const isGeneratedImageAttachment = (attachment?: TAttachment | null): boolean =>
@@ -40,6 +41,9 @@ export function GeneratedImageArtifacts({
             altText={file.filename ?? 'Generated image'}
             width={file.width}
             height={file.height}
+            fileId={file.file_id}
+            type={file.type}
+            currentVersion={file.currentVersion}
           />
         );
       })}

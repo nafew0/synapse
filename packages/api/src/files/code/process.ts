@@ -6,9 +6,16 @@ import {
   fileConfig,
   imageExtRegex,
   inferMimeType,
+  mergeCodeEnvRef,
   hasModelReadableText,
+  FileContext,
 } from 'librechat-data-provider';
-import type { CodeEnvRef, FileSources, getEndpointFileConfig } from 'librechat-data-provider';
+import type {
+  CodeEnvRef,
+  FileSources,
+  FileVersionInfo,
+  getEndpointFileConfig,
+} from 'librechat-data-provider';
 import type { CodeFileCommitData } from '@librechat/data-schemas';
 import type {
   CodeOutputResult,
@@ -23,6 +30,7 @@ import type { sanitizeArtifactPath, flattenArtifactPath } from '~/utils/files';
 import type { classifyCodeArtifact, CodeArtifactCategory } from './classify';
 import type { hasOfficeHtmlPath, getExtractedTextFormat } from './extract';
 import type { OfficeHtmlOptions } from '~/files/documents/html';
+import type { OpenOutputVersion } from '../versions/output';
 import type { RetentionExpiry } from '~/files/retention';
 import type { extractCodeArtifactText } from './extract';
 import type { logAxiosError } from '~/utils/axios';
@@ -98,6 +106,8 @@ export interface CodeOutputProcessorDeps {
     reportErrors: boolean,
   ) => Promise<{ mime: string } | undefined>;
   claimCodeFile: CodeOutputPersistence['claim'];
+  /** Set while delivered files keep their earlier versions under one record. */
+  openVersion?: OpenOutputVersion;
   commitCodeFile: (data: CodeFileCommitData, sourceDispatchedAt?: number) => Promise<boolean>;
   finalizePreview: (input: {
     buffer: Buffer;
@@ -107,6 +117,7 @@ export interface CodeOutputProcessorDeps {
     file_id: string;
     previewRevision?: string | null;
     officeHtmlOptions?: OfficeHtmlOptions;
+    checkVersion?: () => Promise<FileVersionInfo>;
   }) => Promise<CodeOutputStoredFile | null>;
   hasOfficeHtmlPath: typeof hasOfficeHtmlPath;
   sanitizeArtifactPath: typeof sanitizeArtifactPath;
@@ -150,6 +161,7 @@ export async function processCodeOutput(
     getStrategyFunctions,
     determineFileType,
     claimCodeFile,
+    openVersion,
     fileStorage,
     finalizePreview,
     hasOfficeHtmlPath,
@@ -256,15 +268,35 @@ export async function processCodeOutput(
       commit: commitCodeFile,
     });
     const newFileId = v4();
-    const claimed = await outputPersistence.claim({
-      filename: safeName,
-      conversationId,
-      file_id: newFileId,
-      user: req.user.id,
-      tenantId: req.user.tenantId,
-      sourceDispatchedAt,
-      snapshot: publication == null,
-    });
+    const version =
+      publication || isImage
+        ? null
+        : await openVersion?.({
+            buffer,
+            messageId,
+            conversationId,
+            sourceDispatchedAt,
+            filename: safeName,
+            file_id: newFileId,
+            isDetached: freshClaimAfter != null,
+          });
+    if (version?.isSuperseded) {
+      logger.warn(
+        `[processCodeOutput] Skipping stale background output "${safeName}" (${version.file_id}): a newer run owns this filename`,
+      );
+      return null;
+    }
+    const claimed =
+      version ??
+      (await outputPersistence.claim({
+        filename: safeName,
+        conversationId,
+        file_id: newFileId,
+        user: req.user.id,
+        tenantId: req.user.tenantId,
+        sourceDispatchedAt,
+        snapshot: publication == null,
+      }));
     const file_id = claimed.file_id;
     /** Retain the completed output for token-qualified persistence after storage settles. */
     let pendingOutput: CodeOutputStoredFile | undefined;
@@ -281,6 +313,8 @@ export async function processCodeOutput(
         codeEnvSource: codeEnvRef,
         codeDestination: true,
         sourceDispatchedAt,
+        /** A versioned record is reused, so its pointers must be replaced with this output's. */
+        ...(version ? mergeCodeEnvRef(undefined, codeEnvRef) : {}),
       };
       const outputMetadata = (sha256: string) => ({
         ...codeEnvMetadata,
@@ -389,6 +423,7 @@ export async function processCodeOutput(
        * saveBuffer and falling back to a download URL. The 255 figure is
        * the conservative cross-platform NAME_MAX (Linux ext4, NTFS, APFS).
        */
+      const kept = await version?.keep();
       const NAME_MAX = 255;
       const flatName = flattenArtifactPath(safeName, NAME_MAX - file_id.length - 2);
       const fileName = `${file_id}__${flatName}`;
@@ -446,6 +481,7 @@ export async function processCodeOutput(
         codeInterpreterEnabled: true,
       });
 
+      const contentMetadata = outputMetadata(createHash('sha256').update(buffer).digest('hex'));
       const baseFile: CodeOutputStoredFile = {
         file_id,
         filepath,
@@ -459,13 +495,20 @@ export async function processCodeOutput(
         tenantId: req.user.tenantId,
         bytes: buffer.length,
         updatedAt: formattedDate,
-        metadata: outputMetadata(createHash('sha256').update(buffer).digest('hex')),
+        metadata: contentMetadata,
         source: appConfig.fileStrategy,
         context: outputPersistence.context,
         llmDeliveryPath,
         usage: 1,
         createdAt: formattedDate,
         ...(await retentionExpiryPromise),
+        ...kept?.fields,
+        ...(kept
+          ? {
+              context: FileContext.execute_code,
+              metadata: { ...contentMetadata, ...kept.fields.metadata },
+            }
+          : {}),
       };
 
       if (expectsPreview) {
@@ -507,6 +550,7 @@ export async function processCodeOutput(
               file_id: file.file_id,
               previewRevision: file.previewRevision,
               ...(officeHtmlOptions ? { officeHtmlOptions } : {}),
+              ...(kept?.check ? { checkVersion: kept.check.run } : {}),
             }),
           ),
           previewRevision: file.previewRevision,

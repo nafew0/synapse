@@ -11,7 +11,13 @@ import type {
   Types,
   Model,
 } from 'mongoose';
-import type { SearchResponse, SearchParams, Index, MeiliSearchErrorInfo } from 'meilisearch';
+import type {
+  MeiliSearchErrorInfo,
+  SearchResponse,
+  EnqueuedTask,
+  SearchParams,
+  Index,
+} from 'meilisearch';
 import type { IConversation, IMessage } from '~/types';
 import { buildRetentionVisibilityFilter, legacyPermanentExpirationFilter } from '~/utils/retention';
 import { allowsLegacyProjection, legacySearchWithheldFilter } from '~/common/legacySearch';
@@ -136,6 +142,13 @@ const getSyncConfig = () => ({
   batchSize: parseInt(process.env.MEILI_SYNC_BATCH_SIZE || '100', 10),
   delayMs: parseInt(process.env.MEILI_SYNC_DELAY_MS || '100', 10),
 });
+
+/** How long one batch may take to be indexed before the sync gives up and leaves it unmarked. */
+const SYNC_TASK_TIMEOUT_MS = 60000;
+const SYNC_TASK_INTERVAL_MS = 100;
+
+/** The document IDs Meilisearch accepts; one other ID makes it reject the whole batch. */
+const VALID_DOCUMENT_ID = /^[a-zA-Z0-9_-]{1,511}$/;
 
 const hasSchemaPath = (schema: Schema, path: string): boolean =>
   Object.prototype.hasOwnProperty.call(schema.obj, path);
@@ -533,6 +546,11 @@ const createMeiliMongooseModel = ({
     return object;
   }
 
+  /**
+   * Shapes a stored record for the index. Message `content` is reduced to
+   * what the reader sees, so reasoning, tool commands and tool output never
+   * become searchable.
+   */
   function formatObjectForIndex(raw: Record<string, unknown>): Record<string, unknown> {
     const object = _.omitBy(_.pick(raw, attributesToIndex), (_v, k) => k.startsWith('$'));
 
@@ -545,9 +563,9 @@ const createMeiliMongooseModel = ({
     }
 
     if (object.content && Array.isArray(object.content)) {
-      /** Search indexes the full conversational record, steered words included. */
+      /** Words the user sent while the reply was running are indexed too. */
       if (object.content.length > 0 || !object.text) {
-        object.text = parseTextParts(object.content, false, { includeSteer: true });
+        object.text = parseTextParts(object.content, true, { includeSteer: true });
       }
       delete object.content;
     }
@@ -697,6 +715,22 @@ const createMeiliMongooseModel = ({
         },
         '[mongoMeili] Detached bulk race reconciliation failed:',
       );
+    }
+  };
+
+  /** Meilisearch accepts writes before indexing them, so only a finished task proves success. */
+  const confirmTasks = async (
+    target: Index<MeiliIndexable>,
+    tasks: EnqueuedTask[],
+  ): Promise<void> => {
+    const results = await target.waitForTasks(
+      tasks.map((task) => task.taskUid),
+      { timeOutMs: SYNC_TASK_TIMEOUT_MS, intervalMs: SYNC_TASK_INTERVAL_MS },
+    );
+    const failed = results.find((task) => task.status !== 'succeeded');
+    if (failed) {
+      const reason = failed.error?.message ?? failed.status;
+      throw new Error(`Meilisearch task ${failed.uid} did not succeed: ${reason}`);
     }
   };
 
@@ -892,9 +926,11 @@ const createMeiliMongooseModel = ({
 
       let processedCount = 0;
       let hasMore = true;
+      let lastId: unknown;
 
       while (hasMore) {
         const indexableQuery = getIndexableQuery();
+        /** Page by `_id`: records skipped as invalid stay unmarked and would be fetched forever. */
         const query: QueryFilter<unknown> = {
           $and: [
             indexableQuery,
@@ -907,12 +943,14 @@ const createMeiliMongooseModel = ({
                 },
               ],
             },
+            ...(lastId != null ? [{ _id: { $gt: lastId } }] : []),
           ],
         };
 
         try {
           const documents = await this.find(query)
             .select([...attributesToIndex, ...protectionFields, '_meiliIndex'].join(' '))
+            .sort({ _id: 1 })
             .limit(batchSize)
             .lean<Array<Record<string, unknown> & { _id: Types.ObjectId }>>();
 
@@ -925,6 +963,7 @@ const createMeiliMongooseModel = ({
           // Process the batch
           await this.processSyncBatch(index, documents);
           processedCount += documents.length;
+          lastId = documents[documents.length - 1]._id;
           logger.info(`[syncWithMeili] Processed: ${processedCount}`);
 
           if (documents.length < batchSize) {
@@ -980,19 +1019,37 @@ const createMeiliMongooseModel = ({
         if (!documents.length) return;
       }
 
-      // Format documents for MeiliSearch
-      const formattedDocs = documents.map((doc) => formatObjectForIndex(doc));
+      const formattedDocs: Array<Record<string, unknown>> = [];
+      const docsIds: Types.ObjectId[] = [];
+      const invalidIds: string[] = [];
+      for (const doc of documents) {
+        const formatted = formatObjectForIndex(doc);
+        if (!VALID_DOCUMENT_ID.test(String(formatted[primaryKey]))) {
+          invalidIds.push(String(doc._id));
+          continue;
+        }
+        formattedDocs.push(formatted);
+        docsIds.push(doc._id);
+      }
+
+      if (invalidIds.length > 0) {
+        logger.warn(
+          `[processSyncBatch] Skipped ${invalidIds.length} records with an invalid ${primaryKey}: ${invalidIds.join(', ')}`,
+        );
+      }
+      if (formattedDocs.length === 0) {
+        return;
+      }
 
       try {
-        const docsIds = documents.map((doc) => doc._id);
         await this.updateMany(
           { _id: { $in: docsIds } },
           { $set: { _meiliIndexAttempted: true } },
           { timestamps: false },
         );
 
-        // Add documents to MeiliSearch
-        await index.addDocumentsInBatches(formattedDocs, undefined, { primaryKey });
+        const tasks = await index.addDocumentsInBatches(formattedDocs, undefined, { primaryKey });
+        await confirmTasks(index, tasks);
 
         // Update MongoDB to mark documents as indexed.
         // { timestamps: false } prevents Mongoose from touching updatedAt, preserving

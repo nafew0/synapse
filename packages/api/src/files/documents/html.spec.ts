@@ -14,6 +14,7 @@ import {
 } from './html';
 import { MAX_OFFICE_HTML_CACHE_BYTES } from '~/files/code/extract';
 import { buildEmf } from './__tests__/emf.helper';
+import { TEXT_MARK_SCRIPT } from './marks/text';
 import { ZipBombError } from './zipSafety';
 import * as metafiles from './metafiles';
 import { readGrid } from './grid';
@@ -74,9 +75,13 @@ describe('Office HTML producers', () => {
       expect(html).toContain('This is a sample DOCX file.');
     });
 
-    test('mammoth fallback strips <script> tags and event handlers', async () => {
+    test('mammoth fallback runs only the mark script and strips event handlers', async () => {
       const html = await _internal.wordDocToHtmlViaMammoth(readFixture('sample.docx'));
-      expect(html).not.toMatch(/<script\b/i);
+      expect(html.match(/<script\b/gi)).toHaveLength(1);
+      expect(html).toContain(`<script>${TEXT_MARK_SCRIPT}`);
+      expect(html).toContain(
+        `content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: http: https:; base-uri 'none'; form-action 'none'"`,
+      );
       expect(html).not.toMatch(/onerror=/i);
     });
 
@@ -579,6 +584,16 @@ describe('Office HTML producers', () => {
         expect(match).not.toBeNull();
         const decoded = Buffer.from(match![1], 'base64');
         expect(decoded.equals(original)).toBe(true);
+      });
+
+      test('feeds the renderer a copy with the backgrounds it can load', async () => {
+        const zip = await JSZip.loadAsync(await buildPptx([{ title: 'Test' }]));
+        zip.file('ppt/media/Slide-1-image-1.png', 'painted background');
+        const html = await pptxToHtml(await zip.generateAsync({ type: 'nodebuffer' }));
+        const data = /type="application\/octet-stream;base64">([^<]*)</.exec(html)?.[1] ?? '';
+        const shown = await JSZip.loadAsync(Buffer.from(data, 'base64'));
+        expect(Object.keys(shown.files)).toContain('ppt/media/image-Slide-1-image-1.png');
+        expect(html).toContain('background-size: 100% 100% !important');
       });
 
       test('pins pptx-preview to a specific version with SRI integrity', async () => {

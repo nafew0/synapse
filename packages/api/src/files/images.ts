@@ -1,7 +1,7 @@
 import path from 'path';
 import { v4 } from 'uuid';
 import { inferMimeType } from 'librechat-data-provider';
-import type { AppConfig } from '@librechat/data-schemas';
+import type { AppConfig, IMongoFile } from '@librechat/data-schemas';
 import type {
   ImageGenerationResolution,
   ImageGenerationSetting,
@@ -10,7 +10,7 @@ import type {
 } from './resize';
 import type { DeleteStoredFile, StoredUploadCleanup } from './orphan';
 import type { ProviderImage } from './credentials';
-import { prepareGeneratedImage, prepareUploadedImageBuffer } from './resize';
+import { describeImageBuffer, prepareGeneratedImage, prepareUploadedImageBuffer } from './resize';
 import { getGeneratedFileDeliveryFields } from './upload/routing';
 import { withStoredUploadCleanup } from './orphan';
 import { generatedImageNames } from './format';
@@ -94,6 +94,10 @@ export interface SaveBase64ImageParams {
   toolName?: string;
   /** The image service's own bytes, when the tool changed them before returning. */
   provider?: ProviderImage;
+  /** Store the bytes as they are: resizing an edit changes the parts the user did not mark. */
+  keepSize?: boolean;
+  /** More fields for the file record. */
+  fields?: Pick<Partial<IMongoFile>, 'currentVersion' | 'metadata'>;
 }
 
 export interface SaveBase64ImageDeps<TFile = unknown> extends ImagePersistenceDeps<TFile> {
@@ -280,6 +284,8 @@ export async function saveBase64Image<TFile = unknown>(
     resolution,
     toolName,
     provider,
+    keepSize,
+    fields,
   }: SaveBase64ImageParams,
   deps: SaveBase64ImageDeps<TFile>,
 ): Promise<TFile> {
@@ -289,14 +295,17 @@ export async function saveBase64Image<TFile = unknown>(
   const file_id = _file_id ?? createId();
   const { buffer: inputBuffer, type: declaredType } = base64ToBuffer(url);
 
-  const image = await prepareGeneratedImage(inputBuffer, {
-    setting: resolution ?? appConfig?.fileConfig?.imageGeneration,
-    configuredSetting: appConfig?.fileConfig?.imageGeneration,
-    endpoint,
-    toolName,
-    provider,
-    resize: deps.resizeImageBuffer,
-  });
+  const unchanged = keepSize ? await describeImageBuffer(inputBuffer) : null;
+  const image =
+    unchanged ??
+    (await prepareGeneratedImage(inputBuffer, {
+      setting: resolution ?? appConfig?.fileConfig?.imageGeneration,
+      configuredSetting: appConfig?.fileConfig?.imageGeneration,
+      endpoint,
+      toolName,
+      provider,
+      resize: deps.resizeImageBuffer,
+    }));
   /** Sharp re-encodes what it resizes, so the bytes being saved are not necessarily in the
    * format the data URL declared: an SVG arrives here and is rasterized to PNG. Kept bytes may
    * be mislabeled by their producer too. The record has to describe the bytes, because
@@ -316,6 +325,7 @@ export async function saveBase64Image<TFile = unknown>(
     saveBuffer,
     retentionExpiryPromise,
     record: {
+      ...fields,
       type,
       context,
       filename: key,

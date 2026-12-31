@@ -68,6 +68,7 @@ describe('ToolCallLimitNotice', () => {
       {
         overrideFiles: [],
         overrideManualSkills: [],
+        overrideMarks: [],
         overrideQuotes: [],
         overrideReasoning: null,
       },
@@ -87,6 +88,7 @@ describe('ToolCallLimitNotice', () => {
       {
         overrideFiles: [],
         overrideManualSkills: [],
+        overrideMarks: [],
         overrideQuotes: [],
         overrideReasoning: null,
       },

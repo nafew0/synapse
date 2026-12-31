@@ -1,8 +1,13 @@
 import { useMemo, useCallback } from 'react';
 import { useAtom } from 'jotai';
-import { pendingManualSkillsByConvoId, pendingQuotesByConvoId } from './composer';
+import type { FileMark } from 'librechat-data-provider';
+import {
+  pendingMarksByConvoId,
+  pendingQuotesByConvoId,
+  pendingManualSkillsByConvoId,
+} from './composer';
 
-export type ComposerItemKind = 'quote' | 'skill';
+export type ComposerItemKind = 'quote' | 'mark' | 'skill';
 
 /**
  * One piece of context staged for the next submission.
@@ -18,6 +23,9 @@ export interface ComposerItem {
   /** Full text for the tooltip when `label` is truncated in the chip. */
   title: string;
   remove: () => void;
+  /** The staged comment and its position, which the chip and its remove control name. */
+  mark?: FileMark;
+  number?: number;
 }
 
 /**
@@ -26,18 +34,25 @@ export interface ComposerItem {
  *
  * `includeQuotes` is false on the endpoints whose client path cannot transmit
  * an excerpt: showing a quote as staged there promises something the send
- * would silently drop.
+ * would silently drop. `includeMarks` is on only where the chat's model takes comments on parts of
+ * a file.
  */
 export default function useComposerItems(
   conversationId: string,
   includeQuotes = true,
+  includeMarks = false,
 ): ComposerItem[] {
   const [quotes, setQuotes] = useAtom(pendingQuotesByConvoId(conversationId));
+  const [marks, setMarks] = useAtom(pendingMarksByConvoId(conversationId));
   const [skills, setSkills] = useAtom(pendingManualSkillsByConvoId(conversationId));
 
   const removeQuoteAt = useCallback(
     (index: number) => setQuotes((prev) => prev.filter((_, i) => i !== index)),
     [setQuotes],
+  );
+  const removeMarkAt = useCallback(
+    (index: number) => setMarks((prev) => prev.filter((_, i) => i !== index)),
+    [setMarks],
   );
   const removeSkill = useCallback(
     (name: string) => setSkills((prev) => prev.filter((skill) => skill !== name)),
@@ -64,6 +79,19 @@ export default function useComposerItems(
       });
     }
 
+    for (let i = 0; includeMarks && i < marks.length; i++) {
+      const mark = marks[i];
+      items.push({
+        id: `mark:${i}`,
+        kind: 'mark',
+        label: mark.note ?? '',
+        title: mark.note ?? '',
+        mark,
+        number: i + 1,
+        remove: () => removeMarkAt(i),
+      });
+    }
+
     for (const name of skills) {
       items.push({
         id: `skill:${name}`,
@@ -75,5 +103,14 @@ export default function useComposerItems(
     }
 
     return items;
-  }, [quotes, skills, includeQuotes, removeQuoteAt, removeSkill]);
+  }, [
+    marks,
+    quotes,
+    skills,
+    includeMarks,
+    includeQuotes,
+    removeMarkAt,
+    removeQuoteAt,
+    removeSkill,
+  ]);
 }

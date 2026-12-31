@@ -10,3 +10,16 @@ services:
     image: redis:7
     ports: ['127.0.0.1:6379:6379']
     restart: unless-stopped
+  meilisearch:
+    # Chat search. MEILI_MASTER_KEY comes from shared/.env, see README "Chat search".
+    # In production mode it refuses to start without a key of 16 characters or more.
+    image: getmeili/meilisearch:v1.35.1
+    environment:
+      MEILI_ENV: production
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-}
+      MEILI_NO_ANALYTICS: 'true'
+      MEILI_MAX_INDEXING_MEMORY: 1Gb
+      MEILI_MAX_INDEXING_THREADS: '2'
+    ports: ['127.0.0.1:7700:7700']
+    volumes: ['./meili-data:/meili_data']
+    restart: unless-stopped

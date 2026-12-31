@@ -19,6 +19,7 @@ import {
 } from '@librechat/chat';
 import {
   pendingQuotesByConvoId,
+  pendingMarksByConvoId,
   getReasoningStateKey,
   pendingManualSkillsByConvoId,
   pendingReasoningOverrideFamily,
@@ -122,6 +123,9 @@ function RecoveryActions({
         }
         if ((turn.quotes?.length ?? 0) > 0) {
           reasoningStore.set(pendingQuotesByConvoId(forkedId), turn.quotes ?? []);
+        }
+        if ((turn.marks?.length ?? 0) > 0) {
+          reasoningStore.set(pendingMarksByConvoId(forkedId), turn.marks ?? []);
         }
         if ((turn.manualSkills?.length ?? 0) > 0) {
           reasoningStore.set(pendingManualSkillsByConvoId(forkedId), turn.manualSkills ?? []);

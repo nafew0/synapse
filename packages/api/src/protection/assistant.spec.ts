@@ -479,11 +479,12 @@ it('only marks requests admitted by the authenticated interactive router', () =>
     { ...request, ...asTurn({ triggered: true }, request) },
     { ...request, ...asTurn({ scheduled: true }, request) },
     { ...request, body: { text: 'Hello', files: ['file'] } },
+    { ...request, body: { text: 'Hello', marks: [{ kind: 'cells' }] } },
   ]) {
     admit(rejected);
     expect(isInteractiveAssistantRequest(rejected)).toBe(false);
   }
-  expect(json).toHaveBeenCalledTimes(4);
+  expect(json).toHaveBeenCalledTimes(5);
   expect(json).toHaveBeenLastCalledWith(
     expect.objectContaining({ code: 'assistant_output_unsupported' }),
   );

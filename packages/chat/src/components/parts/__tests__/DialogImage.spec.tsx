@@ -235,7 +235,7 @@ describe('DialogImage scroll lock, pan/zoom, details, and error fallback', () =>
     const dialog = screen.getByRole('dialog');
     const panel = dialog.querySelector('[data-side-panel]') as HTMLElement;
     const actionBar = toggle.closest('.top-4.z-20.flex') as HTMLElement;
-    const imgWrap = screen.getByRole('img', { name: 'Details chart' }).closest('.relative')
+    const imgWrap = screen.getByRole('img', { name: 'Details chart' }).closest('.touch-none')
       ?.parentElement as HTMLElement;
 
     expect(panel).toHaveClass(

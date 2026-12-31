@@ -1,7 +1,8 @@
 import React from 'react';
 import { getDefaultStore } from 'jotai';
 import { RecoilRoot, useRecoilValue } from 'recoil';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react';
 import { undockedArtifacts } from './state';
 import Artifacts from './Artifacts';
 import store from '~/store';
@@ -9,6 +10,7 @@ import store from '~/store';
 const mockUseArtifacts = jest.fn();
 let mockIsMobile = false;
 let mockPrefersReducedMotion = false;
+let mockIsSharedConvo = false;
 
 jest.mock('@librechat/chat/components', () => ({
   ...jest.requireActual('@librechat/chat/components'),
@@ -25,7 +27,7 @@ let mockCanUndock = true;
 
 jest.mock('~/Providers', () => ({
   useMutationState: () => ({ isMutating: false }),
-  useShareContext: () => ({ isSharedConvo: false }),
+  useShareContext: () => ({ isSharedConvo: mockIsSharedConvo }),
   useArtifactsContext: () => ({ canUndock: mockCanUndock }),
 }));
 
@@ -68,6 +70,11 @@ jest.mock('./ArtifactTabs', () => ({
   default: () => <div data-testid="artifact-content" />,
 }));
 
+jest.mock('./Marks', () => ({
+  __esModule: true,
+  default: () => <div data-testid="marks" />,
+}));
+
 jest.mock('./ArtifactVersion', () => ({
   __esModule: true,
   default: () => null,
@@ -82,6 +89,13 @@ jest.mock('./Mermaid/Export', () => ({
   __esModule: true,
   default: () => <div data-testid="mermaid-export" />,
 }));
+
+const render = (ui: React.ReactElement) =>
+  rtlRender(ui, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+    ),
+  });
 
 const ArtifactStateProbe = () => {
   const currentArtifactId = useRecoilValue(store.currentArtifactId);
@@ -100,6 +114,7 @@ describe('Artifacts panel accessibility', () => {
     mockIsMobile = false;
     mockPrefersReducedMotion = false;
     mockCanUndock = true;
+    mockIsSharedConvo = false;
     mockUseArtifacts.mockReturnValue({
       activeTab: 'code',
       setActiveTab: jest.fn(),
@@ -262,6 +277,37 @@ describe('Artifacts panel accessibility', () => {
 
     await screen.findByRole('region', { name: 'Page' });
     expect(screen.getByRole('button', { name: 'com_ui_refresh' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['offers comments on a file in the chat', false],
+    ['offers none in a shared conversation', true],
+  ])('%s', async (_, isSharedConvo) => {
+    mockIsSharedConvo = isSharedConvo;
+    mockUseArtifacts.mockReturnValue({
+      activeTab: 'preview',
+      setActiveTab: jest.fn(),
+      currentIndex: 0,
+      currentArtifact: {
+        id: 'file-artifact-1',
+        type: 'text/html',
+        title: 'Plan',
+        content: '<html></html>',
+        lastUpdateTime: 1,
+        download: { file_id: 'file-1' },
+      },
+      orderedArtifactIds: ['file-artifact-1'],
+      setCurrentArtifactId: jest.fn(),
+    });
+
+    render(
+      <RecoilRoot>
+        <Artifacts />
+      </RecoilRoot>,
+    );
+
+    await screen.findByRole('region', { name: 'Plan' });
+    expect(screen.queryAllByTestId('marks')).toHaveLength(isSharedConvo ? 0 : 1);
   });
 
   it('keeps the resizable layout ID distinct from the controlled Artifact region', async () => {

@@ -13,7 +13,7 @@ import {
   holdsArtifactContent,
   includeArtifactResult,
 } from 'librechat-data-provider';
-import type { ArtifactVersionRef } from 'librechat-data-provider';
+import type { ArtifactVersionRef, FileMark } from 'librechat-data-provider';
 import type { AnyKeys, QueryFilter, Model } from 'mongoose';
 import type { SchemaWithMeiliMethods } from '~/models/plugins/mongoMeili';
 import type * as t from '~/types';
@@ -263,6 +263,8 @@ const SENSITIVE_SHARED_FILE_FIELDS = new Set([
   'embedded',
   'usage',
   'metadata',
+  'versions',
+  'currentVersion',
 ]);
 
 /**
@@ -868,6 +870,12 @@ function anonymizeSharedModel(
   return anonymizeAssistantId(model);
 }
 
+const toSharedMark = ({ kind, label, note }: FileMark): t.SharedMark => ({
+  kind,
+  ...(label && { label }),
+  ...(note && { note }),
+});
+
 /**
  * Build the public, anonymized view of shared messages. An allowlist of
  * render-relevant fields keeps internal message fields (endpoint,
@@ -982,6 +990,7 @@ function anonymizeMessages(
       ...(message.alwaysAppliedSkills && { alwaysAppliedSkills: message.alwaysAppliedSkills }),
       ...(message.quotes && { quotes: message.quotes }),
       ...(message.reasoningOverride && { reasoningOverride: message.reasoningOverride }),
+      ...(message.marks && { marks: message.marks.map(toSharedMark) }),
       ...(files && { files }),
       ...(attachments && { attachments }),
     };

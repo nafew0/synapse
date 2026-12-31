@@ -4,7 +4,8 @@ import type { AddressInfo } from 'net';
 import type { FirecrawlConfig } from '~/tools/firecrawl/client';
 import type { ReadWebPagesOptions } from './batch';
 import type { WebReaderConfig } from './reader';
-import { readWebPages, PAGE_SEPARATOR } from './batch';
+import type { PagesRead } from './record';
+import { readWebPages, shareRoom, MAX_RESULT_CHARS, PAGE_SEPARATOR } from './batch';
 import { createMemoryStore } from './store';
 
 type Reply = { status: number; body: object; delayMs?: number };
@@ -250,5 +251,50 @@ describe('readWebPages', () => {
     ]);
     expect(firecrawlCalls).toBe(2);
     expect(keys.sort()).toEqual(['call:1', 'call:2']);
+  });
+
+  it('fits five long pages in one result and records what was shown of each page read', async () => {
+    const pages = ['a', 'b', 'c', 'd', 'e'].map((name) => `https://site.test/${name}`);
+    for (const url of pages.slice(0, 4)) {
+      routes.set(url, {
+        status: 200,
+        body: { code: 200, data: { title: 'Long', url, content: 'A long page. '.repeat(1500) } },
+      });
+    }
+    const recorded: PagesRead[] = [];
+    const text = await readWebPages(
+      options({
+        deps: { firecrawl: null, reader, store: createMemoryStore(), maxChars: 20000 },
+        record: (read) => recorded.push(read),
+      }),
+      pages,
+    );
+    expect(text.length).toBeLessThan(MAX_RESULT_CHARS + 1000);
+    expect(text.match(/\[Cut here so that 5 pages fit one result\.\]/g)).toHaveLength(4);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0].asked).toEqual(pages);
+    expect(recorded[0].pages.map(({ urls }) => urls[0])).toEqual(pages.slice(0, 4));
+    recorded[0].pages.forEach((page) => expect(text).toContain(page.text));
+  });
+
+  it('records the address a page led to as well as the one asked for', async () => {
+    routes.set('https://site.test/old', jinaPage('new'));
+    const recorded: PagesRead[] = [];
+    await readWebPages(options({ record: (read) => recorded.push(read) }), [
+      'https://site.test/old',
+    ]);
+    expect(recorded[0].pages[0].urls).toEqual(['https://site.test/old', 'https://site.test/new']);
+  });
+});
+
+describe('shareRoom', () => {
+  it('leaves texts that fit alone and shortens only the longest', () => {
+    const [short, long] = ['s'.repeat(100), 'l'.repeat(900)];
+    expect(shareRoom([short, long], 1000)).toEqual([short, long]);
+    const [kept, cut, alsoCut] = shareRoom([short, long, long], 1000);
+    expect(kept).toBe(short);
+    expect(cut.startsWith('l'.repeat(450))).toBe(true);
+    expect(cut.length).toBeLessThan(550);
+    expect(alsoCut).toBe(cut);
   });
 });

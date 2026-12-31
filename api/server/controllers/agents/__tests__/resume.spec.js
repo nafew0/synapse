@@ -490,6 +490,7 @@ describe('ResumeAgentController (POST /agents/chat/resume)', () => {
           checkpointNamespace,
           foregroundRunId,
           requestBody,
+          fileMarks: req.fileMarks,
         };
         return { client: makeClient(), userMCPAuthMap: { server1: { token: 't' } } };
       },
@@ -4192,6 +4193,18 @@ describe('ResumeAgentController (POST /agents/chat/resume)', () => {
       });
       await settled;
       await flush();
+    });
+
+    it('restores the checked marks of the paused message, never those of the request', async () => {
+      const marks = [{ kind: 'cells', file_id: 'plan', sheet: 'Plan', range: 'B2' }];
+      const job = makeToolApprovalJob();
+      job.metadata.userMessage.marks = marks;
+      mockGenerationJobManager.getJob.mockResolvedValue(job);
+      await post({ ...approveBody(), marks: [{ kind: 'cells', file_id: 'other' }] });
+      await settled;
+      await flush();
+
+      expect(capturedInit.fileMarks).toEqual(marks);
     });
 
     it('seeds the thread parent before reconstruction and maps the decision to the SDK', async () => {

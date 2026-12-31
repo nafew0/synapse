@@ -69,9 +69,18 @@ interface Found {
   credit: PhotoCredit;
 }
 
+/** Downloads tried for a photo and how many of them the web reader could not fetch. A photo that is too large or of the wrong type is not a failure. */
+interface DownloadTally {
+  tried: number;
+  failed: number;
+  /** A photo was chosen, but its full size could not be downloaded. */
+  lost?: boolean;
+}
+
 interface Outcome {
   line: string;
   saved?: IMongoFile;
+  tally?: DownloadTally;
 }
 
 /** Runs at most `most` jobs at once; the others wait their turn. */
@@ -96,6 +105,10 @@ const queued = (most: number) => {
     }
   };
 };
+
+/** Said when photos exist but cannot be fetched, so that the user is not told that none suited. */
+const OUTAGE =
+  'Photo downloads are failing on this server, which is not a poor match. Do not search again. Build the deck, and tell the user in one sentence that photos could not be downloaded just now and that they can ask for them again later.';
 
 /** Wikimedia asks for a second between downloads from one address, so all chats on this server share one queue. */
 const WIKIMEDIA_GAP_MS = 1000;
@@ -219,24 +232,32 @@ export function createFindPhotosTool({
   const sources = sourcesFor(settings);
   const inTurn = queued(DOWNLOADS_AT_ONCE);
 
-  const download = async (url: string, signal?: AbortSignal): Promise<Buffer | null> => {
+  const download = async (
+    url: string,
+    tally: DownloadTally,
+    signal?: AbortSignal,
+  ): Promise<Buffer | null> => {
     if (!reader) {
       return null;
     }
+    tally.tried += 1;
     const fetched = await (isWikimedia(url) ? fromWikimedia : inTurn)(() =>
       fetchImage(reader, url, { maxBytes: getImageMaxBytes(), signal }),
     );
     if (!fetched.ok) {
+      tally.failed += fetched.reason === 'unreachable' ? 1 : 0;
       logger.info(`[Photos] download outcome=${fetched.reason} detail=${fetched.detail}`);
+      return null;
     }
-    return fetched.ok ? fetched.buffer : null;
+    return fetched.buffer;
   };
 
   const show = async (
     candidate: PhotoCandidate,
+    tally: DownloadTally,
     signal?: AbortSignal,
   ): Promise<ShownPhoto | null> => {
-    const image = await download(candidate.previewUrl, signal);
+    const image = await download(candidate.previewUrl, tally, signal);
     if (!image) {
       return null;
     }
@@ -255,11 +276,14 @@ export function createFindPhotosTool({
     source: PhotoSource,
     wish: PhotoWish,
     used: Set<string>,
+    tally: DownloadTally,
     signal?: AbortSignal,
   ): Promise<Found | null> => {
     const candidates = await searchWidely(source, wish.search, used, signal);
     const shown = (
-      await Promise.all(candidates.map((candidate) => show(candidate, signal).catch(() => null)))
+      await Promise.all(
+        candidates.map((candidate) => show(candidate, tally, signal).catch(() => null)),
+      )
     ).filter((photo): photo is ShownPhoto => photo !== null);
     if (!settings.judge || shown.length === 0) {
       logger.info(`[Photos] source=${source.name} found=${candidates.length} shown=0`);
@@ -285,9 +309,12 @@ export function createFindPhotosTool({
     }
     used.add(chosen.id);
     const original =
-      (await download(chosen.imageUrl, signal)) ??
-      (await pause(RETRY_MS, undefined, { signal }).then(() => download(chosen.imageUrl, signal)));
+      (await download(chosen.imageUrl, tally, signal)) ??
+      (await pause(RETRY_MS, undefined, { signal }).then(() =>
+        download(chosen.imageUrl, tally, signal),
+      ));
     if (!original) {
+      tally.lost = true;
       return null;
     }
     return preparePhoto(original, {
@@ -311,8 +338,9 @@ export function createFindPhotosTool({
     signal?: AbortSignal,
   ): Promise<Outcome> => {
     const named = JSON.stringify(wish.subject);
+    const tally: DownloadTally = { tried: 0, failed: 0 };
     for (const source of sources(wish.real)) {
-      const found = await from(source, wish, used, signal).catch((error: Error) => {
+      const found = await from(source, wish, used, tally, signal).catch((error: Error) => {
         if (signal?.aborted) {
           throw error;
         }
@@ -331,10 +359,15 @@ export function createFindPhotosTool({
       });
       return {
         saved,
+        tally,
         line: `- ${named}: /mnt/data/${saved.filename}. It shows: ${found.credit.alt}`,
       };
     }
-    return { line: `- ${named}: no suitable photo. The slide keeps its drawing or plain layout.` };
+    const unreachable = tally.lost || (tally.tried > 0 && tally.failed === tally.tried);
+    const why = unreachable
+      ? 'photos were found, but could not be downloaded'
+      : 'no suitable photo';
+    return { tally, line: `- ${named}: ${why}. The slide keeps its drawing or plain layout.` };
   };
 
   return tool(
@@ -375,8 +408,14 @@ export function createFindPhotosTool({
       const note = savedFiles.length
         ? '\nFrom your next step, compose.js puts each photo on the slide whose "subject" in outline.json is the same, crops it and prints its credit. Write no credit or image block yourself.'
         : '';
+      const tried = outcomes.reduce((total, { tally }) => total + (tally?.tried ?? 0), 0);
+      const failed = outcomes.reduce((total, { tally }) => total + (tally?.failed ?? 0), 0);
+      const outage = tried > 0 && failed === tried;
+      if (outage) {
+        logger.error(`[Photos] all ${tried} downloads through the web reader failed`);
+      }
       return [
-        `Photos:\n${outcomes.map(({ line }) => line).join('\n')}${note}`,
+        `Photos:\n${outcomes.map(({ line }) => line).join('\n')}${note}${outage ? `\n${OUTAGE}` : ''}`,
         savedFiles.length ? { [SAVED_FILES_ARTIFACT_KEY]: savedFiles } : undefined,
       ];
     },
