@@ -14,8 +14,8 @@ describe('Office Assistant manifest model_parameters', () => {
   const params = extractLibreChatParams(manifest.master.model_parameters);
 
   it('leaves room for ten web pages in the prompt, below the 100K price jump', () => {
-    const { maxOutputTokens } = manifest.master.model_parameters;
-    const promptBudget = (Number(params.maxContextTokens) - Number(maxOutputTokens)) * 0.9;
+    const { maxTokens } = manifest.master.model_parameters;
+    const promptBudget = (Number(params.maxContextTokens) - Number(maxTokens)) * 0.9;
     expect(promptBudget).toBeGreaterThan(75000);
     expect(promptBudget).toBeLessThan(100000);
   });
@@ -25,10 +25,6 @@ describe('Office Assistant manifest model_parameters', () => {
   });
 
   it('keeps LibreChat-only keys out of the model request options', () => {
-    expect(params.modelOptions).toEqual({
-      thinking: true,
-      effort: 'medium',
-      maxOutputTokens: 64000,
-    });
+    expect(params.modelOptions).toEqual({ reasoning_effort: 'medium', maxTokens: 64000 });
   });
 });
