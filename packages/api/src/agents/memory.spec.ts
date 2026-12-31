@@ -1,4 +1,7 @@
 import { Types } from 'mongoose';
+import { logger } from '@librechat/data-schemas';
+import { Run, Providers, GraphEvents } from '@librechat/agents';
+import { AIMessage, HumanMessage, ToolMessage } from '@librechat/agents/langchain/messages';
 import {
   Tools,
   Permissions,
@@ -7,12 +10,10 @@ import {
   PermissionTypes,
   AgentCapabilities,
 } from 'librechat-data-provider';
-import { Run, Providers, GraphEvents } from '@librechat/agents';
-import { logger } from '@librechat/data-schemas';
-import type { UsageMetadata } from '~/stream/interfaces/IJobStore';
 import type { IUser, IRole } from '@librechat/data-schemas';
-import type { ServerRequest } from '~/types';
 import type { Response } from 'express';
+import type { UsageMetadata } from '~/stream/interfaces/IJobStore';
+import type { ServerRequest } from '~/types';
 import {
   processMemory,
   createMemoryProcessor,
@@ -33,7 +34,6 @@ import {
   selectMemoryWindow,
   memoryExampleTurns,
 } from './memory';
-import { AIMessage, HumanMessage, ToolMessage } from '@librechat/agents/langchain/messages';
 import { GenerationJobManager } from '~/stream/GenerationJobManager';
 
 jest.mock('~/stream/GenerationJobManager');
@@ -1384,5 +1384,94 @@ describe('memory example turns', () => {
     const sent = (processStream.mock.calls[0] as unknown as [{ messages: unknown[] }])[0].messages;
     expect(sent).toHaveLength(memoryExampleTurns().length + 1);
     expect(sent[sent.length - 1]).toBe(chat);
+  });
+});
+
+describe('processMemory example leaks', () => {
+  const work = 'The user is an Instructor at Sylhet Polytechnic Institute.';
+  const leaked =
+    'The user is an Assistant Librarian at the University of Chittagong library.\nThe user teaches physics at Khulna Zilla School.';
+
+  /** Runs memory with a model that makes the given `set_memory` call, and returns what was saved. */
+  async function save(input: string, args: { key: string; value: string; replace?: boolean }) {
+    const setMemory = jest.fn().mockResolvedValue({ ok: true });
+    await processMemory({
+      res: { headersSent: false } as Response,
+      userId: 'user-1',
+      setMemory,
+      deleteMemory: jest.fn(),
+      messages: [new HumanMessage(`# Current Chat:\n\n${input}`)],
+      memory: work,
+      messageId: 'msg-1',
+      conversationId: 'conv-1',
+      instructions: 'test',
+      valuesByKey: new Map([['work_info', work]]),
+    });
+    const [{ graphConfig }] = (Run.create as jest.Mock).mock.calls.slice(-1)[0];
+    const [setTool] = graphConfig.tools as ReturnType<typeof createMemoryTool>[];
+    const result = await setTool.invoke({
+      type: 'tool_call',
+      id: 'call-1',
+      name: 'set_memory',
+      args,
+    });
+    return { saved: setMemory.mock.calls.map(([call]) => call.value), result };
+  }
+
+  const khulna = 'Human: I now teach physics at Khulna Zilla School.';
+
+  it('adds the real fact and overwrites nothing when a replace carries an example', async () => {
+    const { saved } = await save(khulna, { key: 'work_info', value: leaked, replace: true });
+    expect(saved).toEqual([`${work} The user teaches physics at Khulna Zilla School.`]);
+  });
+
+  it('does not repeat saved facts the model restated around the example', async () => {
+    const { saved } = await save(khulna, {
+      key: 'work_info',
+      value: `${leaked} ${work}`,
+      replace: true,
+    });
+    expect(saved).toEqual([`${work} The user teaches physics at Khulna Zilla School.`]);
+  });
+
+  it('saves nothing and reports nothing when the value is only an example', async () => {
+    const value =
+      'The user works as an Assistant Librarian at the University of Chittagong library.';
+    const { saved, result } = await save(khulna, { key: 'work_info', value });
+    expect(saved).toEqual([]);
+    expect(result.artifact).toBeUndefined();
+  });
+
+  it('does not count the words of the assistant as the words of the user', async () => {
+    const value = 'The user is a librarian.';
+    const chat = 'Human: Where can I read?\nAI: Ask a librarian.\nHuman: Thanks';
+    expect((await save(chat, { key: 'work_info', value })).saved).toEqual([]);
+  });
+
+  it('saves the same fact for a user who says it', async () => {
+    const value = 'The user is an Assistant Librarian at the University of Chittagong.';
+    const { saved } = await save('Human: ami CU library te assistant librarian', {
+      key: 'work_info',
+      value,
+      replace: true,
+    });
+    expect(saved).toEqual([value]);
+  });
+
+  it('lets a rewrite keep an example-like fact that was already saved', async () => {
+    const tool = createMemoryTool({
+      userId: 'user-1',
+      setMemory: jest.fn().mockResolvedValue({ ok: true }),
+      valuesByKey: new Map([['work_info', 'The user is a Librarian at BUET.']]),
+      userWords: 'I was promoted to head of section.',
+    });
+    const value = 'The user is a Librarian and head of section at BUET.';
+    const result = await tool.invoke({
+      type: 'tool_call',
+      id: 'call-1',
+      name: 'set_memory',
+      args: { key: 'work_info', value, replace: true },
+    });
+    expect(result.artifact[Tools.memory].value).toBe(value);
   });
 });
