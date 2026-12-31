@@ -43,7 +43,7 @@ be checked before it is merged.
     post-build.sh      optional: runs after each build, e.g. migrations
   state/               deployed sha, previous release, failed-<sha> markers
   logs/deploy.log
-  compose.yml          MongoDB + Redis
+  compose.yml          MongoDB + Redis + Meilisearch
 ```
 
 ## One-time setup
@@ -166,6 +166,38 @@ whose CI fails is never deployed. Push a fix to move on.
   `SYNC_AGENTS=0` or `SYNC_AGENTS_ARGS` in `shared/deploy.env` change it.
 - The app uses prod RAG and the prod sandbox. See the plan's §4 before testing
   heavy Office runs.
+
+## Chat search
+
+Search needs the `meilisearch` service in [`compose.yml`](compose.yml) and settings in
+`shared/.env`. A deploy does neither: the VM runs its own copy of `compose.yml`.
+
+1. In `shared/.env`, replace any existing lines for these keys. Make the key with
+   `openssl rand -hex 24`.
+
+   ```
+   SEARCH=true
+   MEILI_HOST=http://127.0.0.1:7700
+   MEILI_MASTER_KEY=<key>
+   MEILI_NO_ANALYTICS=true
+   MEILI_SYNC_THRESHOLD=0
+   ```
+
+   `MEILI_SYNC_THRESHOLD=0` indexes chats missed while Meilisearch was down at the next
+   restart. By default up to 1,000 missed messages are left out.
+
+2. Start the service, then restart the app. Existing chats are indexed at startup.
+
+   ```bash
+   cd /opt/synapse-dev
+   cp current/deploy/dev/compose.yml compose.yml
+   docker compose --env-file shared/.env up -d meilisearch
+   curl -s http://127.0.0.1:7700/health
+   pm2 delete synapse-dev && pm2 start current/deploy/dev/ecosystem.config.js && pm2 save
+   ```
+
+Always pass `--env-file shared/.env` when starting `meilisearch`, or it has no key and will not
+start. To turn search off, set `SEARCH=false` and restart the app.
 
 ## Admin panel
 
