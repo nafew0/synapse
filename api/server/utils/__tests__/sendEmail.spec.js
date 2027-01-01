@@ -217,7 +217,7 @@ describe('sendEmail recipients and Reply-To', () => {
     await sendEmail({ ...baseParams, email: 'a@example.com, b@example.com' });
 
     const mailOptions = mockSendMail.mock.calls[0][0];
-    expect(mailOptions.to).toBe('a@example.com, b@example.com');
+    expect(mailOptions.to).toEqual(['a@example.com', 'b@example.com']);
     expect(mailOptions.envelope.to).toEqual(['a@example.com', 'b@example.com']);
   });
 
@@ -227,7 +227,7 @@ describe('sendEmail recipients and Reply-To', () => {
     await sendEmail(baseParams);
 
     const mailOptions = mockSendMail.mock.calls[0][0];
-    expect(mailOptions.to).toBe('"User" <user@example.com>');
+    expect(mailOptions.to).toEqual({ name: 'User', address: 'user@example.com' });
     expect(mailOptions.envelope.to).toBe('user@example.com');
   });
 

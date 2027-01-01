@@ -15,6 +15,7 @@ import {
 import { SpeechToTextSwitch, LanguageSTTDropdown } from '../SettingsTabs/Speech/STT';
 import EnableTwoFactorItem from '../SettingsTabs/Account/TwoFactorAuthentication';
 import NotificationPosition from '../SettingsTabs/General/NotificationPosition';
+import { TokenCredits, AutoRefill, AutoRefillResult } from './BillingControls';
 import ClockFormatSelector from '../SettingsTabs/General/ClockFormatSelector';
 import ImportConversations from '../SettingsTabs/Data/ImportConversations';
 import AnalyticsConsentToggle from '../SettingsTabs/Data/AnalyticsConsent';
@@ -25,6 +26,7 @@ import { toggleControl, ThemeSetting, LangSetting } from './controls';
 import BackupCodesItem from '../SettingsTabs/Account/BackupCodesItem';
 import UiScaleSelector from '../SettingsTabs/General/UiScaleSelector';
 import { sessionRailAutoOpen } from '~/components/Chat/Session/state';
+import HandsFreeSwitch from '../SettingsTabs/Speech/HandsFreeSwitch';
 import Integrations from '../SettingsTabs/Integrations/Integrations';
 import FontSizeSelector from '../SettingsTabs/Chat/FontSizeSelector';
 import ChatTitleInTab from '../SettingsTabs/General/ChatTitleInTab';
@@ -37,9 +39,9 @@ import StatefulWorkspaceDefault from './StatefulWorkspaceDefault';
 import { ManageFiles } from '../SettingsTabs/Data/ManageFiles';
 import ChangeEmail from '../SettingsTabs/Account/ChangeEmail';
 import { ClearChats } from '../SettingsTabs/Data/ClearChats';
-import { TokenCredits, AutoRefill } from './BillingControls';
 import AdminPanel from '../SettingsTabs/General/AdminPanel';
 import SharedLinks from '../SettingsTabs/Data/SharedLinks';
+import OwnSecrets from '~/components/Secrets/own/Settings';
 import { followResponseAtom } from '~/store/autoScroll';
 import Passkeys from '../SettingsTabs/Account/Passkeys';
 import ProviderKeys from '../SettingsTabs/ProviderKeys';
@@ -437,6 +439,14 @@ export const registry: SettingEntry[] = [
     labelKey: 'com_ui_settings_label_language_stt',
     Component: LanguageSTTDropdown,
   },
+  {
+    id: 'handsFreeConversation',
+    tab: SPEECH,
+    section: 'stt',
+    labelKey: 'com_nav_hands_free',
+    keywords: ['conversation mode', 'voice', 'microphone'],
+    Component: HandsFreeSwitch,
+  },
 
   // Speech · Text-to-speech
   {
@@ -498,6 +508,15 @@ export const registry: SettingEntry[] = [
     keywords: ['bridge', 'cli', 'code', 'environment', 'sandbox', 'vm', 'worker'],
     show: (ctx) => ctx.hasStatefulCodeSessions,
     Component: CodeEnvironments,
+  },
+  {
+    id: 'ownSecrets',
+    tab: DATA,
+    section: 'codeExecution',
+    labelKey: 'com_ui_own_secrets',
+    keywords: ['agent', 'credential', 'key', 'secret', 'token', 'variable'],
+    show: (ctx) => ctx.hasStatefulCodeSessions,
+    Component: OwnSecrets,
   },
   // Data controls · Your data
   {
@@ -695,6 +714,7 @@ export const registry: SettingEntry[] = [
     labelKey: 'com_ui_settings_label_auto_refill',
     show: (ctx) => ctx.balanceEnabled,
     Component: AutoRefill,
+    Result: AutoRefillResult,
   },
   // Account · Danger zone
   {

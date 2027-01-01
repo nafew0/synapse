@@ -19,6 +19,8 @@ const {
   isBdrenIssuer,
   logOpenIdRequestBody,
   findOpenIDUser,
+  openIdProfile,
+  openIdIdentity,
   getOpenIdEmail,
   getOpenIdEmailEvidence,
   confirmOpenIdEmailBinding,
@@ -29,6 +31,7 @@ const {
   getTokenCacheTtlMs,
   writeIdpRoleChange,
   applyOpenIDProfile,
+  openIdPolicyEmail,
   getAvatarSaveParams,
   isEmailDomainAllowed,
   getAvatarFileStrategy,
@@ -47,6 +50,7 @@ const {
   getLibreChatRolesForOpenIdSync,
   DEFAULT_OAUTH_TOKEN_TTL_SECONDS,
   deleteReplacedAvatar,
+  saveIdentityProviderAvatar,
 } = require('@librechat/api');
 const { getStrategyFunctions } = require('~/server/services/Files/strategies');
 const { resizeAvatar } = require('~/server/services/Files/images/avatar');
@@ -419,56 +423,6 @@ const resizeIdentityProviderAvatar = async (url, userId, config, accessToken, su
 };
 
 /**
- * Determines the full name of a user based on OpenID userinfo and environment configuration.
- *
- * @param {Object} userinfo - The user information object from OpenID Connect
- * @param {string} [userinfo.given_name] - The user's first name
- * @param {string} [userinfo.family_name] - The user's last name
- * @param {string} [userinfo.username] - The user's username
- * @param {string} [userinfo.email] - The user's email address
- * @returns {string} The determined full name of the user
- */
-function getFullName(userinfo) {
-  if (process.env.OPENID_NAME_CLAIM) {
-    return userinfo[process.env.OPENID_NAME_CLAIM];
-  }
-
-  if (userinfo.given_name && userinfo.family_name) {
-    return `${userinfo.given_name} ${userinfo.family_name}`;
-  }
-
-  if (userinfo.given_name) {
-    return userinfo.given_name;
-  }
-
-  if (userinfo.family_name) {
-    return userinfo.family_name;
-  }
-
-  return userinfo.username || userinfo.email;
-}
-
-/**
- * Converts an input into a string suitable for a username.
- * If the input is a string, it will be returned as is.
- * If the input is an array, elements will be joined with underscores.
- * In case of undefined or other falsy values, a default value will be returned.
- *
- * @param {string | string[] | undefined} input - The input value to be converted into a username.
- * @param {string} [defaultValue=''] - The default value to return if the input is falsy.
- * @returns {string} The processed input as a string suitable for a username.
- */
-function convertToUsername(input, defaultValue = '') {
-  if (typeof input === 'string') {
-    return input;
-  } else if (Array.isArray(input)) {
-    return input.join('_');
-  }
-
-  return defaultValue;
-}
-
-/**
  * Exchange the access token for a Graph-scoped token using the On-Behalf-Of (OBO) flow.
  *
  * The original access token has the app's own audience (api://<client-id>), which Microsoft Graph
@@ -838,9 +792,8 @@ async function processOpenIDAuth(tokenset, existingUsersOnly = false) {
     findUser,
     email,
     emailVerified,
-    openidId: claims.sub || userinfo.sub,
+    ...openIdIdentity(claims.sub || userinfo.sub, claims.oid || userinfo.oid),
     openidIssuer,
-    idOnTheSource: claims.oid || userinfo.oid,
     strategyName: 'openidStrategy',
   };
   const result = await findOpenIDUser(lookup);
@@ -859,14 +812,22 @@ async function processOpenIDAuth(tokenset, existingUsersOnly = false) {
 
   let appConfig = user ? await resolveAppConfigForUser(getAppConfig, user) : baseConfig;
 
-  if (!isEmailDomainAllowed(email, appConfig?.registration?.allowedDomains)) {
+  if (
+    !isEmailDomainAllowed(
+      openIdPolicyEmail(lookup, user, baseConfig, appConfig),
+      appConfig?.registration?.allowedDomains,
+    )
+  ) {
     logger.error(
       `[OpenID Strategy] Authentication blocked - email domain not allowed [Identifier: ${email}]`,
     );
     throw new Error('Email domain not allowed');
   }
 
-  const fullName = getFullName(userinfo);
+  const { name, username } = openIdProfile(userinfo, {
+    name: process.env.OPENID_NAME_CLAIM,
+    username: process.env.OPENID_USERNAME_CLAIM,
+  });
 
   const requiredRole = process.env.OPENID_REQUIRED_ROLE;
   let resolvedOverageGroups = null;
@@ -929,15 +890,6 @@ async function processOpenIDAuth(tokenset, existingUsersOnly = false) {
     }
   }
 
-  let username = '';
-  if (process.env.OPENID_USERNAME_CLAIM) {
-    username = userinfo[process.env.OPENID_USERNAME_CLAIM];
-  } else {
-    username = convertToUsername(
-      userinfo.preferred_username || userinfo.username || userinfo.email,
-    );
-  }
-
   if (existingUsersOnly && !user) {
     throw new Error('User does not exist');
   }
@@ -946,10 +898,10 @@ async function processOpenIDAuth(tokenset, existingUsersOnly = false) {
     openidId: lookup.openidId,
     openidIssuer,
     username,
-    name: fullName,
+    name,
     email,
     emailVerified,
-    idOnTheSource: userinfo.oid,
+    idOnTheSource: lookup.idOnTheSource,
   };
 
   const claimsContext = { username, tokenset, claims, userinfo, resolvedOverageGroups };
@@ -1014,7 +966,12 @@ async function processOpenIDAuth(tokenset, existingUsersOnly = false) {
    */
   if (user.role !== roleBeforeClaims) {
     appConfig = await resolveAppConfigForUser(getAppConfig, user);
-    if (!isEmailDomainAllowed(email, appConfig?.registration?.allowedDomains)) {
+    if (
+      !isEmailDomainAllowed(
+        openIdPolicyEmail(lookup, user, baseConfig, appConfig),
+        appConfig?.registration?.allowedDomains,
+      )
+    ) {
       logger.error(
         `[OpenID Strategy] Authentication blocked after a role change - email domain not allowed [Identifier: ${email}]`,
       );
@@ -1050,16 +1007,19 @@ async function processOpenIDAuth(tokenset, existingUsersOnly = false) {
     if (imageBuffer) {
       const fileStrategy = getAvatarFileStrategy(appConfig, process.env.CDN_PROVIDER);
       const { saveBuffer } = getStrategyFunctions(fileStrategy);
-      const imagePath = await saveBuffer(
-        getAvatarSaveParams(fileStrategy, {
+      await saveIdentityProviderAvatar({
+        saveBuffer,
+        params: getAvatarSaveParams(fileStrategy, {
           fileName,
           userId,
           buffer: imageBuffer,
           tenantId: user.tenantId,
         }),
-      );
-      user.avatar = imagePath ?? '';
-      nextAvatar = imagePath;
+        save: (imagePath) => {
+          user.avatar = imagePath;
+          nextAvatar = imagePath;
+        },
+      });
     }
   }
 

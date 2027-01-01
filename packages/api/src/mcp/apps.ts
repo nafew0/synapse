@@ -9,7 +9,7 @@ import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import type { PluginAuthMethods, TokenMethods, IUser } from '@librechat/data-schemas';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { TMCPAppOperationLimits } from 'librechat-data-provider';
-import type { UpstreamTokenProvider } from './oauth/obo';
+import type { OboTokenResolver, OboTrustChecker, UpstreamTokenProvider } from './oauth/obo';
 import type { FlowStateManager } from '~/flow/manager';
 import type { TurnUsage } from '~/insights/record';
 import type { MCPOAuthTokens } from './oauth';
@@ -66,7 +66,11 @@ export interface MCPAppOperationContext extends MCPAppValidationContext {
 }
 
 /** What an operation takes whose server LibreChat has resolved itself, with no binding from outside. */
-export type MCPDirectContext = Omit<MCPAppOperationContext, 'serverBinding'>;
+export interface MCPDirectContext extends Omit<MCPAppOperationContext, 'serverBinding'> {
+  /** Exchanges the sign-in for a token of the server. Without it such servers are not available. */
+  oboTokenResolver?: OboTokenResolver;
+  oboTrustChecker?: OboTrustChecker;
+}
 
 /** Whose server it is and which one, without what a connection takes. */
 export type MCPDirectTarget = Pick<
@@ -127,6 +131,9 @@ export function isToolHiddenFromModel(tool: ToolWithMeta): boolean {
   return Array.isArray(visibility) && !visibility.includes('model');
 }
 
+/** Sees the names of all tools of the server right before a call, and throws to stop it. */
+export type ConfirmAppTool = (catalog: readonly string[]) => Promise<void>;
+
 /** Declared here rather than importing MCPManager to avoid a circular import. */
 export interface MCPAppsProxyManager {
   validateAppBinding(args: MCPAppValidationContext): Promise<{ valid: true }>;
@@ -137,6 +144,7 @@ export interface MCPAppsProxyManager {
     args: MCPAppOperationContext & {
       toolName: string;
       toolArguments: Record<string, unknown>;
+      confirmTool?: ConfirmAppTool;
     },
   ): Promise<unknown>;
 }
@@ -413,6 +421,7 @@ export async function callAppTool(
   ctx: MCPAppRequestContext,
   toolName: unknown,
   toolArguments: unknown,
+  confirmTool?: ConfirmAppTool,
 ): Promise<unknown> {
   if (!ctx.serverName || typeof toolName !== 'string' || toolName.length === 0) {
     throw new McpError(ErrorCode.InvalidRequest, 'serverName and toolName are required');
@@ -428,5 +437,6 @@ export async function callAppTool(
     ...ctx,
     toolName,
     toolArguments: (toolArguments as Record<string, unknown>) || {},
+    confirmTool,
   });
 }

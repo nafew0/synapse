@@ -98,6 +98,14 @@ export const issueReportSchema = z
 export type TIssueReportError = z.infer<typeof issueReportErrorSchema>;
 export type TIssueReportRequest = z.infer<typeof issueReportSchema>;
 
+/** Host-authored markers distinguish delivery from tool execution in stored tool output. */
+export const ImageDelivery = {
+  failed: 'Error: [image_save_failed] tool call failed: ',
+  partial: 'Error: [image_save_partial] tool call failed: ',
+  pending:
+    'The tool ran. Image delivery is unconfirmed at dispatch. Check the live poll result. Do not retry the tool automatically.',
+} as const;
+
 const TOOL_CALL_ERROR_PREFIX = /^Error:\s*(?:\[[^\]]*\]\s*)*tool call failed:\s*/i;
 
 export function hasToolCallErrorPrefix(text: string): boolean {

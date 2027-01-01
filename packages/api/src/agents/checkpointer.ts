@@ -1,4 +1,5 @@
 import { INTERRUPT } from '@langchain/langgraph-checkpoint';
+import { isBaseMessage } from '@librechat/agents/langchain/messages';
 import {
   logger,
   setupCheckpointIndexes,
@@ -9,6 +10,7 @@ import {
   isCheckpointDatabaseAvailable,
 } from '@librechat/data-schemas';
 import type {
+  BaseCheckpointSaver,
   Checkpoint,
   CheckpointListOptions,
   CheckpointMetadata,
@@ -224,7 +226,7 @@ function hasResumableWrite(writes: PendingWrite[]): boolean {
  * This saver skips it.
  *
  * **How it tells them apart** (verified empirically with throwaway runnable probes against
- * `@langchain/langgraph@1.4`, not source-reading): under `durability: 'exit'` LangGraph
+ * `@langchain/langgraph` 1.4 and 1.7, not source-reading): under `durability: 'exit'` LangGraph
  * calls `putWrites` for a checkpoint BEFORE the `put` that creates it, with `config.checkpoint_id`
  * equal to that `put`'s `checkpoint.id`. An interrupt records an `INTERRUPT` ("__interrupt__")
  * write; a delta-channel graph records its delta writes on a real (non-`__`-prefixed) channel.
@@ -593,6 +595,25 @@ export type AgentCheckpointGeneration = CheckpointGeneration;
 /** Approval-window milliseconds from the resolved config; drives pending-action expiry. */
 export function getApprovalTtlMs(cfg: TCheckpointerConfig | undefined): number {
   return resolveCheckpointerConfig(cfg).ttlSeconds * 1000;
+}
+
+/** The messages of a run as its newest checkpoint has them, with those from before a pause. */
+export async function readCheckpointMessages(
+  saver: Pick<BaseCheckpointSaver, 'getTuple'>,
+  threadId: string,
+  checkpointNamespace = '',
+): Promise<BaseMessage[]> {
+  const tuple = await saver.getTuple({
+    configurable: {
+      thread_id: threadId,
+      checkpoint_ns: '',
+      ...(checkpointNamespace !== '' && {
+        [LIBRECHAT_CHECKPOINT_NAMESPACE_KEY]: checkpointNamespace,
+      }),
+    },
+  });
+  const messages = tuple?.checkpoint.channel_values.messages;
+  return Array.isArray(messages) ? messages.filter(isBaseMessage) : [];
 }
 
 /**

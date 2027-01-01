@@ -1,10 +1,12 @@
 import type { TransactionService } from '~/schema/transaction';
 
 export interface TransactionData {
+  /** Given by a writer that may repeat the insert. The same row is recorded once. */
+  _id?: string;
   user: string;
   tenantId?: string;
-  conversationId: string;
-  tokenType: string;
+  conversationId?: string;
+  tokenType: 'prompt' | 'completion' | 'credits';
   model?: string;
   modelKey?: string;
   providerKey?: string;
@@ -30,4 +32,6 @@ export interface TransactionData {
   /** USD the provider reported for the call; see `costSource`. */
   costUsd?: number;
   costSource?: 'provider';
+  /** The API key whose run spent the tokens. */
+  keyId?: string;
 }

@@ -300,6 +300,107 @@ describe('code environment HTTP handlers', () => {
     expect(listAccessibleConfigurations).not.toHaveBeenCalled();
   });
 
+  describe('the address for approval in the browser', () => {
+    const plane = {
+      id: 'personal-computers',
+      name: 'Personal computers',
+      type: 'attached',
+      baseURL: 'https://code.example.com/v1',
+      owner: 'deployment',
+      pairing: { allowPrincipalWorkers: true, tokenEnv: 'CODE_BRIDGE_ADMIN_TOKEN' },
+    };
+    const browserSetup = { enabled: true, instance: 'https://chat.example.com' };
+    const policy = (principalWorkers: object, environments: object[] = [plane]) =>
+      ({
+        endpoints: {
+          [EModelEndpoint.agents]: { statefulCodeSessions: { environments, principalWorkers } },
+        },
+      }) as unknown as AppConfig;
+    const on = policy({ enabled: true, browserSetup });
+    const unset = policy({ enabled: true });
+    const off = policy({ enabled: true, browserSetup: { enabled: false } });
+    const ready = async () =>
+      Response.json({ browserEnrollmentVersion: 1, serverId: 'https://code.example.com' });
+
+    async function list(
+      base: AppConfig,
+      effective: AppConfig,
+      options: Partial<Parameters<typeof createCodeEnvironmentHttpHandlers>[0]> = {},
+    ) {
+      const handlers = createCodeEnvironmentHttpHandlers({
+        getAppConfig: jest.fn(async ({ baseOnly }) => (baseOnly ? base : effective)),
+        registry: {
+          register: jest.fn(),
+          listAccessible: jest.fn().mockResolvedValue([]),
+          remove: jest.fn(),
+        },
+        principalAuthEnabled: () => true,
+        publicURL: 'https://public.example.com/chat/',
+        readSecret: () => 'administrator-secret',
+        fetchImpl: ready,
+        ...options,
+      });
+      const read = async () => {
+        const res = response();
+        await handlers.list(
+          { user: { id: '68b2f0c498f24c1e78fa0001', role: 'USER' } } as never,
+          res as never,
+        );
+        expect(res.statusCode).toBe(200);
+        return (res.body as { setupInstance?: string }).setupInstance;
+      };
+      return { read, instance: await read() };
+    }
+
+    test.each<[string, AppConfig, AppConfig, string | undefined]>([
+      ['is given when it is on', on, on, 'https://chat.example.com'],
+      ['is the public address by default', unset, unset, 'https://public.example.com/chat'],
+      ['is left out when it is off', off, off, undefined],
+      ['is left out when only this user has it off', unset, off, undefined],
+      ['cannot be switched on for one user', off, on, undefined],
+      [
+        'is left out when it is off for this user',
+        on,
+        policy({ enabled: true, browserSetup: { ...browserSetup, enabled: false } }),
+        undefined,
+      ],
+      ['is left out when this user has nowhere to connect', on, policy({}, []), undefined],
+      [
+        'is left out when connecting is off',
+        policy({ enabled: false, browserSetup }),
+        on,
+        undefined,
+      ],
+    ])('%s', async (_name, base, effective, expected) => {
+      expect((await list(base, effective)).instance).toBe(expected);
+    });
+
+    test.each([undefined, '', 'http://chat.example.com', 'https://user:pass@chat.example.com'])(
+      'is left out when the public address is %j',
+      async (publicURL) => {
+        expect((await list(unset, unset, { publicURL })).instance).toBeUndefined();
+        expect((await list(on, on, { publicURL })).instance).toBe('https://chat.example.com');
+      },
+    );
+
+    test('is left out while Code API cannot finish a setup, and is asked for once', async () => {
+      const old = jest.fn(async () => Response.json({}, { status: 404 }));
+      const { read, instance } = await list(unset, unset, { fetchImpl: old });
+      expect([instance, await read()]).toEqual([undefined, undefined]);
+      expect(old).toHaveBeenCalledTimes(1);
+      const current = jest.fn(ready);
+      const offered = await list(unset, unset, { fetchImpl: current });
+      expect(await offered.read()).toBe('https://public.example.com/chat');
+      expect(current).toHaveBeenCalledTimes(1);
+      expect((await list(on, on, { readSecret: () => undefined })).instance).toBeUndefined();
+    });
+
+    test('does not wait for a Code API that hangs', async () => {
+      const { instance } = await list(unset, unset, { fetchImpl: () => new Promise(() => {}) });
+      expect(instance).toBeUndefined();
+    });
+  });
+
   test('lists only principal control planes present in the caller effective policy', async () => {
     const getAppConfig = jest.fn().mockResolvedValue({
       endpoints: { [EModelEndpoint.agents]: { statefulCodeSessions: { environments: [] } } },

@@ -1,55 +1,49 @@
-import React, { useEffect } from 'react';
-import '@testing-library/jest-dom/extend-expect';
 import { RecoilRoot, useRecoilValue } from 'recoil';
-import { render, fireEvent, screen } from 'test/layout-test-utils';
-import type { MutableSnapshot } from 'recoil';
+import userEvent from '@testing-library/user-event';
 import LanguageSTTDropdown from '../LanguageSTTDropdown';
+import { render, screen } from 'test/layout-test-utils';
 import store from '~/store';
 
-function LanguageObserver({ onChange }: { onChange: (value: string) => void }) {
-  const languageSTT = useRecoilValue(store.languageSTT);
-  useEffect(() => onChange(languageSTT), [languageSTT, onChange]);
-  return null;
-}
+jest.mock('~/hooks', () => ({
+  useLocalize: () => (key: string) => key,
+}));
 
-const renderDropdown = (languageSTT: string, onChange: (value: string) => void) =>
+const Stored = () => <output>{JSON.stringify(useRecoilValue(store.languageSTT))}</output>;
+
+const renderField = () =>
   render(
-    <RecoilRoot
-      initializeState={({ set }: MutableSnapshot) => {
-        set(store.speechToText, true);
-        set(store.languageSTT, languageSTT);
-      }}
-    >
+    <RecoilRoot>
       <LanguageSTTDropdown />
-      <LanguageObserver onChange={onChange} />
+      <Stored />
     </RecoilRoot>,
   );
-
-const choose = (label: string) => {
-  fireEvent.click(screen.getByTestId('LanguageSTTDropdown'));
-  fireEvent.click(screen.getByRole('option', { name: label }));
-};
 
 describe('LanguageSTTDropdown', () => {
   beforeEach(() => localStorage.clear());
 
-  it('shows auto detect when no language is saved', () => {
-    renderDropdown('', jest.fn());
-    expect(screen.getByTestId('LanguageSTTDropdown')).toHaveTextContent('Auto detect');
+  it('shows that no language is chosen, and leaves the stored value empty', () => {
+    renderField();
+    expect(screen.getByTestId('LanguageSTTDropdown')).toHaveTextContent('com_nav_language_auto');
+    expect(screen.getByRole('status')).toHaveTextContent('""');
   });
 
-  it('saves a chosen language as its locale code', () => {
-    const onChange = jest.fn();
-    renderDropdown('', onChange);
-    choose('Turkish');
-    expect(onChange).toHaveBeenLastCalledWith('tr');
+  it('saves a chosen language as its locale code', async () => {
+    renderField();
+    await userEvent.click(screen.getByTestId('LanguageSTTDropdown'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Turkish' }));
+    expect(screen.getByRole('status')).toHaveTextContent('"tr"');
   });
 
-  it('clears the saved language when auto detect is chosen', () => {
-    const onChange = jest.fn();
-    renderDropdown('en-US', onChange);
-    expect(screen.getByTestId('LanguageSTTDropdown')).toHaveTextContent('English (US)');
-    choose('Auto detect');
-    expect(onChange).toHaveBeenLastCalledWith('');
+  it('stores an empty value again when a chosen language is taken back', async () => {
+    renderField();
+    await userEvent.click(screen.getByTestId('LanguageSTTDropdown'));
+    await userEvent.click(await screen.findByRole('option', { name: 'German' }));
+    expect(screen.getByTestId('LanguageSTTDropdown')).toHaveTextContent('German');
+    expect(screen.getByRole('status')).toHaveTextContent('"de-DE"');
+
+    await userEvent.click(screen.getByTestId('LanguageSTTDropdown'));
+    await userEvent.click(await screen.findByRole('option', { name: 'com_nav_language_auto' }));
+    expect(screen.getByRole('status')).toHaveTextContent('""');
+    expect(localStorage.getItem('languageSTT')).toBe('""');
   });
 });

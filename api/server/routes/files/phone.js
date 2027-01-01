@@ -1,6 +1,6 @@
 const express = require('express');
 const multer = require('multer');
-const rateLimit = require('express-rate-limit');
+const { rateLimit } = require('express-rate-limit');
 const mongoose = require('mongoose');
 const { runAsSystem } = require('@librechat/data-schemas');
 const { mergeFileConfig } = require('librechat-data-provider');

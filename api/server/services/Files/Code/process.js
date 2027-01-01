@@ -49,6 +49,7 @@ const {
   cachePreparedCodeOutputBuffer,
   normalizeArtifactDeliveryFailure,
   processCodeOutput: processCodeOutputWithDeps,
+  createOwnedFileWriter,
   resolveDownloadPath,
 } = require('@librechat/api');
 const {
@@ -63,7 +64,14 @@ const {
   getEndpointFileConfig,
 } = require('librechat-data-provider');
 const { filterFilesByAgentAccess } = require('~/server/services/Files/permissions');
-const { getFiles, updateFile, claimCodeFile, commitCodeFile } = require('~/models');
+const {
+  getFiles,
+  updateFile,
+  deleteFile,
+  claimCodeFile,
+  commitCodeFile,
+  isAgentTriggerPrincipalActive,
+} = require('~/models');
 const { getStrategyFunctions } = require('~/server/services/Files/strategies');
 const { getFileStorage } = require('~/server/services/Files/operations');
 const { convertImage } = require('~/server/services/Files/images/convert');
@@ -467,6 +475,13 @@ const runPreviewFinalize = ({ finalize, fileId, previewRevision, onResolved }) =
     });
 };
 
+/** The code runner's direct call is no run, so account deletion does not wait for it. */
+const claimOwnedCodeFile = createOwnedFileWriter({
+  createFile: claimCodeFile,
+  isOwnerActive: isAgentTriggerPrincipalActive,
+  removeRecord: deleteFile,
+});
+
 const processCodeOutput = (params) =>
   processCodeOutputWithDeps(params, {
     getCodeOutputFileSettings,
@@ -475,7 +490,7 @@ const processCodeOutput = (params) =>
     convertImage,
     getStrategyFunctions,
     determineFileType,
-    claimCodeFile,
+    claimCodeFile: claimOwnedCodeFile,
     commitCodeFile,
     fileStorage: getFileStorage(),
     finalizePreview,

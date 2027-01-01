@@ -48,6 +48,9 @@ import { resolveConversationCodeEnvironmentMove } from './decision';
 import { resolveCodeWorkerEnrollmentLimit } from './enrollment';
 import { CodeWorkspaceSelectionError } from './capabilities';
 import { getAppConfigOptionsFromUser } from '~/app/service';
+import { createSetupReadiness } from './setup/readiness';
+import { createSetupBridge } from './setup/bridge';
+import { resolveSetupOffer } from './setup/policy';
 import { revokePairedWorker } from './revocation';
 
 type Registry = {
@@ -133,6 +136,8 @@ export interface CodeEnvironmentHttpDeps {
   principalIsActive?: (userId: string) => Promise<boolean>;
   maxPrincipalEnvironments?: number;
   fetchImpl?: CodeBridgeFetch;
+  /** The deployment's own public address, used when librechat.yaml names none. */
+  publicURL?: string;
 }
 
 function actor(req: ServerRequest): CodeEnvironmentPrincipalContext | null {
@@ -296,6 +301,10 @@ export function createCodeEnvironmentHttpHandlers(deps: CodeEnvironmentHttpDeps)
   const principalAuthReady = deps.principalAuthReady ?? assertCodeApiJwtSigningReady;
   const principalIsActive = deps.principalIsActive ?? (async () => true);
   const workerStatus = createCodeBridgeStatusPoller({ fetchImpl: deps.fetchImpl });
+  const setupReady = createSetupReadiness({
+    bridge: createSetupBridge(deps.fetchImpl),
+    readSecret,
+  });
 
   async function loadWorkerPolicy(
     req: ServerRequest,
@@ -563,6 +572,18 @@ export function createCodeEnvironmentHttpHandlers(deps: CodeEnvironmentHttpDeps)
     const configurationById = new Map(
       details.configurations.map((configuration) => [configuration.id, configuration]),
     );
+    const mayConnect =
+      principalAuthEnabled() &&
+      resolveCodeWorkerEnrollmentLimit(
+        deploymentConfig.endpoints?.agents?.statefulCodeSessions?.principalWorkers,
+        appConfig.endpoints?.agents?.statefulCodeSessions?.principalWorkers,
+        deps.maxPrincipalEnvironments,
+      ) > 0;
+    const offer = mayConnect
+      ? resolveSetupOffer(deploymentConfig, appConfig, deps.publicURL)
+      : undefined;
+    /** People keep the pairing code alone while Code API cannot finish a setup in the browser. */
+    const offered = offer != null && (await setupReady(offer));
     return res.status(200).json({
       environments: details.summaries.map((environment) => {
         const configuration = configurationById.get(environment.id);
@@ -576,15 +597,8 @@ export function createCodeEnvironmentHttpHandlers(deps: CodeEnvironmentHttpDeps)
           settings: configuration?.settings,
         };
       }),
-      controlPlanes:
-        principalAuthEnabled() &&
-        resolveCodeWorkerEnrollmentLimit(
-          deploymentConfig.endpoints?.agents?.statefulCodeSessions?.principalWorkers,
-          appConfig.endpoints?.agents?.statefulCodeSessions?.principalWorkers,
-          deps.maxPrincipalEnvironments,
-        ) > 0
-          ? principalControlPlanes(appConfig)
-          : [],
+      controlPlanes: mayConnect ? principalControlPlanes(appConfig) : [],
+      ...(offered && { setupInstance: offer.config.instance }),
     });
   }
 

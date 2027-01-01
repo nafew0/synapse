@@ -24,8 +24,12 @@ const CAPABILITY_PATTERN =
  */
 const CLASSIFIED = {
   // -- Gates: capability AND grant --------------------------------------------
-  /** 11 gates (2 of them photo search) + 2 map entries + 2 warning-list entries. */
-  'api/server/services/ToolService.js': 15,
+  /** 10 gates (2 of them photo search, 2 institution format) + 2 map entries + 2 warning-list
+   *  entries. */
+  'api/server/services/ToolService.js': 14,
+  /** The code route of a tool batch, paired with `PermissionTypes.RUN_CODE` via
+   *  `checkToolRolePermission`. */
+  'packages/api/src/agents/files/route.ts': 1,
   /** `codeEnvAvailable` and `fileSearchAvailable` for web chat, the OpenAI-compatible
    *  and the Responses routes, both paired after the startup batch from the one
    *  grant read that batch joins. */
@@ -62,6 +66,8 @@ const CLASSIFIED = {
   /** Config normalization only: strips stale `tool_options` when the capability
    *  is off. Execution is gated by the loaders, so this needs no grant. */
   'packages/api/src/agents/creates.ts': 1,
+  /** The admin's setup command: a name it writes to `capabilities` in librechat.yaml. */
+  'packages/api/src/code/operator/plan.ts': 1,
 };
 
 /** @returns {string[]} repo-relative files under `dir`, excluding tests. */

@@ -3,6 +3,7 @@ import { ContentTypes } from 'librechat-data-provider';
 import type { RequestHandler } from 'express';
 import type { Response, ResponseAccounting, OutputItem, FunctionCallItem } from './types';
 import type { StoredResponseMessage, StoredResponseOutputLayout } from './persistence';
+import type { FindKeyAnswer } from '~/apiKeys/chats';
 import {
   createResponseContext,
   buildAggregatedResponse,
@@ -13,6 +14,9 @@ import { createResponseAccountingCollector } from './accounting';
 import { getSafeErrorMetadata } from '~/utils/errors';
 import { restoreTextCitations } from './annotations';
 import { selectStoredResponse } from './persistence';
+import { restoreReportedSettings } from './settings';
+import { getLimitedKeyId } from '~/apiKeys/chats';
+import { isSkillPrimeCall } from '../skills';
 
 const count = z.number().int().nonnegative().safe();
 const totals = z.object({ input_tokens: count, output_tokens: count, total_tokens: count });
@@ -75,6 +79,7 @@ function readTools(json?: string) {
 }
 const receiptSchema = z.object({
   toolsJson: z.string().optional().catch(undefined),
+  settings: z.unknown().optional(),
   status: z
     .enum(['queued', 'in_progress', 'completed', 'failed', 'incomplete', 'cancelled'])
     .optional(),
@@ -115,6 +120,7 @@ const receiptSchema = z.object({
         privateReasoning: z.boolean().optional(),
         encryptedContent: z.string().max(1024000).optional(),
         callId: z.string().optional(),
+        forwarded: z.literal(true).optional().catch(undefined),
         textParts: count.optional(),
         citations: z.unknown().optional(),
         status: z.literal('incomplete').optional().catch(undefined),
@@ -144,6 +150,10 @@ const toolPart = z.object({
     id: z.string().min(1),
     name: z.unknown(),
     args: z.unknown().optional(),
+    dispatched: z
+      .object({ name: z.string(), args: z.union([z.string(), z.record(z.string(), z.unknown())]) })
+      .optional()
+      .catch(undefined),
     output: z.unknown().optional(),
     clientToolCall: z.unknown().optional(),
   }),
@@ -166,6 +176,8 @@ function isBackgroundMessage(message: SavedMessage): boolean {
   return backgroundReceiptSchema.safeParse(message.metadata?.responseReceipt).success;
 }
 export interface StoredForegroundResponseDependencies {
+  /** Read for a key that reaches only its own chats. */
+  findKeyAnswer?: FindKeyAnswer;
   getMessage: (query: { user: string; messageId: string }) => Promise<SavedMessage | null>;
   getConvo: (userId: string, conversationId: string) => Promise<SavedConversation | null>;
   getMessages: (query: { user: string; conversationId: string }) => Promise<SavedMessage[] | null>;
@@ -173,7 +185,12 @@ export interface StoredForegroundResponseDependencies {
 }
 
 /** Project canonical message content rather than retaining an unredacted duplicate response body. */
-function output(message: SavedMessage, pending: ReadonlySet<string>): OutputItem[] {
+function output(
+  message: SavedMessage,
+  pending: ReadonlySet<string>,
+  layout: readonly Pick<StoredResponseOutputLayout, 'callId' | 'forwarded'>[] = [],
+): OutputItem[] {
+  const forwarded = new Set(layout.flatMap((entry) => (entry.forwarded ? [entry.callId] : [])));
   const items: OutputItem[] = [];
   for (const [index, part] of (message.content ?? []).entries()) {
     const text = textPart.safeParse(part);
@@ -190,14 +207,18 @@ function output(message: SavedMessage, pending: ReadonlySet<string>): OutputItem
     const parsed = toolPart.safeParse(part);
     if (!parsed.success) continue;
     const call = parsed.data.tool_call;
-    if (typeof call.name !== 'string') continue;
+    if (typeof call.name !== 'string' || isSkillPrimeCall(call.id)) continue;
     if (call.output == null && !pending.has(call.id)) continue;
+    const shown = (forwarded.has(call.id) && call.dispatched) || {
+      name: call.name,
+      args: call.args,
+    };
     items.push({
       type: 'function_call',
       id: `fc_${message.messageId}_${index}`,
       call_id: call.id,
-      name: call.name,
-      arguments: typeof call.args === 'string' ? call.args : JSON.stringify(call.args ?? {}),
+      name: shown.name,
+      arguments: typeof shown.args === 'string' ? shown.args : JSON.stringify(shown.args ?? {}),
       status: 'completed',
     });
     if (call.output == null) continue;
@@ -335,7 +356,7 @@ export function createStoredForegroundResponseReader(
   deps: StoredForegroundResponseDependencies,
 ): RequestHandler {
   return async (req, res) => {
-    const responseId = req.params.id;
+    const { id } = req.params;
     const userId =
       req.user && 'id' in req.user && typeof req.user.id === 'string' ? req.user.id : undefined;
     const missing = () =>
@@ -346,11 +367,16 @@ export function createStoredForegroundResponseReader(
         'not_found',
         'response_not_found',
       );
-    if (!responseId || !userId) return missing();
+    if (!id || !userId) return missing();
     try {
-      const selected = responseId.startsWith('resp_')
-        ? await deps.getMessage({ user: userId, messageId: responseId })
-        : undefined;
+      const keyId = getLimitedKeyId(req);
+      const received = keyId && (await deps.findKeyAnswer?.({ user: userId, keyId, id }));
+      if (keyId && !received) return missing();
+      const responseId = received ? received.messageId : id;
+      const selected =
+        received || responseId.startsWith('resp_')
+          ? await deps.getMessage({ user: userId, messageId: responseId })
+          : undefined;
       if (
         selected &&
         (selected.isCreatedByUser ||
@@ -374,13 +400,15 @@ export function createStoredForegroundResponseReader(
         },
         message.messageId,
       );
-      if (receipt.success) context.tools = readTools(receipt.data.toolsJson);
+      if (receipt.success) {
+        context.tools = readTools(receipt.data.toolsJson);
+        context.settings = restoreReportedSettings(receipt.data.settings);
+      }
       context.stored = true;
       const response: Response = buildAggregatedResponse(context, createResponseAggregator());
-      response.output = restoreOutputIdentity(
-        output(message, new Set(storedClientToolCalls(message)?.map((call) => call.call_id))),
-        receipt.success ? receipt.data.outputLayout : undefined,
-      );
+      const layout = receipt.success ? receipt.data.outputLayout : undefined;
+      const pending = new Set(storedClientToolCalls(message)?.map((call) => call.call_id));
+      response.output = restoreOutputIdentity(output(message, pending, layout), layout);
       const legacyTokens = count.safeParse(message.tokenCount);
       response.usage = null;
       if (receipt.success) response.usage = receipt.data.usage;

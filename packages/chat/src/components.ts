@@ -187,6 +187,10 @@ export { default as PendingTurn } from './components/messages/PendingTurn';
 export type { PendingTurnProps } from './components/messages/PendingTurn';
 export { default as PendingSteers } from './components/messages/PendingSteers';
 export type { PendingSteersProps } from './components/messages/PendingSteers';
+export { default as HeldSend } from './components/messages/HeldSend';
+export { default as PluginNotes } from './components/messages/PluginNotes';
+export { default as PluginNotice } from './components/errors/PluginNotice';
+export type { PluginNoticeProps } from './components/errors/PluginNotice';
 export { default as MessageTimestamp } from './components/messages/MessageTimestamp';
 export { getMessageRowWidthClass } from './components/messages/width';
 export { isValidTimestamp, getMessageTimestamp } from './components/messages/time';
@@ -331,7 +335,17 @@ export {
 export { default as AttachmentImage } from './components/composer/files/Image';
 export { default as ImagePreview } from './components/composer/files/ImagePreview';
 export { default as SendButton } from './components/composer/SendButton';
-export { default as QuoteButton } from './components/composer/QuoteButton';
+export {
+  default as SelectionMenu,
+  /** The menu's name while quoting was all it did. */
+  default as QuoteButton,
+} from './components/composer/selection/Menu';
+export type { Excerpt, SelectionMenuProps } from './components/composer/selection/Menu';
+export type {
+  ReplyField,
+  ReplyDictation,
+  UseReplyDictation,
+} from './components/composer/selection/Reply';
 export { default as ComposerHints } from './components/composer/bar/Hints';
 export { default as ComposerWaveform } from './components/composer/bar/Waveform';
 export {

@@ -30,6 +30,7 @@ jest.mock('@librechat/api', () => ({
   createConversationWriteGuard: jest.requireActual('../../../../packages/api/src/agents/guard')
     .createConversationWriteGuard,
   requireFeedbackEnabled: (req, res, next) => next(),
+  createAcceptRatingHandler: jest.fn(() => (_req, _res, next) => next()),
   applyForcedRetention: jest.fn(),
 }));
 

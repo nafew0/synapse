@@ -11,7 +11,7 @@ import {
 import type { QueryClient, UseMutationResult } from '@tanstack/react-query';
 import type * as t from 'librechat-data-provider';
 import { getAgentListQueryData, setAgentListQueryData } from './queries';
-import { invalidateRecentFiles } from '~/utils/files';
+import { refreshFileLists } from '~/utils/files';
 
 /**
  * AGENTS
@@ -161,6 +161,8 @@ export const useUpdateAgentMutation = (
           [QueryKeys.agent, variables.agent_id, 'expanded'],
           updatedAgent,
         );
+        /** They are listed with the tools that the agent has now. */
+        queryClient.invalidateQueries([QueryKeys.agentSecrets, variables.agent_id]);
         invalidateAgentMarketplaceQueries(queryClient);
 
         return options?.onSuccess?.(updatedAgent, variables, context);
@@ -237,12 +239,9 @@ export const useDeleteAgentMutation = (
 
         queryClient.removeQueries([QueryKeys.agent, variables.agent_id]);
         queryClient.removeQueries([QueryKeys.agent, variables.agent_id, 'expanded']);
-        /** The server moved this agent's unused uploads to Trash. The file list does not refetch
-         *  on mount, so it is refetched even while the Files panel is closed. */
+        /** The server moved this agent's unused uploads to Trash. */
         queryClient.removeQueries({ queryKey: DynamicQueryKeys.agentFiles(variables.agent_id) });
-        queryClient.invalidateQueries({ queryKey: [QueryKeys.files], refetchType: 'all' });
-        invalidateRecentFiles(queryClient);
-        queryClient.invalidateQueries({ queryKey: [QueryKeys.trashedFiles], refetchType: 'all' });
+        refreshFileLists(queryClient);
         /** Mirror server cleanup while affected agent details refetch. */
         queryClient.invalidateQueries({
           queryKey: [QueryKeys.agent],
@@ -501,7 +500,15 @@ export const useRevertAgentVersionMutation = (
       });
     },
     {
-      onMutate: (variables) => options?.onMutate?.(variables),
+      onMutate: async (variables) => {
+        await Promise.all([
+          queryClient.cancelQueries([QueryKeys.agent, variables.agent_id]),
+          queryClient.cancelQueries([QueryKeys.agent, variables.agent_id, 'expanded']),
+          queryClient.cancelQueries([QueryKeys.agent, variables.agent_id, 'versions']),
+          queryClient.cancelQueries([QueryKeys.actions]),
+        ]);
+        return options?.onMutate?.(variables);
+      },
       onError: (error, variables, context) => options?.onError?.(error, variables, context),
       onSuccess: (revertedAgent, variables, context) => {
         queryClient.setQueryData<t.Agent>([QueryKeys.agent, variables.agent_id], revertedAgent);
@@ -510,6 +517,7 @@ export const useRevertAgentVersionMutation = (
           revertedAgent,
         );
         queryClient.invalidateQueries([QueryKeys.agent, variables.agent_id, 'versions']);
+        queryClient.invalidateQueries([QueryKeys.actions]);
 
         ((keys: t.AgentListParams[]) => {
           keys.forEach((key) => {

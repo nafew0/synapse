@@ -15,6 +15,7 @@ import type { TLoginLayoutContext } from '~/common';
 import type { TranslationKeys } from '~/hooks';
 import {
   getLoginError,
+  isLogoutPending,
   wasExplicitLogout,
   clearExplicitLogout,
   persistRedirectToSession,
@@ -79,8 +80,9 @@ function Login() {
   const disableAutoRedirect = searchParams.get('redirect') === 'false';
   const ssoOnly = startupConfig?.ssoOnly === true;
 
+  /** Leaving for OpenID would cancel the request that returns the provider's sign-out URL. */
   const [isAutoRedirectDisabled, setIsAutoRedirectDisabled] = useState(
-    () => disableAutoRedirect || wasExplicitLogout(),
+    () => disableAutoRedirect || isLogoutPending() || wasExplicitLogout(),
   );
   const [accountNotLinked, setAccountNotLinked] = useState(false);
 

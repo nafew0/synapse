@@ -43,7 +43,9 @@ const FRAME_STYLE =
 const SLOT_STYLE =
   `${FRAME_STYLE}iframe[hidden]{display:none}` +
   'p{box-sizing:border-box;margin:0;height:100%;padding:8px;display:grid;place-content:center;' +
-  'text-align:center;font:14px/1.4 system-ui,sans-serif;color:#595959;background:#f4f4f4}' +
+  'gap:8px;text-align:center;font:14px/1.4 system-ui,sans-serif;color:#595959;background:#f4f4f4}' +
+  'button{justify-self:center;min-height:32px;padding:4px 12px;font:inherit;color:inherit;' +
+  'background:none;border:1px solid;border-radius:8px;cursor:pointer}' +
   '[data-theme=dark] p{color:#b4b4b4;background:#2f2f2f}';
 
 export interface ServedFile {
@@ -63,7 +65,7 @@ export interface OriginHandlerDeps<File extends ServedFile = ServedFile> {
   origin: ArtifactOrigin;
   tokens: ViewTokens;
   /** Our own: for the page around an artifact, inside it, and for the check of the browser. */
-  scripts: { view: string; shim: string; check: string };
+  scripts: { view: string; shim: string; mark: string; check: string };
   reader: ReaderBundle;
   /** The version, if it still exists and the person or link of the grant still opens it. */
   loadVersion: (grant: ServedGrant) => Promise<ServedVersion<File> | null>;
@@ -129,9 +131,14 @@ function skipDoctype(html: string): number {
 }
 
 /** Ours has to run first, but anything before the doctype would change how the page is laid out. */
-function injectShim(html: string, scriptUrl: string, isLive: boolean): string {
+function injectShim(
+  html: string,
+  { shimUrl, markUrl }: { shimUrl: string; markUrl: string },
+  { live, embeds }: Pick<ServedVersion, 'live' | 'embeds'>,
+): string {
+  const names = embeds?.map(({ name }) => name).join(' ');
   const start = skipDoctype(html);
-  const tag = `<script src="${scriptUrl}"${isLive ? ' data-live' : ''}></script>`;
+  const tag = `<script src="${shimUrl}" data-mark="${markUrl}"${live ? ' data-live' : ''}${names ? ` data-embeds="${names}"` : ''}></script>`;
   return html.slice(0, start) + tag + html.slice(start);
 }
 
@@ -185,8 +192,11 @@ export function createOriginHandler<File extends ServedFile = ServedFile>(
   const { origin, tokens, reader, loadVersion, loadContent, onError } = deps;
   const view = addressed('view', deps.scripts.view);
   const shim = addressed('shim', deps.scripts.shim);
+  /** `shim` loads it when somebody draws on the page. */
+  const mark = addressed('mark', deps.scripts.mark);
   const check = addressed('check', deps.scripts.check);
-  const scripts = new Map([view, shim, check].map(({ name, body }) => [PREFIX + name, body]));
+  const pageHash = digest(shim.name + mark.name);
+  const scripts = new Map([view, shim, mark, check].map(({ name, body }) => [PREFIX + name, body]));
 
   /**
    * One of two pages that try the same request, with and without the header that a live page
@@ -207,9 +217,30 @@ export function createOriginHandler<File extends ServedFile = ServedFile>(
       );
   }
 
+  /**
+   * A place of an artifact whose address does not work any more. The browser loads places late, and
+   * then this is the first of the page to notice. It says so, and offers to load everything again.
+   */
+  function serveLost(host: string, res: Response): void {
+    const scriptUrl = `${origin.isSecure ? 'https' : 'http'}://${host}${PREFIX}${view.name}`;
+    const hosts = escapeAttribute(origin.ancestors.join(' '));
+    res.setHeader('Cache-Control', 'no-store, no-transform');
+    res.setHeader('Content-Security-Policy', slotPolicy({ scriptUrl, frameUrl: "'none'" }));
+    res
+      .status(404)
+      .type('text/html; charset=utf-8')
+      .send(
+        `<!doctype html><html><head><meta charset="utf-8"><style>${SLOT_STYLE}</style></head><body>` +
+          `<script src="${escapeAttribute(scriptUrl)}" data-lost data-hosts="${hosts}"></script></body></html>`,
+      );
+  }
+
   async function serve(path: string, host: string, res: Response): Promise<void> {
     const match = ROUTE.exec(path);
     const grant = match ? tokens.verify(match[1]) : undefined;
+    if (match?.[4] !== undefined && !grant) {
+      return serveLost(host, res);
+    }
     if (!match || !grant || !origin.serves(host, grant.artifactId)) {
       return notFound(res);
     }
@@ -225,10 +256,12 @@ export function createOriginHandler<File extends ServedFile = ServedFile>(
     const { ancestors } = origin;
     const version = await loadVersion(grant);
     if (!version) {
-      return notFound(res);
+      return slot === undefined ? notFound(res) : serveLost(host, res);
     }
 
     const shimUrl = `${base}${PREFIX}${shim.name}`;
+    const markUrl = `${base}${PREFIX}${mark.name}`;
+    const scriptUrls = `${shimUrl} ${markUrl}`;
     const scriptUrl = `${base}${PREFIX}${view.name}`;
     const hosts = escapeAttribute(ancestors.join(' '));
     if (slot !== undefined) {
@@ -288,14 +321,14 @@ export function createOriginHandler<File extends ServedFile = ServedFile>(
         readerPolicy({
           bundleUrl,
           contentUrl,
-          scriptUrl: shimUrl,
+          scriptUrl: scriptUrls,
           ...framed,
         }),
       );
       res
         .type('text/html; charset=utf-8')
         .send(
-          `<!doctype html><html><head><meta charset="utf-8"><script src="${shimUrl}"></script>${styles.join('')}</head>` +
+          `<!doctype html><html><head><meta charset="utf-8"><script src="${shimUrl}" data-mark="${markUrl}"></script>${styles.join('')}</head>` +
             `<body><main id="reader" data-kind="${version.kind}" data-src="${escapeAttribute(entryOf(signedUrl, version))}" data-files="${escapeAttribute(contentUrl)}"></main>` +
             `<script type="module" crossorigin src="${bundleUrl}${reader.entry}"></script></body></html>`,
         );
@@ -312,7 +345,7 @@ export function createOriginHandler<File extends ServedFile = ServedFile>(
     const isLive = version.live !== undefined;
     const isGuarded = isLive && type.startsWith('text/javascript');
     /** What is added to a file is a part of what the browser may keep. */
-    const added = isPage ? shim.name.slice(5, 21) : isGuarded && GUARD_HASH;
+    const added = isPage ? pageHash : isGuarded && GUARD_HASH;
     res.setHeader('Cache-Control', isPage ? CHECKED_PAGE : CHECKED);
     res.setHeader('ETag', `"${file.sha256}${added ? `-${added}` : ''}"`);
     res.setHeader(
@@ -321,7 +354,7 @@ export function createOriginHandler<File extends ServedFile = ServedFile>(
         ...framed,
         isLive,
         contentUrl,
-        scriptUrl: shimUrl,
+        scriptUrl: scriptUrls,
         ...(version.embeds && { slotsUrl: `${signedUrl}embed/` }),
       }),
     );
@@ -338,7 +371,9 @@ export function createOriginHandler<File extends ServedFile = ServedFile>(
       res.send(Buffer.concat([Buffer.from(GUARD), Buffer.from(content)]));
       return;
     }
-    res.send(Buffer.from(isPage ? injectShim(content.toString(), shimUrl, isLive) : content));
+    res.send(
+      Buffer.from(isPage ? injectShim(content.toString(), { shimUrl, markUrl }, version) : content),
+    );
   }
 
   async function serveBundle(name: string, res: Response): Promise<void> {

@@ -84,6 +84,10 @@ export class ResumableRun {
   /** When the stream started being turned away because the account is moving between
    *  institutions, or `null`. Cleared once a stream opens. */
   accountMovingSince: number | null = null;
+  /** Whether the pane's active run id has been renewed for the current submission. A fast run
+   *  that settles via `final` or terminal recovery without seeing `created` or `sync` still needs
+   *  a fresh run id so autoplay and live-reply observers treat its reply as a new run. */
+  activeRunRenewed = false;
 
   constructor(readonly scheduler: ResumableScheduler = browserScheduler) {}
 

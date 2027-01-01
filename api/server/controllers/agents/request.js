@@ -8,8 +8,8 @@ const {
 const { v5: uuidv5 } = require('uuid');
 const {
   Constants,
-  EModelEndpoint,
   ErrorTypes,
+  EModelEndpoint,
   ViolationTypes,
   isEphemeralAgentId,
 } = require('librechat-data-provider');
@@ -53,7 +53,10 @@ const {
   projectsAccessFor,
   requestProjectReader,
   assertChatProjectInstructions,
+  getInitializationFailure,
   getChatProjectTurnFailure,
+  SubmissionRefusedError,
+  getCodeWorkspaceSelectionErrorDetails,
   resolveConversationAnchor,
   attachConversationCreatedAt,
   getConversationWriteContext,
@@ -79,12 +82,10 @@ const {
   canEventActorPause,
   resolveAgentTurnExecutionPlan,
   logAgentMemorySnapshot,
-  getCodeWorkspaceSelectionErrorDetails,
-  getAgentErrorMetadata,
   getSafeErrorMetadata,
   shouldPersistEventInitializationError,
   getInitializedAgentJobMetadata,
-  getStartedCodeApprovalMode,
+  getStartedCodeApproval,
   assistantBatchJob,
   partialAssistantFields,
   ensureEventTurnConversation,
@@ -104,6 +105,7 @@ const {
   savePrivateTextErrorTurn,
   getUserFacingGenerationError,
   getContentFilterError,
+  getMCPFailureText,
   classifyError,
   toChatErrorText,
   extractTypedError,
@@ -116,6 +118,7 @@ const {
   createDisconnectSnapshotQueue,
   isTemporaryTurn,
   getPreliminaryResponseMessageId,
+  isAnswerEdit,
   describeCreatedTurn,
 
   admitTurnTitle,
@@ -128,9 +131,13 @@ const {
   isManualFire,
   readEventBinding,
   readChatTurnState,
+  announceTurn,
   updateChatTurnState,
+  admitChatTurn,
   isConcurrencyExempt,
   bindViolationReporter,
+  imageAreaMessageFields,
+  isPausedForApproval,
 } = require('@librechat/api');
 const { disposeClient } = require('~/server/cleanup');
 const {
@@ -150,6 +157,9 @@ const {
   bindFixedScheduleJob,
   getFixedScheduleJob,
   saveConvo,
+  addPluginNotes,
+  claimSessionStart,
+  saveStartNotes,
   getMessages,
   getConvo,
   getChatProjectGrant,
@@ -199,25 +209,25 @@ function sendGenerationJson(res, status, body, generationProtocolVersion) {
 }
 
 /**
- * Maps an initialization error to the HTTP status and user-safe body, or `null` for an
- * unclassified failure. Bodies carry codes and the request id, never the raw error text;
- * project failures keep their fixed, user-safe wording.
+ * The answer for a generation that failed before it started, or `null` for an unclassified
+ * failure. Upstream's classification supplies the status and fields; here the request id is added
+ * and the raw error text dropped with its `host_error` mark, so bodies carry codes and never
+ * provider text. A project failure and a refused submission keep their wording, which the host
+ * wrote for the user.
  */
-function getInitializationFailure(error, { requestId }) {
-  if (error?.code === ErrorTypes.RESOURCE_RECOVERY_REQUIRED) {
-    return { status: 409, code: ErrorTypes.RESOURCE_RECOVERY_REQUIRED, requestId };
-  }
-
-  const projectFailure = getChatProjectTurnFailure(error);
-  if (projectFailure) {
-    return { ...projectFailure, requestId };
-  }
-
-  const metadata = getAgentErrorMetadata(error);
-  if (!metadata?.status) {
+function getPublicInitializationFailure(error, { requestId }) {
+  const failure = getInitializationFailure(error);
+  if (!failure) {
     return null;
   }
-  return { ...metadata, ...getCodeWorkspaceSelectionErrorDetails(error), requestId };
+  const { error: wording, ...fields } = failure;
+  if (fields.type === ErrorTypes.HOST_ERROR) {
+    delete fields.type;
+    delete fields.message;
+  }
+  const keepsWording =
+    getChatProjectTurnFailure(error) != null || error instanceof SubmissionRefusedError;
+  return { ...fields, ...(keepsWording && { error: wording }), requestId };
 }
 
 /**
@@ -227,11 +237,7 @@ function getInitializationFailure(error, { requestId }) {
  */
 function toInitializationErrorText(error, initializationFailure, publicError) {
   if (initializationFailure?.code === ErrorTypes.SUBSCRIPTION_RUN_REFUSED) {
-    return JSON.stringify({
-      status: initializationFailure.status,
-      code: initializationFailure.code,
-      error: error.message,
-    });
+    return JSON.stringify(getInitializationFailure(error));
   }
   return toChatErrorText(publicError);
 }
@@ -259,14 +265,14 @@ const HOST_ERROR_TYPES = new Set([
 ]);
 
 /**
- * The text a failed generation publishes and stores on its error row: content policy blocks and
- * host-authored payloads keep the wording `getUserFacingGenerationError` gives; anything else is a
- * plain-word chat error (`{ type, requestId }`), typed by that classification when it has one
- * (e.g. a provider rate limit) and never carrying provider text.
+ * The text a failed generation publishes and stores on its error row: content policy blocks, a
+ * refused MCP sign-in and host-authored payloads keep the wording `getUserFacingGenerationError`
+ * gives; anything else is a plain-word chat error (`{ type, requestId }`), typed by that
+ * classification when it has one (e.g. a provider rate limit) and never carrying provider text.
  */
 function toGenerationErrorText(error, req, fallback) {
   const hostText = getUserFacingGenerationError(error, req.config, fallback);
-  if (getContentFilterError(error) != null) {
+  if (getContentFilterError(error) != null || getMCPFailureText(error) != null) {
     return hostText;
   }
   const hostType = extractTypedError(hostText)?.type;
@@ -384,9 +390,11 @@ function getPreliminaryUserMessage(
     manualSkills,
     alwaysAppliedSkills,
     reasoningOverride,
+    pluginContext,
   },
   conversationId,
   subagentTriggerProjection,
+  areaFields,
 ) {
   if (typeof messageId !== 'string' || messageId.length === 0) {
     return null;
@@ -406,6 +414,8 @@ function getPreliminaryUserMessage(
     conversationId,
     text,
     ...(referencedQuotes != null && { quotes: referencedQuotes }),
+    ...(pluginContext != null && { pluginContext }),
+    ...areaFields,
     // Persist the turn's uploaded files on this AWAITED preliminary write so they land on
     // job.metadata.userMessage BEFORE the run can reach its first interrupt. onStart's
     // later writes are fire-and-forget, so a fast approval could otherwise read the job
@@ -574,6 +584,7 @@ async function saveErrorTurn(
                 req.body,
                 conversationId,
                 readChatTurnState(req).projection,
+                imageAreaMessageFields(req),
               ),
             );
       if (!userMessage) {
@@ -1845,10 +1856,12 @@ async function continueRequest({
   const scheduleOwner = () => ({ streamId, jobCreatedAt, providerExecutionId });
   const {
     settle: settleScheduledRun,
-    terminalRecorded,
+    settleUnclaimed,
+    settleFailure,
     shouldSettleInitialization,
   } = dispatch.outcome({
     scheduled: isScheduledFire,
+    triggered: isTriggered(req),
     isNew: isNewConvo,
     read: () => ({
       ...scheduleOwner(),
@@ -1923,6 +1936,15 @@ async function continueRequest({
     const responseModel = getAgentResponseModel(req, endpointOption);
     const executionContext = createTriggerExecutionContext(req);
     updateChatTurnState(req, { trigger: toMessageTrigger(executionContext, req) });
+    await admitChatTurn(
+      req,
+      {
+        text,
+        conversationId: effectiveConversationId,
+        isNew: isNewConvo || req.resolvedConversation === null,
+      },
+      { claimSessionStart, saveStartNotes, addPluginNotes },
+    );
     const preliminaryUserMessage = isCompaction
       ? projectCompactionAnchor({ messageId: parentMessageId, conversationId })
       : stampMessageTrigger(
@@ -1930,9 +1952,14 @@ async function continueRequest({
           stampPreliminaryPrivateTextMessage(
             req,
             getPreliminaryUserMessage(
-              { ...req.body, messageId: preallocatedUserMessageId },
+              {
+                ...req.body,
+                messageId: preallocatedUserMessageId,
+                pluginContext: readChatTurnState(req).pluginContext,
+              },
               conversationId,
               readChatTurnState(req).projection,
+              imageAreaMessageFields(req),
             ),
           ),
         );
@@ -1977,7 +2004,7 @@ async function continueRequest({
         agent_id: endpointOption.agent_id ?? req.body?.agent_id,
         // A model-only run's settings, which turns queued or promoted behind it replay.
         ephemeralRun: toEphemeralRun(req.body, req.config?.modelSpecs),
-        codeApprovalMode: getStartedCodeApprovalMode(req.body?.codeApprovalMode),
+        ...getStartedCodeApproval(req),
         // Persist temporary-chat state so a HITL resume keeps the resumed response
         // non-persisted instead of trusting the resume request to re-send the flag.
         ...resolveResumableRetention(req, createChatExpirationDate),
@@ -2136,7 +2163,7 @@ async function continueRequest({
     if (recheckDispatch) await recheckDispatch;
     acceptAgentStartupTelemetry(req, streamId);
     startupTelemetry?.mark('metadata_persisted');
-    updateChatTurnState(req, { streamId });
+    announceTurn(req, res, { streamId, createdAt: jobCreatedAt });
     getMCPRequestContext(req, undefined, { cleanupOnResponse: false });
     let recoveredSteerCommitted = false;
     const commitRecoveredSteer = async () => {
@@ -2595,7 +2622,7 @@ async function continueRequest({
         return terminalClaim != null;
       }
       terminalPersistenceChecked = true;
-      if (client?.pendingApproval) {
+      if (isPausedForApproval(client)) {
         // AgentClient installed a durable pause-persistence barrier in the
         // running→requires_action CAS. BaseClient must not start its ordinary
         // `unfinished:false` response write; the HITL branch persists the
@@ -2690,6 +2717,8 @@ async function continueRequest({
                 conversationId: userMsg.conversationId,
                 text: userMsg.text,
                 quotes: userMsg.quotes,
+                pluginContext: userMsg.pluginContext,
+                imageEdit: userMsg.imageEdit,
                 privacyRevision: userMsg.privacyRevision,
                 reasoningOverride: userMsg.reasoningOverride,
                 trigger: userMsg.trigger,
@@ -2749,7 +2778,7 @@ async function continueRequest({
           parentMessageId,
           abortController: job.abortController,
           overrideParentMessageId,
-          isEdited: !!editedContent,
+          isEdited: isAnswerEdit(req.body),
           beforeResponsePersistence: claimBeforeResponsePersistence,
           userMCPAuthMap: result.userMCPAuthMap,
           responseMessageId: editedResponseMessageId,
@@ -3081,7 +3110,7 @@ async function continueRequest({
             try {
               await persistPausedUserMessage({
                 req,
-                edited: !!editedContent,
+                edited: isAnswerEdit(req.body),
                 userId,
                 message: userMessage,
                 client,
@@ -3280,12 +3309,16 @@ async function continueRequest({
               reconciliationError,
             );
           }
-          await settleStoppedTurn(settleTriggeredRun, req, {
-            aborted: job.abortController.signal.aborted,
-            current: () => GenerationJobManager.getJob(streamId),
-            conversationId,
-            jobCreatedAt,
-          });
+          await settleUnclaimed(
+            () => finalization.jobLost(),
+            () =>
+              settleStoppedTurn(settleTriggeredRun, req, {
+                aborted: job.abortController.signal.aborted,
+                current: () => GenerationJobManager.getJob(streamId),
+                conversationId,
+                jobCreatedAt,
+              }),
+          );
           /** This controller lost terminal persistence ownership, so it cannot
            * prove the winning Stop/replacement has written the unfinished
            * response yet. Keep the conversation fence closed; a HITL resume
@@ -3337,7 +3370,7 @@ async function continueRequest({
           const savedUserMessage = await saveTerminalUserMessage(
             { saveMessage, getPersistedPrivateTextId },
             req,
-            !!editedContent,
+            isAnswerEdit(req.body),
             reqCtx,
             withInputModel(userMessage, response.model),
             getTurnSaveMetadata(
@@ -3596,6 +3629,7 @@ async function continueRequest({
         // reconciliation on any required-write/final-construction failure,
         // then release exactly that claim.
         let ownsScheduledFailure = false;
+        let finalizationError = null;
         let legacyEventActorErrorHistoryDurable = false;
         if (terminalClaim && !terminalClaimFinished) {
           ownsScheduledFailure = true;
@@ -3647,6 +3681,7 @@ async function continueRequest({
              * let a checkpoint fork rebuild past this legacy turn. */
             legacyEventActorErrorHistoryDurable = ownsScheduledFailure;
           } catch (completeErr) {
+            finalizationError = completeErr;
             logger.warn(
               '[ResumableAgentController] completeJob failed during generation-error cleanup',
               completeErr,
@@ -3663,10 +3698,14 @@ async function continueRequest({
           await eventActorTurn?.historyPersisted();
         }
 
-        if (ownsScheduledFailure && !terminalRecorded()) {
-          const scheduledFailure = classifyTurnFailure(error, abortedBeforeFailure);
-          await settleScheduledRun(scheduledFailure);
-        }
+        await settleFailure({
+          finalized: ownsScheduledFailure,
+          pausePersistenceFailed,
+          error,
+          finalizationError,
+          aborted: abortedBeforeFailure,
+          jobLost: (err) => finalization.jobLost(err),
+        });
 
         try {
           await finishResumableRequest(req);
@@ -3692,6 +3731,7 @@ async function continueRequest({
         if (!res.headersSent) {
           sendGenerationJson(res, 500, { error: backgroundError }, generationProtocolVersion);
         }
+        let bgFinalizationError = null;
         const errorFinalized =
           (await finalization
             .failBackground(err, () => backgroundError, {
@@ -3699,18 +3739,20 @@ async function continueRequest({
               isCompaction,
             })
             .catch((completeErr) => {
+              bgFinalizationError = completeErr;
               logger.warn(
                 '[ResumableAgentController] completeJob failed during background-error cleanup',
                 completeErr,
               );
               return false;
             })) === true;
-        if (
-          (errorFinalized || (pausePersistenceFailed && pausePersistenceFailureFinalized)) &&
-          !terminalRecorded()
-        ) {
-          await settleScheduledRun(classifyTurnFailure(err));
-        }
+        await settleFailure({
+          finalized: errorFinalized || (pausePersistenceFailed && pausePersistenceFailureFinalized),
+          pausePersistenceFailed,
+          error: err,
+          finalizationError: bgFinalizationError,
+          jobLost: (e) => finalization.jobLost(e),
+        });
         try {
           await finishResumableRequest(req);
         } finally {
@@ -3737,7 +3779,7 @@ async function continueRequest({
       expectedPredecessorCreatedAt,
     });
     const publicError = toPublicChatError(error, req);
-    const initializationFailure = getInitializationFailure(error, publicError);
+    const initializationFailure = getPublicInitializationFailure(error, publicError);
     const streamStarted = res.headersSent;
     try {
       if (!res.headersSent) {

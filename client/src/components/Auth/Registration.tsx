@@ -254,7 +254,7 @@ const Registration: React.FC = () => {
         })}
         {renderInput(
           'email',
-          'com_auth_email',
+          'com_auth_email_address',
           'email',
           {
             required: localize('com_auth_email_required'),

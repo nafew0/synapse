@@ -17,6 +17,7 @@ import { TOOL_ROW_CLASSES } from './rows';
 import ProgressText from './ProgressText';
 import PtcToolTrace from './PtcToolTrace';
 import BareStatus from './BareStatus';
+import { RowNote } from './rating';
 import Stdout from './Stdout';
 
 export interface ParsedArgs {
@@ -201,6 +202,7 @@ export default function ExecuteCode({
           />
         </div>
       )}
+      <RowNote open={showCode && phase === 'completed'} />
       {detailsEnabled && (
         <div
           className="tool-call-expand"

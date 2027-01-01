@@ -79,6 +79,17 @@ import type {
   TInsightsConversationsResponse,
 } from './types/insights';
 import type {
+  UsageComparison,
+  ToolFixes,
+  ToolResultsPage,
+  ToolResultsParams,
+  UsageSection,
+  UsagePeriod,
+  UsageDetail,
+  UsagePage,
+  UsageKind,
+} from './types/usage';
+import type {
   ChannelIdentityClient,
   ChannelIdentityResult,
   PersonalChannelLink,
@@ -112,14 +123,6 @@ import type {
   TPublishListingResponse,
 } from './marketplace';
 import type {
-  UsageComparison,
-  UsageSection,
-  UsagePeriod,
-  UsageDetail,
-  UsagePage,
-  UsageKind,
-} from './types/usage';
-import type {
   DeadLetterDismissed,
   DeadLetterRequeued,
   DeadLetterParams,
@@ -144,12 +147,14 @@ import {
   responseCancelReceiptSchema,
 } from './types/responseReview';
 import { handoffProposalSchema, handoffConfirmationSchema, handoffReceiptSchema } from './handoff';
+import { parseAppRevision, reportAppRevision, APP_REVISION_HEADER } from './revision';
 import { codeSetupAttemptSchema, codeSetupApprovalRequestSchema } from './codeSetup';
 import { TOOL_CALL_PREVIEWS_PARAM, TOOL_CALL_PREVIEWS_VERSION } from './previews';
 import { uploadEventStream, getUploadConfig } from './upload';
 import * as permissions from './accessPermissions';
 import { setClientLimits } from './clientLimits';
 import { legacyFileListPage } from './file-list';
+import { failSecretRequest } from './secret';
 import * as endpoints from './api-endpoints';
 import * as mcp from './types/mcpServers';
 import * as qt from './types/queuedTurns';
@@ -364,6 +369,11 @@ export function configureSlackApp(input: ConfigureSlackApp): Promise<SlackAppReg
   return request.put(`${endpoints.slackWorkspaces()}/apps`, input).catch(channelCredentialFailure);
 }
 
+/** Tells LibreChat that a Slack app is being created, so that it answers Slack's address check. */
+export function openSlackSetup(): Promise<void> {
+  return request.post(`${endpoints.slackWorkspaces()}/apps/setup`);
+}
+
 export function removeSlackApp(appId: string, revision: string): Promise<void> {
   return request.post(`${endpoints.slackWorkspaces()}/apps/${encodeURIComponent(appId)}/remove`, {
     revision,
@@ -576,6 +586,7 @@ function insightsQuery(
   params:
     | TInsightsConversationsParams
     | UsageComparison
+    | ToolResultsParams
     | (UsagePeriod & { kind: UsageKind; itemId: string }),
 ): string {
   const query = new URLSearchParams();
@@ -604,6 +615,14 @@ export function getUsageComparison(params: UsageComparison): Promise<UsagePage> 
 
 export function getUsageSections(period: UsagePeriod): Promise<UsageSection[]> {
   return request.get(`${endpoints.usage()}/sections${insightsQuery(period)}`);
+}
+
+export function getToolResults(params: ToolResultsParams): Promise<ToolResultsPage> {
+  return request.get(`${endpoints.usage()}/tools${insightsQuery(params)}`);
+}
+
+export function getToolFixes(period: UsagePeriod): Promise<ToolFixes> {
+  return request.get(`${endpoints.usage()}/fixes${insightsQuery(period)}`);
 }
 
 export function getInsights(params: TInsightsParams = {}): Promise<TInsightsResponse> {
@@ -1028,12 +1047,35 @@ export const getStartupConfig = (
   }
 > => {
   return request
-    .get<config.TStartupConfig>(endpoints.config(options?.context))
-    .then((startupConfig) => {
+    .getResponse<config.TStartupConfig>(endpoints.config(options?.context))
+    .then(({ data: startupConfig, headers }) => {
       setClientLimits(startupConfig?.clientLimits);
+      if (options?.context == null) {
+        reportAppRevision(headers?.[APP_REVISION_HEADER], true);
+      }
       return startupConfig;
     });
 };
+
+/** What the server would send now and the settings it was made from. */
+export interface SettingsPeek<T> {
+  data: T;
+  settings?: string;
+}
+
+/** Reads a settings route to compare: nothing in the app starts using the reply. */
+const peek = async <T>(url: string): Promise<SettingsPeek<T>> => {
+  const { data, headers } = await request.getResponse<T>(url);
+  return { data, settings: parseAppRevision(headers?.[APP_REVISION_HEADER])?.settings };
+};
+
+export const peekStartupConfig = (): Promise<SettingsPeek<config.TStartupConfig>> =>
+  peek(endpoints.config());
+
+export const peekEndpoints = (): Promise<SettingsPeek<t.TEndpointsConfig>> =>
+  peek(endpoints.aiEndpoints());
+
+export const peekModels = (): Promise<SettingsPeek<t.TModelsConfig>> => peek(endpoints.models());
 
 export const getAIEndpoints = (): Promise<t.TEndpointsConfig> => {
   return request.get(endpoints.aiEndpoints());
@@ -1159,6 +1201,9 @@ async function changeFileTrash(path: string, fileIds: string[]): Promise<f.FileT
         const response: f.FileTrashResult = await request.post(path, { fileIds: batch });
         result.changed.push(...response.changed);
         result.failed.push(...response.failed);
+        if (response.lockedFiles) {
+          result.lockedFiles = [...(result.lockedFiles ?? []), ...response.lockedFiles];
+        }
       } catch {
         result.failed.push(...batch);
       }
@@ -1394,6 +1439,39 @@ export const getModelSpecHandoffs = (): Promise<ag.ModelSpecHandoffTarget[]> =>
 
 export const getA2AAgent = (id: string): Promise<ag.A2AAgentSummary> =>
   request.get(endpoints.agents({ path: `a2a/${encodeURIComponent(id)}` }));
+
+/** With `tool`, also what one asks for that the agent does not have yet. */
+export const getAgentSecrets = (agentId: string, tool?: string): Promise<ag.AgentSecretsResponse> =>
+  request.get(endpoints.agentSecrets(agentId), { params: { tool } });
+
+export const createAgentSecret = ({
+  agentId,
+  ...secret
+}: ag.SaveAgentSecretRequest): Promise<ag.AgentSecret> =>
+  request.post(endpoints.agentSecrets(agentId), secret).catch(failSecretRequest);
+
+export const updateAgentSecret = ({
+  agentId,
+  name,
+  ...secret
+}: ag.SaveAgentSecretRequest): Promise<ag.AgentSecret> =>
+  request.put(endpoints.agentSecrets(agentId, name), secret).catch(failSecretRequest);
+
+export const deleteAgentSecret = ({ agentId, name }: ag.AgentSecretRequest): Promise<void> =>
+  request.delete(endpoints.agentSecrets(agentId, name));
+
+export const getOwnAgentSecrets = (agentId?: string): Promise<ag.OwnAgentSecretsResponse> =>
+  request.get(endpoints.ownAgentSecrets(agentId));
+
+export const saveOwnAgentSecret = ({
+  agentId,
+  name,
+  ...secret
+}: ag.SaveOwnAgentSecretRequest): Promise<ag.OwnAgentSecret> =>
+  request.put(endpoints.ownAgentSecrets(agentId, name), secret).catch(failSecretRequest);
+
+export const deleteOwnAgentSecret = ({ agentId, name }: ag.AgentSecretRequest): Promise<void> =>
+  request.delete(endpoints.ownAgentSecrets(agentId, name));
 
 export const listAgents = (params: ag.AgentListParams): Promise<ag.AgentListResponse> => {
   return request.get(
@@ -1749,8 +1827,13 @@ export function deleteConversation(payload: t.TDeleteConversationRequest) {
   });
 }
 
-export function clearAllConversations(): Promise<unknown> {
-  return request.delete(endpoints.deleteAllConversation());
+export function clearAllConversations(
+  payload: t.TClearConversationsRequest = {},
+): Promise<t.TDeleteConversationResponse> {
+  if (!payload.trashFiles) {
+    return request.delete(endpoints.deleteAllConversation());
+  }
+  return request.deleteWithOptions(endpoints.deleteAllConversation(), { data: { arg: payload } });
 }
 
 export const listConversations = (
@@ -1940,19 +2023,20 @@ export const listMessages = (params?: q.MessagesListParams): Promise<q.MessagesL
   return request.get(endpoints.messages(params ?? {}));
 };
 
-export function updateMessage(payload: t.TUpdateMessageRequest): Promise<unknown> {
-  const { conversationId, messageId, text } = payload;
+export function updateMessage(payload: t.TUpdateMessageRequest): Promise<t.TUpdatedMessage> {
+  const { conversationId, messageId, text, sendUnchecked } = payload;
   if (!conversationId) {
     throw new Error('conversationId is required');
   }
 
   return request.put(endpoints.messages({ conversationId, messageId }), {
     text,
+    ...(sendUnchecked === true && { sendUnchecked }),
   });
 }
 
-export function updateMessageContent(payload: t.TUpdateMessageContent): Promise<unknown> {
-  const { conversationId, messageId, index, text } = payload;
+export function updateMessageContent(payload: t.TUpdateMessageContent): Promise<t.TUpdatedMessage> {
+  const { conversationId, messageId, index, text, sendUnchecked } = payload;
   if (!conversationId) {
     throw new Error('conversationId is required');
   }
@@ -1960,6 +2044,7 @@ export function updateMessageContent(payload: t.TUpdateMessageContent): Promise<
   return request.put(endpoints.messages({ conversationId, messageId }), {
     text,
     index,
+    ...(sendUnchecked === true && { sendUnchecked }),
   });
 }
 
@@ -2421,6 +2506,13 @@ export function deleteSchedule(id: string): Promise<{ id: string }> {
   return request.delete(endpoints.schedule(id));
 }
 
+export function decideScheduleWait(
+  id: string,
+  payload: sch.TDecideScheduleWait,
+): Promise<sch.TSchedule> {
+  return request.post(endpoints.scheduleWait(id), payload);
+}
+
 export function runScheduleNow(id: string): Promise<sch.TScheduleRunNowResponse> {
   return request.post(endpoints.runSchedule(id), {});
 }
@@ -2512,6 +2604,14 @@ export function getArtifactLink(id: string): Promise<ex.TArtifactLinkState> {
   return request.get(endpoints.artifactLink(id));
 }
 
+/** The places of a version that visitors would see empty, for people who may share it. */
+export function getArtifactHidden(
+  id: string,
+  version: ex.TArtifactVersionRef,
+): Promise<ex.TArtifactHiddenPlaces> {
+  return request.get(endpoints.artifactHidden(id, version));
+}
+
 export function saveArtifactLink(
   id: string,
   payload: ex.TSaveArtifactLink,
@@ -2541,6 +2641,42 @@ export function getSharedArtifact(
   version: number,
 ): Promise<ex.TPublicArtifact> {
   return request.get(endpoints.sharedArtifact(shareId, artifactId, version));
+}
+
+/** Exchanges the ticket of a place in a page for what this person may see there. */
+export function openArtifactEmbed(ticket: string): Promise<ex.TArtifactSlot> {
+  return request.post(endpoints.artifactEmbeds(), { ticket });
+}
+
+/** The same for a visitor of the public link that shows the page. */
+export function openPublicEmbed(linkId: string, ticket: string): Promise<ex.TArtifactSlot> {
+  return request.post(endpoints.publicArtifactEmbeds(linkId), { ticket });
+}
+
+/** The same for a reader of the shared chat that shows it. */
+export function openSharedEmbed(shareId: string, ticket: string): Promise<ex.TArtifactSlot> {
+  return request.post(endpoints.sharedArtifactEmbeds(shareId), { ticket });
+}
+
+/** A check that takes this long is given up, so that the next one can ask. */
+const CHECK_TIMEOUT_MS = 10_000;
+
+export function checkPublicArtifact(
+  linkId: string,
+  shown: ex.TArtifactCheckRequest,
+): Promise<ex.TArtifactCheck> {
+  return request.post(endpoints.publicArtifactCheck(linkId), shown, { timeout: CHECK_TIMEOUT_MS });
+}
+
+export function checkSharedArtifact(
+  shareId: string,
+  artifactId: string,
+  version: number,
+  shown: ex.TArtifactCheckRequest,
+): Promise<ex.TArtifactCheck> {
+  return request.post(endpoints.sharedArtifactCheck(shareId, artifactId, version), shown, {
+    timeout: CHECK_TIMEOUT_MS,
+  });
 }
 
 export function listArtifactVersions(
@@ -2583,6 +2719,35 @@ export function reportArtifact(
   report: ex.TArtifactReport | ex.TArtifactDecline,
 ): Promise<void> {
   return request.post(endpoints.artifactReport(id, number), report);
+}
+
+export function saveArtifactMarkup(
+  id: string,
+  number: number,
+  markup: ex.TArtifactMarkup,
+): Promise<ex.TSavedArtifactMarkup> {
+  return request.post(endpoints.artifactMarkup(id, number), markup);
+}
+
+export function getArtifactNotes(id: string): Promise<ex.TArtifactNoteList> {
+  return request.get(endpoints.artifactNotes(id));
+}
+
+export function keepArtifactNotes(
+  id: string,
+  number: number,
+  notes: ex.TKeepArtifactNotes,
+): Promise<ex.TArtifactNoteList> {
+  return request.post(endpoints.artifactVersionNotes(id, number), notes);
+}
+
+/** Whether notes on the artifact show who wrote them. */
+export function nameArtifactNotes(id: string, isNamed: boolean): Promise<ex.TArtifact> {
+  return request.put(endpoints.artifactNoteNames(id), { isNamed });
+}
+
+export function deleteArtifactNote(id: string, noteId: string): Promise<void> {
+  return request.delete(endpoints.artifactNote(id, noteId));
 }
 
 export function getArtifactFile(id: string, number: number, path: string): Promise<Blob> {
@@ -2943,6 +3108,15 @@ export function createIssueReport(payload: TIssueReportRequest): Promise<void> {
   return request.post(endpoints.issueReports(), payload);
 }
 
+/** Keeps with the message that its reader finds a tool call's result fine. */
+export function acceptRating(
+  conversationId: string,
+  messageId: string,
+  payload: t.TAcceptRatingRequest,
+): Promise<void> {
+  return request.put(endpoints.toolRating(conversationId, messageId), payload);
+}
+
 export function updateFeedback(
   conversationId: string,
   messageId: string,
@@ -3154,10 +3328,14 @@ export function getGraphApiToken(params: q.GraphTokenParams): Promise<q.GraphTok
 /* Active Jobs */
 export interface ActiveJobsResponse {
   activeJobIds: string[];
+  /** The chats that runs without a stream the page can follow write into, with their ids. */
+  answering?: Record<string, string[]>;
+  /** Of the chat asked about. Absent when none was, or when it cannot be read at the moment. */
+  scheduled?: sch.TScheduledChat;
 }
 
-export const getActiveJobs = (): Promise<ActiveJobsResponse> => {
-  return request.get(endpoints.activeJobs());
+export const getActiveJobs = (params?: { scheduled?: string }): Promise<ActiveJobsResponse> => {
+  return request.get(endpoints.activeJobs(params));
 };
 
 export function getScheduleMCPConsent(id: string): Promise<RunGrantView> {
@@ -3223,6 +3401,9 @@ export function deleteAgentEventSubscription(id: string): Promise<void> {
 }
 export function getAgentEventWatches(conversationId: string): Promise<WatchesResponse> {
   return request.get(endpoints.agentEventWatches(conversationId));
+}
+export function getAgentEventSubscriptionWatches(subscription: string): Promise<WatchesResponse> {
+  return request.get(endpoints.agentEventSubscriptionWatches(subscription));
 }
 export function deleteAgentEventWatch(id: string): Promise<void> {
   return request.delete(endpoints.agentEventWatch(id));
@@ -3338,6 +3519,9 @@ export function dismissAgentEventDeadLetter(id: string): Promise<DeadLetterDismi
 }
 export function getAgentEventSubscriptionGrant(id: string): Promise<RunGrantView> {
   return request.get(endpoints.agentEventSubscriptionGrant(id));
+}
+export function getAgentEventSubscriptionOffer(agentId: string): Promise<RunGrantView> {
+  return request.post(endpoints.agentEventSubscriptionOffer(), { agentId });
 }
 export function getAgentEventSubscriptionGrants(): Promise<SubscriptionGrantStates> {
   return request.get(endpoints.agentEventSubscriptionGrants());

@@ -1,5 +1,5 @@
 import { atom, PrimitiveAtom } from 'jotai';
-import type { TToastAction, TToastTone } from '~/common';
+import type { ToastButton, TToastTone } from '~/common';
 import { NotificationSeverity } from '~/common';
 
 export const fontSizeAtom: PrimitiveAtom<string> & {
@@ -19,9 +19,11 @@ export type ToastState = {
   key: number;
   open: boolean;
   message: string;
+  description?: string;
+  action?: ToastButton;
+  cancel?: ToastButton;
   severity: NotificationSeverity;
   showIcon: boolean;
-  action?: TToastAction;
   tone?: TToastTone;
   /** Milliseconds until the toast closes itself, or `Infinity` to require a dismissal. */
   duration: number;

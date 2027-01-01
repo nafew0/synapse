@@ -1,10 +1,14 @@
 import { useCallback, useMemo, useRef } from 'react';
 import { hideWorkNotes } from '@librechat/chat';
 import { useSetAtom, useAtomValue } from 'jotai';
+import { useToastContext } from '@librechat/client';
 import { useRecoilState, useRecoilValue } from 'recoil';
 import { coveredByCompaction } from 'librechat-data-provider';
 import { EventSubagentActivityGroup } from '@librechat/chat/components';
-import { useUpdateFeedbackMutation } from 'librechat-data-provider/react-query';
+import {
+  useAcceptRatingMutation,
+  useUpdateFeedbackMutation,
+} from 'librechat-data-provider/react-query';
 import {
   setDefaultMessagesHost,
   useStreamedAttachments,
@@ -13,6 +17,7 @@ import {
 import type {
   ForkEvents,
   MessageFeedbackWrite,
+  RatingAccept,
   MessageCopy,
   MessagesHost,
   MessageCopyInput,
@@ -22,16 +27,23 @@ import type {
 } from '@librechat/chat/react';
 import type { TMessage } from 'librechat-data-provider';
 import {
+  useLocalize,
   hasCopyableText,
   useNavigateToConvo,
   getMessageClipboardSource,
   useCopyMessageToClipboard,
 } from '~/hooks';
+import {
+  useIsAnswering,
+  useCachedMessages,
+  useForkConvoMutation,
+  useGetEndpointsQuery,
+} from '~/data-provider';
 import { useSelectedSender, useHideSelectedAuthor } from '~/components/Chat/Menus/Endpoints/shown';
-import { useForkConvoMutation, useCachedMessages, useGetEndpointsQuery } from '~/data-provider';
 import EventSubscription from '~/components/Chat/Messages/Content/EventSubscription';
 import useDescribeSavedError from '~/components/Messages/Content/Error/describe';
 import { renderAppMessageIcon } from '~/components/Chat/Messages/MessageIcon';
+import EventNotice from '~/components/Chat/Messages/Content/EventNotice';
 import { runPlaygroundAction } from '~/components/Chat/Playground/state';
 import EditMessage from '~/components/Chat/Messages/Content/EditMessage';
 import { isOfficeAssistantId } from '~/components/OfficeAssistantAvatar';
@@ -108,11 +120,16 @@ function useAppMessageCopy({ message, searchResults, variant }: MessageCopyInput
     searchResults,
     variant: clipboardSource.variant ?? variant,
   });
-  const canCopy = useMemo(
-    () => hasCopyableText({ ...clipboardSource, searchResults }),
-    [clipboardSource, searchResults],
-  );
-  return { copyToClipboard, canCopy };
+  // Streaming rows can unmount without ever showing the copy action.
+  return useMemo(() => {
+    let available: boolean | undefined;
+    return {
+      copyToClipboard,
+      get canCopy() {
+        return (available ??= hasCopyableText({ ...clipboardSource, searchResults }));
+      },
+    };
+  }, [clipboardSource, searchResults, copyToClipboard]);
 }
 
 function useAppGetMessages(): () => TMessage[] | undefined {
@@ -158,6 +175,21 @@ function useAppMessageFeedback(conversationId: string, messageId: string): Messa
   );
 }
 
+function useAppAcceptRating(conversationId: string, messageId: string): RatingAccept {
+  const localize = useLocalize();
+  const { showToast } = useToastContext();
+  const { mutateAsync } = useAcceptRatingMutation(conversationId, messageId);
+  return useCallback<RatingAccept>(
+    (call) => {
+      /** On the request itself: the control that sent it is gone by the time it fails. */
+      mutateAsync(call).catch(() =>
+        showToast({ message: localize('com_ui_rating_fine_error'), status: 'error' }),
+      );
+    },
+    [mutateAsync, localize, showToast],
+  );
+}
+
 function useAppHasPendingTurn(conversationId: string): boolean {
   return useAtomValue(revealedQueuedTurnFamily(conversationId)) != null;
 }
@@ -198,12 +230,14 @@ export const appMessagesHost: MessagesHost = {
   useGetAddedConvo,
   useStreamedAttachments,
   useMessageFeedback: useAppMessageFeedback,
+  useAcceptRating: useAppAcceptRating,
   renderMessageAudio: (props) => <AppMessageAudio {...props} />,
   renderMessageUsage: (props) => <MessageUsage {...props} />,
   useScreenshotTarget: () => useScreenshot().screenshotTargetRef,
   useAutoScroll: () => useAtomValue(autoScrollAtom),
   useFollowResponse: () => useAtomValue(followResponseAtom),
   useSeenSource: useConversationSeenSource,
+  useIsAnswering,
   useEndpointsConfig,
   renderMessageIcon: renderAppMessageIcon,
   useMaximizeChatSpace: () => useRecoilValue(store.maximizeChatSpace),
@@ -214,6 +248,7 @@ export const appMessagesHost: MessagesHost = {
   renderMessageEditor: (props) => <EditMessage {...props} />,
   renderPrivateText: (props) => <PrivateText {...props} />,
   renderEventSubscription: (props) => <EventSubscription {...props} />,
+  renderEventNotice: (props) => <EventNotice {...props} />,
   renderActivity: (props) => <EventSubagentActivityGroup {...props} />,
   useFileMap: useFileMapContext,
 };

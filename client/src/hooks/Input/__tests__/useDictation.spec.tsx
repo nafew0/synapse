@@ -10,7 +10,7 @@ import useDictation from '../useDictation';
  */
 
 let mockSetTextCallback: (text: string) => void;
-let mockOnTranscriptionComplete: (text: string) => void;
+let mockOnTranscriptionComplete: (text: string, takeId?: number) => void;
 let mockOnTranscriptionSettled: () => void;
 const mockStart = jest.fn();
 const mockStop = jest.fn();
@@ -22,7 +22,7 @@ jest.mock('../useSpeechToText', () => ({
   __esModule: true,
   default: (
     setText: (text: string) => void,
-    complete: (text: string) => void,
+    complete: (text: string, takeId?: number) => void,
     settled: () => void,
   ) => {
     mockSetTextCallback = setText;
@@ -59,7 +59,9 @@ function setup({
   duringRunSubmit,
   filesLoading = false,
   deferComposerReset = false,
+  answerDraftId = null,
   disabled = false,
+  handsFree = false,
   index,
 }: {
   autoSendText?: number;
@@ -69,12 +71,15 @@ function setup({
   duringRunSubmit?: (text: string) => boolean | void;
   filesLoading?: boolean;
   deferComposerReset?: boolean;
+  answerDraftId?: string | null;
   disabled?: boolean;
+  handsFree?: boolean;
   index?: number;
 } = {}) {
   let text = draft;
   let uploading = filesLoading;
   let speechDisabled = disabled;
+  let currentAnswerDraftId = answerDraftId;
   const methods = {
     setValue: jest.fn((_name: string, value: string) => {
       text = value;
@@ -92,7 +97,9 @@ function setup({
       duringRunSubmit,
       filesLoading: uploading,
       deferComposerReset,
+      answerDraftId: currentAnswerDraftId,
       disabled: speechDisabled,
+      handsFree,
       autoSendText,
       speechToText,
       index,
@@ -103,11 +110,17 @@ function setup({
     ...view,
     methods,
     currentText: () => text,
+    setTextValue: (value: string) => {
+      text = value;
+    },
     setFilesLoading: (value: boolean) => {
       uploading = value;
     },
     setDisabled: (value: boolean) => {
       speechDisabled = value;
+    },
+    setAnswerDraftId: (value: string | null) => {
+      currentAnswerDraftId = value;
     },
   };
 }
@@ -423,6 +436,34 @@ describe('useDictation', () => {
     expect(currentText()).toBe('my unsent draft');
   });
 
+  it.each(['listen', 'start'] as const)(
+    'does not send a hands-free take (%s) that is transcribed after the chat was left',
+    async (begin) => {
+      const { result, rerender } = setup({ autoSendText: 0, handsFree: true });
+      act(() => void result.current[begin]());
+      const takeId = mockStart.mock.lastCall?.[0];
+      await settle(rerender);
+
+      act(() => result.current.abandon());
+      act(() => mockOnTranscriptionComplete('meant for the other chat', takeId));
+
+      expect(ask).not.toHaveBeenCalled();
+    },
+  );
+
+  it('still sends a take started by hand that was recording when the chat was left', () => {
+    const { result, rerender } = setup({ autoSendText: 0, handsFree: true });
+    act(() => result.current.start());
+    const takeId = mockStart.mock.lastCall?.[0];
+    mockIsListening = true;
+    act(() => rerender());
+
+    act(() => result.current.abandon());
+    act(() => mockOnTranscriptionComplete('said across the switch', takeId));
+
+    expect(ask).toHaveBeenCalledWith({ text: 'said across the switch' });
+  });
+
   it('exits a cancelled external transcription while its request is still loading', () => {
     const { result, rerender, currentText } = setup({ draft: 'my unsent draft' });
     act(() => result.current.start());
@@ -586,5 +627,107 @@ describe('useDictation', () => {
 
       expect(ask).toHaveBeenCalledWith({ text: 'half a thought this time it heard me' });
     });
+  });
+
+  it.each(['compose', 'autoSend', 'stopAndSend'] as const)(
+    'drops an in-flight answer dictation when the run ends so it never replaces the restored message or sends by itself (%s)',
+    async (mode) => {
+      const { result, rerender, currentText, setTextValue, setAnswerDraftId } = setup({
+        autoSendText: mode === 'autoSend' ? 0 : -1,
+        draft: 'partial answer',
+        deferComposerReset: true,
+        answerDraftId: 'ask-answer:a1',
+      });
+      act(() => result.current.start());
+      mockIsListening = true;
+      act(() => rerender());
+      if (mode === 'stopAndSend') {
+        act(() => mockSetTextCallback('yes please'));
+        act(() => result.current.stopAndSend());
+      }
+
+      // Run ends and autosave restores the put-aside message.
+      setAnswerDraftId(null);
+      setTextValue('put-aside message');
+      act(() => rerender());
+      await settle(rerender);
+
+      // Late callbacks arrive from the dropped answer take (even without a takeId).
+      act(() => mockSetTextCallback('late partial'));
+      act(() => mockOnTranscriptionComplete('yes please'));
+
+      expect(ask).not.toHaveBeenCalled();
+      expect(currentText()).toBe('put-aside message');
+    },
+  );
+
+  it('does not send the restored message when stop-and-send settles in the same commit that answer mode ends', () => {
+    const { result, rerender, currentText, setTextValue, setAnswerDraftId } = setup({
+      draft: 'partial answer',
+      deferComposerReset: true,
+      answerDraftId: 'ask-answer:a1',
+    });
+    act(() => result.current.start());
+    mockIsListening = true;
+    act(() => rerender());
+    act(() => mockSetTextCallback('yes please'));
+    act(() => result.current.stopAndSend());
+    mockIsListening = false;
+    mockIsLoading = true;
+    act(() => {
+      mockOnTranscriptionSettled();
+      rerender();
+    });
+
+    // External transcription finishes in the exact same commit that answer mode ends and restores the draft.
+    mockIsLoading = false;
+    setAnswerDraftId(null);
+    setTextValue('put-aside message');
+    act(() => rerender());
+
+    expect(ask).not.toHaveBeenCalled();
+    expect(currentText()).toBe('put-aside message');
+  });
+
+  it('does not abort the shared recognizer when answer mode changes after a previous take completed', () => {
+    const { result, rerender, currentText, setTextValue, setAnswerDraftId } = setup({
+      draft: '',
+      answerDraftId: null,
+    });
+    act(() => result.current.start());
+    mockIsListening = true;
+    act(() => rerender());
+    act(() => mockSetTextCallback('completed words'));
+    act(() => mockOnTranscriptionComplete('completed words'));
+    mockIsListening = false;
+    act(() => rerender());
+
+    mockAbort.mockClear();
+    setAnswerDraftId('ask-answer:a1');
+    setTextValue('');
+    act(() => rerender());
+
+    expect(mockAbort).not.toHaveBeenCalled();
+
+    // Even without calling abortRecording, any stale callback from the earlier take is ignored.
+    act(() => mockOnTranscriptionComplete('late stale words'));
+    expect(ask).not.toHaveBeenCalled();
+    expect(currentText()).toBe('');
+  });
+
+  it('aborts a pending microphone startup when answer mode changes before listening begins', () => {
+    const { result, rerender, setAnswerDraftId } = setup({
+      draft: '',
+      answerDraftId: 'ask-answer:a1',
+    });
+    // Mic permission is still pending, so isListening and isLoading are both false.
+    act(() => result.current.start());
+    expect(mockIsListening).toBe(false);
+    mockAbort.mockClear();
+
+    setAnswerDraftId(null);
+    act(() => rerender());
+
+    expect(mockAbort).toHaveBeenCalledTimes(1);
   });
 });

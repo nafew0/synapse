@@ -24,7 +24,6 @@ const {
   documentParserMimeTypes,
   getEndpointFileConfig,
   resolveUploadLLMDeliveryPath,
-  isNativelyReadableText,
   resolveSandboxFilename,
   canToolResourceConsume,
   isMessageFileUpload,
@@ -35,6 +34,7 @@ const {
 const { logger, runAsSystem } = require('@librechat/data-schemas');
 const { createServiceMeter } = require('~/server/services/serviceMeter');
 const {
+  isRagEnabled,
   sanitizeFilename,
   getSafeErrorMetadata,
   isMissingStorageError,
@@ -54,12 +54,14 @@ const {
   shouldEscalateToOcr,
   processTextWithTokenLimit,
   processAudioFile,
+  extractContextText,
   extractInspectableFileText,
+  persistExtractedTextFile,
   assertExtractedTextInspectable,
   getFileExtractionLogDetails,
   resolveUploadFallback,
   MAX_STORED_EXTRACTED_TEXT_BYTES,
-  inspectContent,
+  inspectLargeContent,
   extractFileContent,
   hasActiveFileFieldPolicy,
   sendUploadSuccess,
@@ -70,6 +72,7 @@ const {
   createRecordExists,
   createStoredUploadDelete,
   withStoredUploadCleanup,
+  createOwnedFileWriter,
   recordAgentUpload,
   resolveAgentUploadBasePath,
   shouldConvertAgentUploadImage,
@@ -206,6 +209,12 @@ const getDeleteMethod = ({ source, deletionMethods }) => {
   return deleteFile;
 };
 
+const createOwnedFile = createOwnedFileWriter({
+  createFile: (...args) => db.createFile(...args),
+  isOwnerActive: (userId) => db.isAgentTriggerPrincipalActive(userId),
+  removeRecord: (fileId) => db.deleteFile(fileId),
+});
+
 const resolveUploadDeleteFile = (source) =>
   createStoredUploadDelete({
     source,
@@ -229,6 +238,8 @@ const resolveUploadDeleteFile = (source) =>
 const processDeleteRequest = async ({ req, files }) => {
   const resolvedFileIds = new Set();
   const failedFileIds = new Set();
+  const removedFileIds = new Set();
+  const ragEnabled = isRagEnabled(process.env.RAG_API_URL);
   const deletionMethods = {};
   const promises = [];
 
@@ -252,6 +263,8 @@ const processDeleteRequest = async ({ req, files }) => {
         isFileStorageClean: db.isFileStorageClean,
         fileStorage: getFileStorage(),
         logger,
+        ragEnabled,
+        onRemoval: () => removedFileIds.add(file.file_id),
       }),
       promises,
       resolvedFileIds,
@@ -264,12 +277,19 @@ const processDeleteRequest = async ({ req, files }) => {
     {
       deletedFileIds: [...resolvedFileIds],
       failedFileIds: [...failedFileIds],
+      removedFileIds,
       files,
       userId: req.user.id,
+      tenantId: req.user.tenantId,
+      settleHours: req.config?.fileConfig?.vectorUploadSettleHours,
+      fileConfig: req.config?.fileConfig,
+      ragEnabled,
     },
     {
       deleteFiles: db.deleteFiles,
+      getClaimedFiles: db.getClaimedFiles,
       removeAgentResourceFilesFromAllAgents: db.removeAgentResourceFilesFromAllAgents,
+      failTrashedFiles: db.failTrashedFiles,
       logger,
     },
   );
@@ -535,7 +555,9 @@ const processImageFile = async ({ req, res, metadata, returnFile = false, sseStr
     return fileInfo;
   }
 
-  const result = await withStoredUploadCleanup(storedCleanup, () => db.createFile(fileInfo, true));
+  const result = await withStoredUploadCleanup(storedCleanup, () =>
+    createOwnedFile(fileInfo, true),
+  );
   sendUploadSuccess(res, sseStream, 'File uploaded and processed successfully', result);
 };
 
@@ -843,28 +865,27 @@ const resolveContextExtraction = async ({
     throw new Error(`File type ${file.mimetype} is not supported for text parsing.`);
   }
 
-  /**
-   * A document type the admin routed to configured text extraction: prefer RAG `/text`, but fall
-   * back to the built-in document parser (not raw native text) when RAG is unavailable, so a
-   * transient outage doesn't degrade a docx/pdf to unreadable bytes. Only the RAG extraction is
-   * inside the fallback catch: a downstream persistence failure (size guard, DB, agent-resource
-   * mutation) must surface as itself, not trigger a second extraction attempt.
-   */
-  if (shouldUseConfiguredText) {
-    try {
-      const configuredText = await parseText({ req, file, file_id, allowNativeFallback: false });
-      return {
-        text: configuredText.text,
-        bytes: configuredText.bytes,
-        type: file.mimetype,
-        ocrApplied: false,
-      };
-    } catch (err) {
-      logger.warn(
-        `[processAgentFileUpload] Configured RAG text extraction unavailable for "${file.originalname}", using built-in document parser:`,
-        err,
-      );
-      const documentText = await readDocumentText({
+  /* A document routed to configured text extraction falls back to the built-in parser, never to
+   * raw native text; native decoding is kept for types that are already text. */
+  return extractContextText({
+    mimeType: file.mimetype,
+    filename: file.originalname,
+    fileLabel: logDetails(undefined).fileLabel,
+    shouldUseConfiguredText,
+    filters: appConfig?.filters,
+    parseText: async (allowNativeFallback) => {
+      const { text, bytes } = await parseText({
+        req,
+        file,
+        file_id,
+        allowNativeFallback,
+        ragApiUrl: process.env.RAG_API_URL,
+        allowWindows1252: fileConfig.text?.allowWindows1252Fallback ?? true,
+      });
+      return { text, bytes, type: file.mimetype, ocrApplied: false };
+    },
+    resolveDocumentText: () =>
+      readDocumentText({
         req,
         file,
         ocrAvailable: isOcrConfigured,
@@ -872,25 +893,11 @@ const resolveContextExtraction = async ({
         onRecognize,
         res,
         logDetails,
-      });
-      if (!documentText) {
-        throw new Error(
-          `Unable to extract text from "${file.originalname}". RAG text extraction was unavailable and the built-in parser produced no result.`,
-        );
-      }
-      return documentText;
-    }
-  }
-
-  /* Native decoding is meaningful only for types that are already text; anything else needs a
-   * real extractor, and its absence surfaces as an error rather than as mojibake. */
-  const { text, bytes } = await parseText({
-    req,
-    file,
-    file_id,
-    allowNativeFallback: isNativelyReadableText(file.mimetype),
+      }),
+    extractInspectable: extractInspectableFileText,
+    log: logger,
+    details: logDetails,
   });
-  return { text, bytes, type: file.mimetype, ocrApplied: false };
 };
 
 /**
@@ -966,7 +973,7 @@ const persistExtractedText = async ({
     });
   }
 
-  return db.createFile(fileInfo, true);
+  return createOwnedFile(fileInfo, true);
 };
 
 /**
@@ -1172,7 +1179,7 @@ const persistPreparedFile = async ({
     ...retentionExpiry,
   };
 
-  return db.createFile(fileInfo, true);
+  return createOwnedFile(fileInfo, true);
 };
 
 /**
@@ -1732,50 +1739,7 @@ const processAgentFileUpload = async ({ req, res, metadata, sseStream }) => {
       });
     const { fileLabel: extractionFileLabel } = getExtractionLogDetails(undefined);
 
-    /**
-     * @param {object} params
-     * @param {string} params.text
-     * @param {boolean} params.isTranscript
-     * @return {Promise<void>}
-     */
-    const createTextFile = async ({ text, isTranscript = false, preparation }) => {
-      if (!isTranscript) {
-        assertExtractedTextInspectable({
-          filters: appConfig?.filters,
-          text,
-        });
-      }
-      const textBytes = Buffer.byteLength(text, 'utf8');
-      if (textBytes > MAX_STORED_EXTRACTED_TEXT_BYTES) {
-        throw new Error(
-          `Extracted text from "${file.originalname}" exceeds the ${MAX_STORED_EXTRACTED_TEXT_BYTES / megabyte}MB storage limit (${Math.round(textBytes / megabyte)}MB). Try a shorter document.`,
-        );
-      }
-      if (
-        hasActiveFileFieldPolicy(appConfig?.filters, [
-          isTranscript ? 'transcript' : 'extracted_text',
-        ])
-      ) {
-        const content = isTranscript ? { transcript: text } : { extractedText: text };
-        const finding = inspectContent(extractFileContent(content), {
-          filters: appConfig.filters,
-        });
-        if (finding != null) {
-          const blockResponse = contentFilterBlockResponse(finding);
-          if (sseStream) {
-            sseStream.sendError({
-              ...blockResponse,
-              code: 400,
-              temp_file_id,
-              tool_resource,
-              display_to_user: true,
-            });
-          } else {
-            res.status(400).json(blockResponse);
-          }
-          return;
-        }
-      }
+    const storeTextFile = async (text, preparation) => {
       const isImageFile = file.mimetype.startsWith('image');
       const source = getFileStrategy(appConfig, { isImage: isImageFile });
       const { handleFileUpload } = getStrategyFunctions(source);
@@ -1834,15 +1798,47 @@ const processAgentFileUpload = async ({ req, res, metadata, sseStream }) => {
         ...retentionExpiry,
       };
 
-      const result = await recordAgentUpload({
+      return recordAgentUpload({
         cleanup: storedCleanup,
         link: agentFileLink,
         addLink: db.addAgentResourceFile,
         removeLinks: db.removeAgentResourceFiles,
-        createRecord: () => db.createFile(fileInfo, true),
+        createRecord: () => createOwnedFile(fileInfo, true),
       });
-      sendUploadSuccess(res, sseStream, 'Agent file uploaded and processed successfully', result);
     };
+
+    /**
+     * @param {object} params
+     * @param {string} params.text
+     * @param {boolean} [params.isTranscript]
+     * @param {object} [params.preparation] How the file was prepared, kept on the record.
+     * @return {Promise<void>}
+     */
+    const createTextFile = ({ text, isTranscript = false, preparation }) =>
+      persistExtractedTextFile({
+        text,
+        isTranscript,
+        filename: file.originalname,
+        filters: appConfig?.filters,
+        tempFileId: temp_file_id,
+        toolResource: tool_resource,
+        res,
+        sseStream,
+        assertInspectable: assertExtractedTextInspectable,
+        hasActiveFieldPolicy: hasActiveFileFieldPolicy,
+        extractContent: extractFileContent,
+        inspectContent: inspectLargeContent,
+        getSignal: () => abortOnClose(res),
+        formatBlockResponse: contentFilterBlockResponse,
+        sendSuccess: (result) =>
+          sendUploadSuccess(
+            res,
+            sseStream,
+            'Agent file uploaded and processed successfully',
+            result,
+          ),
+        store: (validatedText) => storeTextFile(validatedText, preparation),
+      });
 
     /* Free parser first; OCR, which bills per page, only when the parser finds a scan. */
     let scan;
@@ -1887,6 +1883,7 @@ const processAgentFileUpload = async ({ req, res, metadata, sseStream }) => {
     isMessageAttachment: messageAttachment,
     endpointConfig,
     filters: appConfig?.filters,
+    signal: abortOnClose(res),
   });
 
   const isImageFile = file.mimetype.startsWith('image');
@@ -2126,7 +2123,7 @@ const processAgentFileUpload = async ({ req, res, metadata, sseStream }) => {
     link: agentFileLink,
     addLink: db.addAgentResourceFile,
     removeLinks: db.removeAgentResourceFiles,
-    createRecord: () => db.createFile(fileInfo, true),
+    createRecord: () => createOwnedFile(fileInfo, true),
   });
 
   sendUploadSuccess(

@@ -1,17 +1,20 @@
 import { NotificationSeverity } from './enum';
 
-export type TToastAction = {
-  label: string;
-  onClick: () => void;
-};
+/** A button on a toast. Pressing it closes the toast. */
+export type ToastButton = { label: string; onClick?: () => void };
 
 /** `solid` is the standard card; `soft` is a calm tinted note for problems the user can retry */
 export type TToastTone = 'solid' | 'soft';
 
 export type TShowToast = {
   message: string;
-  /** Optional button shown inside the toast (e.g. "Report an issue"). */
-  action?: TToastAction;
+  /** A quieter line under the message, for what the message alone leaves open. */
+  description?: string;
+  /** The one thing to do about the message, such as Undo. It goes away with the toast, so the
+   *  reader needs another way to do the same. */
+  action?: ToastButton;
+  /** The way out: stops the work a loading toast stands for, or declines `action`. */
+  cancel?: ToastButton;
   severity?: NotificationSeverity;
   showIcon?: boolean;
   /** Milliseconds on screen. `Infinity` or 0 keeps the toast until it is closed. */

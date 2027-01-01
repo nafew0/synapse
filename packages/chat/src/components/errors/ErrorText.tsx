@@ -1,12 +1,14 @@
 import { useLocalize } from '@librechat/client';
+import { ErrorTypes } from 'librechat-data-provider';
 import type { TAttachment } from 'librechat-data-provider';
 import type { ReactNode } from 'react';
 import type { ErrorSource } from '../../core/errors';
-import { classifyErrorText, errorCopyKey } from '../../core/errors';
+import { classifyErrorText, errorCopyKey, readString } from '../../core/errors';
 import { useErrorSource } from '../../react/messages/error';
 import { useMessagePartsHost } from '../../react/host';
 import { UnclassifiedError } from './ProviderError';
 import { errorRenderer } from './registry';
+import HostError from './HostError';
 
 /**
  * Renders a failed turn from whatever the server managed to persist.
@@ -41,7 +43,7 @@ export default function ErrorText({
   }
 
   const kind = classifyErrorText(text);
-  if (kind.kind === 'langchain') {
+  if (kind.kind === 'langchain' || kind.kind === 'sentence') {
     return localize(kind.key);
   }
   if (kind.kind === 'prose') {
@@ -58,6 +60,10 @@ export default function ErrorText({
     if (copyKey != null) {
       return localize(copyKey);
     }
+  }
+
+  if (readString(payload, 'type') === ErrorTypes.HOST_ERROR) {
+    return <HostError json={payload} />;
   }
 
   return <UnclassifiedError json={json} text={text} message={message} />;

@@ -21,7 +21,7 @@ const DUPLICATE_KEY = 11000;
 
 type Id = string | Types.ObjectId;
 
-export interface GroupDeps {
+export interface GroupAdminDeps {
   audit: Auditor;
   grantPermission: (args: {
     principalType: string;
@@ -170,7 +170,7 @@ export interface GroupHandlers {
   members: GroupHandler;
 }
 
-export function createGroupHandlers(deps: GroupDeps): GroupHandlers {
+export function createGroupHandlers(deps: GroupAdminDeps): GroupHandlers {
   const { audit } = deps;
 
   async function resolveMembers(tenantId: string, subjects: string[]): Promise<UserLean[]> {

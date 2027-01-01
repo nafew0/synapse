@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
 import { createHmac } from 'node:crypto';
 import { isTriggered, readTurnKind } from '../agents/chat/origin';
+import { getRunSecrets } from '../agents/host/context';
 
 export const AGENT_TRIGGER_SCOPE = 'agent_trigger';
 
@@ -50,11 +51,20 @@ export const generateKbToken = (tenantId: string, expireIn: string = '5m'): stri
  * Signs one request to the RAG API. `entities` names the `entity_id` that request sends, so the
  * RAG API can refuse any other; it is empty when the request stays in the user's own scope.
  */
-export const generateRagToken = (userId: string, entityId?: string): string => {
+export const signRagToken = (userId: string, entityId?: string): string => {
   return jwt.sign({ id: userId, entities: entityId ? [entityId] : [] }, getRagJwtSecret(), {
     expiresIn: '5m',
     algorithm: 'HS256',
   });
+};
+
+/** Signs a person in to the RAG API, which may take a question to the web process. */
+export type RagTokenSigner = (userId: string, entityId?: string) => string | Promise<string>;
+
+/** `signRagToken`, by the web process where a run executes elsewhere: that one has no secret. */
+export const generateRagToken = async (userId: string, entityId?: string): Promise<string> => {
+  const secrets = getRunSecrets();
+  return secrets ? secrets.search(entityId) : signRagToken(userId, entityId);
 };
 
 /** Mint the server-only identity used by durable agent trigger admission. */
@@ -83,9 +93,12 @@ export const isAgentTriggerRequest = (req?: AgentTriggerRequest): boolean => {
   }
 };
 
-/** Skip the shared loopback IP bucket while retaining per-user and concurrency limits. */
-export const exemptAgentTriggerFromIpLimiter = (req?: AgentTriggerRequest): boolean =>
+/** Whether the server's own trigger sent it: by its origin once that is known, else by its token. */
+export const isTriggerTurn = (req?: AgentTriggerRequest): boolean =>
   readTurnKind(req) === undefined ? isAgentTriggerRequest(req) : isTriggered(req);
+
+/** Skip the shared loopback IP bucket while retaining per-user and concurrency limits. */
+export const exemptAgentTriggerFromIpLimiter: typeof isTriggerTurn = isTriggerTurn;
 
 export const FIXED_SCHEDULE_SCOPE = 'fixed_schedule_v1';
 export const FIXED_SCHEDULE_DISPATCH_PATH = '/api/agents/chat/fixed/dispatch';

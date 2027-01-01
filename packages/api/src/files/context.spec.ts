@@ -1,7 +1,7 @@
 import { FileSources } from 'librechat-data-provider';
 import type { IMongoFile } from '@librechat/data-schemas';
 import type { TFile } from 'librechat-data-provider';
-import { getAttachmentTitleText, extractFileContext } from './context';
+import { extractFileContext, getAttachmentTitleText } from './context';
 
 const file = (filename?: string): TFile => ({ filename }) as TFile;
 
@@ -30,6 +30,7 @@ describe('getAttachmentTitleText', () => {
     expect(getAttachmentTitleText([file(), file()])).toBe('');
   });
 });
+
 describe('extractFileContext', () => {
   const tokenCountFn = (text: string) => text.length;
   const req = { config: { fileConfig: {} } } as Parameters<typeof extractFileContext>[0]['req'];
@@ -89,5 +90,21 @@ describe('extractFileContext', () => {
     expect(
       await extractFileContext({ attachments: [attachment({})], req, tokenCountFn }),
     ).toBeUndefined();
+  });
+
+  it('names the files whose text it holds', async () => {
+    const attachments = [
+      { file_id: 'read', filename: 'a.txt', text: 'Tangerine', llmDeliveryPath: 'text' },
+      { file_id: 'empty', filename: 'b.txt', text: '', llmDeliveryPath: 'text' },
+      { file_id: 'tool', filename: 'c.txt', text: 'Not for the model', llmDeliveryPath: 'none' },
+    ];
+    const sent: (string | undefined)[] = [];
+    const context = await extractFileContext({
+      attachments,
+      onSentFile: ({ file_id }) => sent.push(file_id),
+      tokenCountFn: (text) => text.length,
+    });
+    expect(context).toContain('Tangerine');
+    expect(sent).toEqual(['read']);
   });
 });

@@ -35,13 +35,13 @@ import type { ReleaseResult } from './retentionFiles';
 import { buildCursorPredicate, decodeFileCursor, encodeFileCursor } from './fileCursor';
 import { matchProjectFiles, projectFileRefs } from '~/utils/projectFiles';
 import { fileContentUpdate, writesFileContent } from './fileContent';
+import { findChatFileIds, findUsedFileIds } from './usedFiles';
 import { tenantSafeBulkWrite } from '~/utils/tenantBulkWrite';
 import { escapeRegExp, matchStoredURL } from '~/utils/string';
 import { readResponseArtifactCatalog } from './artifacts';
 import { detachPurgedMessageFile } from './messageFiles';
 import { createFileTrashMethods } from './fileTrash';
 import { releaseHeldFiles } from './retentionFiles';
-import { findUsedFileIds } from './usedFiles';
 import logger from '../config/winston';
 
 /** A loaded file record, named by the fields that identify it: `file_id` is not unique alone. */
@@ -63,6 +63,7 @@ export type WorkspaceImportRecord = {
 };
 
 export type ClearFileEmbeddingsParams = {
+  deletionToken?: string;
   file_id: string;
   userId: string;
   tenantId?: string | null;
@@ -588,6 +589,11 @@ export function createFileMethods(mongoose: typeof import('mongoose')): ReturnTy
   ) => Promise<IMongoFile[]>;
   getAgentUploadIds: (fileIds: string[], userId: string) => Promise<string[]>;
   getUsedFileIds: (fileIds: string[], tenantId?: string | null) => Promise<string[]>;
+  /** The ids of the files these chats carry that this user owns. */
+  getChatFileIds: (
+    conversationIds: string[],
+    scope: { userId: string; tenantId?: string | null },
+  ) => Promise<string[]>;
   getCodeGeneratedFiles: (
     conversationId: string,
     threadFileIds?: string[],
@@ -596,6 +602,7 @@ export function createFileMethods(mongoose: typeof import('mongoose')): ReturnTy
   ) => Promise<IMongoFile[]>;
   getUserCodeFiles: (fileIds: string[], ownerScope: FileOwnerScope) => Promise<IMongoFile[]>;
   getOwnedFiles: (fileIds: string[], owner: FileOwnerScope) => Promise<OwnedFileRecord[]>;
+  getOwnedFileContents: (fileIds: string[], owner: FileOwnerScope) => Promise<IMongoFile[]>;
   getDeferredProvisionFiles: (
     fileIds: string[],
     ownerScope: FileOwnerScope,
@@ -1111,15 +1118,20 @@ export function createFileMethods(mongoose: typeof import('mongoose')): ReturnTy
       return tagged.slice(0, limit + 1);
     };
 
-    const [rows, total, facetRows] = await Promise.all([
+    // Facets cover the full library, independent of filters and the page cursor.
+    const countWithFacets = includeTotal && includeFacets && !search && !source && !context;
+    const [rows, filteredTotal, facetRows] = await Promise.all([
       fetchRows(),
-      includeTotal ? File.countDocuments(baseFilter) : Promise.resolve(undefined),
+      includeTotal && !countWithFacets
+        ? File.countDocuments(baseFilter)
+        : Promise.resolve(undefined),
       includeFacets
-        ? File.aggregate<FileListFacets>([
+        ? File.aggregate<FileListFacets & { total?: number }>([
             { $match: facetsMatch },
             {
               $group: {
                 _id: null,
+                ...(countWithFacets && { total: { $sum: 1 } }),
                 sources: { $addToSet: { $ifNull: ['$source', null] } },
                 contexts: { $addToSet: { $ifNull: ['$context', null] } },
               },
@@ -1151,6 +1163,7 @@ export function createFileMethods(mongoose: typeof import('mongoose')): ReturnTy
       });
     }
 
+    const total = countWithFacets ? (facetRows?.[0]?.total ?? 0) : filteredTotal;
     const facets =
       facetRows !== undefined
         ? {
@@ -1662,6 +1675,12 @@ export function createFileMethods(mongoose: typeof import('mongoose')): ReturnTy
     }
   }
 
+  const ownedBy = (fileIds: string[], owner: FileOwnerScope): QueryFilter<IMongoFile> => ({
+    file_id: { $in: fileIds },
+    user: owner.userId,
+    $and: [{ tenantId: owner.tenantId ?? null }],
+  });
+
   /**
    * Files of exactly this user and tenant, by ID. An owner without a tenant gets only files
    * without one. A missing file is left out of the result, and a failed query throws.
@@ -1671,12 +1690,16 @@ export function createFileMethods(mongoose: typeof import('mongoose')): ReturnTy
     owner: FileOwnerScope,
   ): Promise<OwnedFileRecord[]> {
     if (!fileIds.length) return [];
-    const files = await getFiles({
-      file_id: { $in: fileIds },
-      user: owner.userId,
-      $and: [{ tenantId: owner.tenantId ?? null }],
-    });
-    return files ?? [];
+    return (await getFiles(ownedBy(fileIds, owner))) ?? [];
+  }
+
+  /** The same files with the text that was read from them when they were uploaded. */
+  async function getOwnedFileContents(
+    fileIds: string[],
+    owner: FileOwnerScope,
+  ): Promise<IMongoFile[]> {
+    if (!fileIds.length) return [];
+    return (await getFiles(ownedBy(fileIds, owner), null, {})) ?? [];
   }
 
   /**
@@ -1927,6 +1950,7 @@ export function createFileMethods(mongoose: typeof import('mongoose')): ReturnTy
     const File = mongoose.models.File as Model<IMongoFile>;
     /* Tenant middleware adds its own predicate; it must not replace the snapshot scope. */
     const query: QueryFilter<IMongoFile> = {
+      ...(data.deletionToken && { 'storageOperations.deleting': data.deletionToken }),
       file_id: data.file_id,
       user: data.userId,
       $and: [{ tenantId: data.tenantId ?? null }],
@@ -2012,6 +2036,7 @@ export function createFileMethods(mongoose: typeof import('mongoose')): ReturnTy
           ]
         : [];
     const query: QueryFilter<IMongoFile> = {
+      ...(data.deletionToken && { 'storageOperations.deleting': data.deletionToken }),
       file_id: data.file_id,
       user: data.userId,
       $and: [{ tenantId: data.tenantId ?? null }],
@@ -2061,7 +2086,8 @@ export function createFileMethods(mongoose: typeof import('mongoose')): ReturnTy
   async function isFileStorageClean(data: FileStorageCleanupParams): Promise<boolean> {
     const File = mongoose.models.File as Model<IMongoFile>;
     const filter = fileStorageCleanupFilter(data);
-    delete filter['storageOperations.deleting'];
+    if (data.deletionToken) filter['storageOperations.deleting'] = data.deletionToken;
+    else delete filter['storageOperations.deleting'];
     if ((await File.exists(filter)) != null) return true;
     if (
       !data.allowMissingFileRecord ||
@@ -2415,6 +2441,7 @@ export function createFileMethods(mongoose: typeof import('mongoose')): ReturnTy
         if (!file) throw new Error('Missing file deletion snapshot');
         return {
           file_id: id,
+          deletionToken: file.deletionToken,
           userId: file.user?.toString() ?? options.userId,
           tenantId: file.tenantId,
           updatedAt: file.updatedAt,
@@ -2423,7 +2450,13 @@ export function createFileMethods(mongoose: typeof import('mongoose')): ReturnTy
           embeddedEntities: file.metadata?.embeddedEntities,
         };
       });
-      const deleteQuery = { $or: scopes.map(fileStorageCleanupFilter) };
+      // Storage is released before batch finalization. Only its last successful owner may finish.
+      const deleteQuery = {
+        $or: scopes.map((scope) => ({
+          ...fileStorageCleanupFilter(scope),
+          'storageOperations.deletionReceipt': scope.deletionToken ?? null,
+        })),
+      };
       const candidates = await File.find(deleteQuery)
         .select({ _id: 1, file_id: 1, user: 1, tenantId: 1, trashedAt: 1 })
         .lean<Pick<IMongoFile, '_id' | 'file_id' | 'user' | 'tenantId' | 'trashedAt'>[]>();
@@ -2691,9 +2724,12 @@ export function createFileMethods(mongoose: typeof import('mongoose')): ReturnTy
     getToolFilesByIds,
     getAgentUploadIds,
     getUsedFileIds: (fileIds, tenantId) => findUsedFileIds(mongoose, fileIds, tenantId ?? null),
+    getChatFileIds: (conversationIds, { userId, tenantId }) =>
+      findChatFileIds(mongoose, conversationIds, { user: userId, tenantId: tenantId ?? null }),
     getCodeGeneratedFiles,
     getUserCodeFiles,
     getOwnedFiles,
+    getOwnedFileContents,
     getDeferredProvisionFiles,
     claimCodeFile,
     commitCodeFile,

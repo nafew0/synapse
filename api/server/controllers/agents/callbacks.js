@@ -4,8 +4,8 @@ const {
   Tools,
   StepTypes,
   StepEvents,
-  ContentTypes,
   FileContext,
+  ContentTypes,
   ErrorTypes,
   UsageEvents,
   getRunStepDurationMs,
@@ -14,10 +14,11 @@ const {
 const { GraphEvents, GraphNodeKeys, summarizeEvent } = require('@librechat/agents');
 const {
   sendEvent,
+  stampToolRating,
   getModelEndUsage,
   buildModelEndUsageEvent,
   collectGoogleThoughtSignatures,
-  computeUsageCostUSD,
+  priceUsageEvent,
   captureResponseAccountingUsage,
   GenerationJobManager,
   waitForGenerationSettled,
@@ -41,12 +42,11 @@ const {
   nameSubagentServers,
   bufferSubagentUpdate,
   getAttachmentOwnership,
-  getProviderImage,
-  getImageAttachmentContent,
+  deliverImages,
   enqueueMCPFileArtifacts,
   createMCPStreamAttachmentEmitter,
   createMCPResponsesAttachmentEmitter,
-  collectToolCallIds,
+  recordContextUsage,
   createToolTimingAdapter,
   stampCommandExecutor,
   omitReasoningReplayFromDelta,
@@ -133,6 +133,20 @@ function resolveImageNameSource(data, req) {
   const prompt = typeof input === 'object' && input !== null ? input.prompt : undefined;
   return typeof prompt === 'string' && prompt.length > 0 ? prompt : req?.body?.text;
 }
+
+/**
+ * Saves a tool's image under a name drawn from its prompt, in place of the tool's own name.
+ * @param {ToolEndData} data
+ * @param {ServerRequest} req
+ */
+const createDescriptiveImageSave = (data, req) => (url, params) =>
+  saveBase64Image(url, {
+    ...params,
+    filename: buildDescriptiveImageFilename(
+      resolveImageNameSource(data, req),
+      `${data.output.name}_img`,
+    ),
+  });
 
 class ModelEndHandler {
   /**
@@ -496,24 +510,8 @@ function getDefaultHandlers({
    * of re-deriving from base rates.
    * @param {Record<string, unknown>} data
    */
-  const emitTokenUsage = ({ agentId, ...data }) => {
-    let payload = data;
-    if (usageCost?.enabled === true && usageCost.pricing) {
-      try {
-        /** Price with the producing agent's config (multi-endpoint graphs) so
-         *  the streamed/persisted cost matches the per-agent balance transaction;
-         *  `agentId` is resolved here, not forwarded to the client or rollup. */
-        const endpointTokenConfig = usageCost.resolveEndpointTokenConfig
-          ? usageCost.resolveEndpointTokenConfig({ agentId, usage_type: data.usage_type })
-          : usageCost.endpointTokenConfig;
-        payload = {
-          ...data,
-          cost: computeUsageCostUSD(data, usageCost.pricing, endpointTokenConfig),
-        };
-      } catch (err) {
-        logger.warn('[getDefaultHandlers] Failed to compute usage cost', err);
-      }
-    }
+  const emitTokenUsage = (data) => {
+    const payload = priceUsageEvent(data, usageCost);
     /** Collect the same payload the client folds so the response's usage rollup
      *  persisted on `metadata.usage` reproduces the live branch/total + cost. */
     if (usageEmitSink) {
@@ -625,6 +623,12 @@ function getDefaultHandlers({
             }
           }
         }
+        await emitForJob({ event, data });
+      },
+    },
+    [StepEvents.ON_TOOL_RATING]: {
+      handle: async (event, data) => {
+        stampToolRating({ contentParts, stepMap }, data);
         await emitForJob({ event, data });
       },
     },
@@ -851,28 +855,9 @@ function getDefaultHandlers({
         const visible =
           checkIfLastAgent(metadata?.last_agent_id, metadata?.langgraph_node) ||
           !metadata?.hide_sequential_outputs;
-        /** Capture the latest visible snapshot (last-wins) and how many usage
-         *  events preceded it BEFORE awaiting the emit. `emitEvent` can yield
-         *  (resumable SSE / Redis publish); with parallel runs active this
-         *  call's own primary usage could land in `usageEmitSink` during that
-         *  yield, pushing `latestUsageIndex` past the very event that proves the
-         *  snapshot completed — the save path would then slice it away and drop
-         *  a valid breakdown. The recorded index lets the save path persist only
-         *  when a PRIMARY usage follows this snapshot (the snapshot's call
-         *  actually invoked the model); a summarization detour emits a snapshot
-         *  whose only following usage is tagged `summarization`, which a plain
-         *  snapshot-count would over-count and wrongly drop. */
+        /** Before anything that waits; see `recordContextUsage`. */
         if (visible && contextUsageSink) {
-          contextUsageSink.latest = data;
-          contextUsageSink.count = (contextUsageSink.count ?? 0) + 1;
-          contextUsageSink.latestUsageIndex = usageEmitSink?.length ?? 0;
-          /** Which tool calls this snapshot already accounts for. A turn that
-           *  stops at the tool-call limit counts the results of the calls missing
-           *  from this set — the ones its own call produced, which no later
-           *  snapshot describes. Ids, not a content index: completion reshapes the
-           *  array (skill cards unshifted, hidden sequential output filtered), so
-           *  an index recorded here would mean something else by save time. */
-          contextUsageSink.latestToolCallIds = collectToolCallIds(contentParts);
+          recordContextUsage(contextUsageSink, data, { events: usageEmitSink, contentParts });
         }
         /** Every agent's snapshot publishes the run's context meta, hidden
          *  sequential agents included: their model calls latch tiers too, and a
@@ -1110,6 +1095,13 @@ function createToolEndCallback({
       );
     }
 
+    const emit = createMCPStreamAttachmentEmitter({
+      res,
+      streamId,
+      jobCreatedAt,
+      isStreamWritable,
+      writeAttachment,
+    });
     enqueueMCPFileArtifacts({
       artifact: output.artifact,
       metadata,
@@ -1117,13 +1109,7 @@ function createToolEndCallback({
       getOwnership: () => getAttachmentOwnership(metadata),
       artifactPromises,
       queueGeneratedFile,
-      emit: createMCPStreamAttachmentEmitter({
-        res,
-        streamId,
-        jobCreatedAt,
-        isStreamWritable,
-        writeAttachment,
-      }),
+      emit,
     });
 
     /**
@@ -1135,61 +1121,20 @@ function createToolEndCallback({
      * A tool that stored its own files (`saved_files`) sends `content` only for the model to see.
      */
     if (
-      output.artifact.content &&
+      (output.artifact.content || output.artifact.imageAttachments) &&
       output.name !== Tools.read_file &&
       !output.artifact[SAVED_FILES_ARTIFACT_KEY]
     ) {
-      /** @type {FormattedContent[]} */
-      const content = getImageAttachmentContent(output.artifact);
-      for (let i = 0; i < content.length; i++) {
-        const part = content[i];
-        if (!part) {
-          continue;
-        }
-        if (part.type !== 'image_url') {
-          continue;
-        }
-        const { url } = part.image_url;
-        artifactPromises.push(
-          (async () => {
-            const filename = buildDescriptiveImageFilename(
-              resolveImageNameSource(data, req),
-              `${output.name}_img`,
-            );
-            const file_id = output.artifact.file_ids?.[i];
-            const saving = saveBase64Image(url, {
-              req,
-              file_id,
-              filename,
-              endpoint: metadata.provider,
-              context: FileContext.image_generation,
-              toolName: output.name,
-              provider: getProviderImage(output.artifact),
-            });
-            queueGeneratedFile?.(saving, metadata);
-            const file = await saving;
-            const fileMetadata = Object.assign(file, {
-              messageId: metadata.run_id,
-              toolCallId: output.tool_call_id,
-              conversationId: metadata.thread_id,
-            });
-            if (!streamId && !res.headersSent) {
-              return fileMetadata;
-            }
-
-            if (!fileMetadata) {
-              return null;
-            }
-
-            writeAttachment(res, streamId, fileMetadata, jobCreatedAt);
-            return fileMetadata;
-          })().catch((error) => {
-            logger.error('Error processing artifact content:', error);
-            return null;
-          }),
-        );
-      }
-      return;
+      return deliverImages({
+        data,
+        req,
+        metadata,
+        artifactPromises,
+        queueGeneratedFile,
+        emit,
+        save: createDescriptiveImageSave(data, req),
+        createId: nanoid,
+      });
     }
 
     if (!isCodeArtifactToolOutput(output)) {
@@ -1557,6 +1502,15 @@ function createResponsesToolEndCallback({
       );
     }
 
+    const emit = createMCPResponsesAttachmentEmitter({
+      res,
+      tracker,
+      metadata,
+      toolCallId: output.tool_call_id,
+      isStreamWritable,
+      buildResponsesAttachment: toAttachmentData,
+      writeResponsesAttachment,
+    });
     enqueueMCPFileArtifacts({
       artifact: output.artifact,
       metadata,
@@ -1564,15 +1518,7 @@ function createResponsesToolEndCallback({
       getOwnership: () => getAttachmentOwnership(metadata),
       artifactPromises,
       queueGeneratedFile,
-      emit: createMCPResponsesAttachmentEmitter({
-        res,
-        tracker,
-        metadata,
-        toolCallId: output.tool_call_id,
-        isStreamWritable,
-        buildResponsesAttachment: toAttachmentData,
-        writeResponsesAttachment,
-      }),
+      emit,
     });
 
     /**
@@ -1584,61 +1530,20 @@ function createResponsesToolEndCallback({
      * A tool that stored its own files (`saved_files`) sends `content` only for the model to see.
      */
     if (
-      output.artifact.content &&
+      (output.artifact.content || output.artifact.imageAttachments) &&
       output.name !== Tools.read_file &&
       !output.artifact[SAVED_FILES_ARTIFACT_KEY]
     ) {
-      /** @type {FormattedContent[]} */
-      const content = getImageAttachmentContent(output.artifact);
-      for (let i = 0; i < content.length; i++) {
-        const part = content[i];
-        if (!part) {
-          continue;
-        }
-        if (part.type !== 'image_url') {
-          continue;
-        }
-        const { url } = part.image_url;
-        artifactPromises.push(
-          (async () => {
-            const filename = buildDescriptiveImageFilename(
-              resolveImageNameSource(data, req),
-              `${output.name}_img`,
-            );
-            const file_id = output.artifact.file_ids?.[i];
-            const saving = saveBase64Image(url, {
-              req,
-              file_id,
-              filename,
-              endpoint: metadata.provider,
-              context: FileContext.image_generation,
-              toolName: output.name,
-              provider: getProviderImage(output.artifact),
-            });
-            queueGeneratedFile?.(saving, metadata);
-            const file = await saving;
-            const fileMetadata = Object.assign(file, {
-              toolCallId: output.tool_call_id,
-            });
-
-            if (!fileMetadata) {
-              return null;
-            }
-
-            // For Responses API, emit attachment during streaming
-            if (res.headersSent && !res.writableEnded) {
-              const attachment = toAttachmentData(fileMetadata, output.tool_call_id);
-              writeResponsesAttachment(res, tracker, attachment, metadata);
-            }
-
-            return fileMetadata;
-          })().catch((error) => {
-            logger.error('Error processing artifact content:', error);
-            return null;
-          }),
-        );
-      }
-      return;
+      return deliverImages({
+        data,
+        req,
+        metadata,
+        artifactPromises,
+        queueGeneratedFile,
+        emit,
+        save: createDescriptiveImageSave(data, req),
+        createId: nanoid,
+      });
     }
 
     if (!isCodeArtifactToolOutput(output)) {

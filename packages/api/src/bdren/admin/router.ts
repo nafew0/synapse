@@ -3,7 +3,7 @@ import type { RequestHandler } from 'express';
 import type { KbFormatHooks, AdminFormatDeps } from '~/admin/formats';
 import type { KnowledgeDeps } from './knowledge';
 import type { UsageReportDeps } from './usage';
-import type { GroupDeps } from './groups';
+import type { GroupAdminDeps } from './groups';
 import { createProductKeyGuard, createTaskCostHandlers } from '~/usage/costs';
 import { createConsoleFormatHandlers } from './formats';
 import { createKnowledgeHandlers } from './knowledge';
@@ -27,9 +27,9 @@ export interface InstitutionAdminRouterDeps {
   index: KnowledgeDeps['index'];
   uploadBaseUrl: KnowledgeDeps['uploadBaseUrl'];
   recordAuditEntry: Parameters<typeof createAuditor>[0];
-  grantPermission: GroupDeps['grantPermission'];
-  findRoleByIdentifier: GroupDeps['findRoleByIdentifier'];
-  deleteConfig: GroupDeps['deleteConfig'];
+  grantPermission: GroupAdminDeps['grantPermission'];
+  findRoleByIdentifier: GroupAdminDeps['findRoleByIdentifier'];
+  deleteConfig: GroupAdminDeps['deleteConfig'];
   /** Institution formats; without them the console has no Formats section and pictures are refused. */
   formats?: {
     methods: AdminFormatDeps['methods'];

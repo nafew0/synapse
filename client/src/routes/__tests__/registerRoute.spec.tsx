@@ -1,8 +1,8 @@
 import React from 'react';
 import { RecoilRoot } from 'recoil';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import Registration from '~/components/Auth/Registration';
 import StartupLayout from '~/routes/Layouts/Startup';
 
@@ -110,7 +110,9 @@ describe('/register username field', () => {
       </QueryClientProvider>,
     );
 
-    await waitFor(() => expect(screen.getByLabelText('Email')).toHaveValue('invitee@example.com'));
+    await waitFor(() =>
+      expect(screen.getByLabelText('Email address')).toHaveValue('invitee@example.com'),
+    );
     expect(screen.getByLabelText('Username (optional)')).toHaveValue('');
 
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Passw0rd!' } });

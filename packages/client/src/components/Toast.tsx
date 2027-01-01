@@ -5,10 +5,12 @@ import * as RadixToast from '@radix-ui/react-toast';
 import { useDirection } from '@radix-ui/react-direction';
 import { CircleCheck, Info, OctagonAlert, RotateCcw, TriangleAlert, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import type { ToastButton } from '~/common';
 import type { ToastState } from '~/store';
 import { toastHoldsAtom, toastsAtom } from '~/store';
 import { useClearance, useLocalize } from '~/hooks';
 import { NotificationSeverity } from '~/common';
+import { Button } from './Button';
 import { Spinner } from '~/svgs';
 import { cn } from '~/utils';
 
@@ -18,6 +20,8 @@ const VISIBLE = 3;
 const GAP = 12;
 /** The card's top and bottom border, which its measured content leaves out. */
 const BORDER = 2;
+/** Buttons stand in the middle of a text up to this many lines, and at the first line of a longer one. */
+const CENTERED_LINES = 3;
 /** Outlasts the closing animations in `client/src/style.css`. */
 const EXIT_MS = 400;
 /**
@@ -94,13 +98,17 @@ const icons: Record<
 
 function ToastIcon({ severity }: { severity: NotificationSeverity }) {
   if (severity === NotificationSeverity.LOADING) {
-    return <Spinner className="size-5" tone="secondary" />;
+    return <Spinner className="size-4" tone="secondary" />;
   }
   const { Icon, tone } = icons[severity] ?? icons[NotificationSeverity.INFO];
-  return <Icon className={cn('size-5', tone)} aria-hidden="true" />;
+  return <Icon className={cn('size-4', tone)} aria-hidden="true" />;
 }
 
-type Announcement = { shown: number; message: string; assertive: boolean };
+type Announcement = { shown: number; parts: readonly string[]; assertive: boolean };
+
+/** What a screen reader says: the texts, then what the buttons offer. */
+const read = ({ message, description, cancel, action }: ToastState) =>
+  [message, description, cancel?.label, action?.label].filter((part) => part != null);
 
 /**
  * Reads each toast out. The two regions are in the page before any message is, and every message
@@ -116,7 +124,8 @@ function Announcer({ toasts }: { toasts: readonly ToastState[] }) {
   const clearing = React.useRef(new Set<number>());
 
   React.useEffect(() => {
-    for (const { key, open, shown, message, severity } of toasts) {
+    for (const toast of toasts) {
+      const { key, open, shown, severity } = toast;
       if (!open) {
         window.clearTimeout(waiting.current.get(key));
         waiting.current.delete(key);
@@ -129,7 +138,7 @@ function Announcer({ toasts }: { toasts: readonly ToastState[] }) {
       const assertive = severity === NotificationSeverity.ERROR;
       const announce = () => {
         waiting.current.delete(key);
-        setSpoken((prev) => [...prev, { shown, message, assertive }]);
+        setSpoken((prev) => [...prev, { shown, parts: read(toast), assertive }]);
         const timer = window.setTimeout(() => {
           clearing.current.delete(timer);
           setSpoken((prev) => prev.filter((entry) => entry.shown !== shown));
@@ -146,21 +155,61 @@ function Announcer({ toasts }: { toasts: readonly ToastState[] }) {
     return () => timers.forEach((group) => group.forEach((timer) => window.clearTimeout(timer)));
   }, []);
 
-  const read = (assertive: boolean) =>
+  const say = (assertive: boolean) =>
     spoken
       .filter((entry) => entry.assertive === assertive)
-      .map(({ shown, message }) => (
-        <div key={shown}>
-          {localize('com_ui_notification')} {message}
-        </div>
+      .map(({ shown, parts }) => (
+        <div key={shown}>{[localize('com_ui_notification'), ...parts].join(' ')}</div>
       ));
 
   return (
     <div className="sr-only">
-      <div aria-live="polite">{read(false)}</div>
-      <div aria-live="assertive">{read(true)}</div>
+      <div aria-live="polite">{say(false)}</div>
+      <div aria-live="assertive">{say(true)}</div>
     </div>
   );
+}
+
+/** A click leaves focus where the reader was working. */
+const keepFocus = (event: React.MouseEvent) => event.preventDefault();
+
+/** A press on a button never starts a swipe, which would swallow the click that closes the toast. */
+const keepStill = (event: React.PointerEvent) => event.stopPropagation();
+
+function ToastAction({
+  open,
+  button,
+  variant,
+  icon,
+}: {
+  open: boolean;
+  button: ToastButton;
+  variant: 'default' | 'outline-tray';
+  icon?: React.ReactNode;
+}) {
+  return (
+    <RadixToast.Close asChild>
+      <Button
+        variant={variant}
+        size="compact"
+        shape="popover-inset"
+        onMouseDown={keepFocus}
+        onPointerDown={keepStill}
+        /** The button is still there while the toast fades out, and may still have focus. */
+        onClick={() => open && button.onClick?.()}
+      >
+        {icon}
+        {button.label}
+      </Button>
+    </RadixToast.Close>
+  );
+}
+
+function countLines(node: HTMLElement): number {
+  const view = node.ownerDocument.defaultView ?? window;
+  const { lineHeight, paddingTop, paddingBottom } = view.getComputedStyle(node);
+  const height = node.scrollHeight - parseFloat(paddingTop) - parseFloat(paddingBottom);
+  return Math.round(height / parseFloat(lineHeight));
 }
 
 /** The card's content, which reports its own height so the stack can be laid out. */
@@ -173,16 +222,26 @@ function ToastBody({
 }) {
   const localize = useLocalize();
   const ref = React.useRef<HTMLDivElement>(null);
-  const { key, severity, action } = toast;
+  const text = React.useRef<HTMLDivElement>(null);
+  const [long, setLong] = React.useState(false);
+  const { key, severity, message, description, action, cancel } = toast;
+  const buttons = action != null || cancel != null;
   const soft = toast.tone === 'soft';
   const persistent = toast.duration === Infinity;
+  /** A soft toast is a note the reader can also wave away. */
+  const closable = (persistent || soft) && cancel == null;
+  /** An error is read closely and often copied, and so is anything that waits to be closed. */
+  const selectable = persistent || severity === NotificationSeverity.ERROR;
 
   React.useLayoutEffect(() => {
     const node = ref.current;
     if (node == null) {
       return;
     }
-    const measure = () => onMeasure(key, node.offsetHeight);
+    const measure = () => {
+      onMeasure(key, node.offsetHeight);
+      setLong(text.current != null && countLines(text.current) > CENTERED_LINES);
+    };
     measure();
     /** An undocked window delivers resizes through its own observer. */
     const Observer = node.ownerDocument.defaultView?.ResizeObserver ?? ResizeObserver;
@@ -198,40 +257,78 @@ function ToastBody({
     <div
       ref={ref}
       data-toast="content"
-      className={cn('flex gap-3 px-4 py-3', action == null ? 'items-start' : 'items-center')}
+      /** Buttons keep the same 8px to every edge they are near, which `popover-inset` counts on. */
+      className={cn(
+        'flex items-start gap-2.5 py-2 ps-4 text-sm',
+        buttons || closable ? 'pe-2' : 'pe-4',
+      )}
     >
       {toast.showIcon && (
-        <span key={severity} data-toast="icon" className="flex shrink-0">
+        <span key={severity} data-toast="icon" className="flex h-8 shrink-0 items-center">
           <ToastIcon severity={severity} />
         </span>
       )}
-      <RadixToast.Description
-        tabIndex={persistent ? 0 : undefined}
-        data-toast="message"
-        className="min-w-0 flex-1 overflow-y-auto overscroll-contain text-start text-sm wrap-anywhere whitespace-pre-wrap"
-      >
-        {toast.message}
-      </RadixToast.Description>
-      {action != null && (
-        <RadixToast.Action asChild altText={action.label}>
-          <button
-            type="button"
-            onClick={action.onClick}
-            className="border-border-medium bg-surface-primary text-text-primary hover:bg-surface-hover focus-visible:ring-text-primary inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors focus-visible:ring-2 focus-visible:outline-hidden motion-reduce:transition-none"
-          >
-            {soft && <RotateCcw className="size-3.5" aria-hidden="true" />}
-            {action.label}
-          </button>
-        </RadixToast.Action>
-      )}
-      {(persistent || soft) && (
-        <RadixToast.Close
-          aria-label={localize('com_ui_close')}
-          /** A click leaves focus where the reader was working. */
-          onMouseDown={(event) => event.preventDefault()}
-          className="text-text-secondary hover:bg-surface-hover hover:text-text-primary focus-visible:ring-text-primary -my-0.5 -me-1.5 inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors focus-visible:ring-2 focus-visible:outline-hidden motion-reduce:transition-none"
+      <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-0.5">
+        <div
+          ref={text}
+          tabIndex={persistent ? 0 : undefined}
+          data-toast="message"
+          /** A mouse selects the text instead of dragging the card. A finger still swipes it. */
+          onPointerDown={(event) =>
+            selectable && event.pointerType === 'mouse' && event.stopPropagation()
+          }
+          className={cn(
+            '-mx-1 min-w-0 flex-[1_1_9rem] touch-pan-y overflow-y-auto overscroll-contain px-1 py-1.5 text-start text-balance wrap-anywhere whitespace-pre-wrap',
+            'focus-visible:rounded-theme-popover-inset focus-visible:outline-offset-0',
+            selectable && 'select-text',
+          )}
         >
-          <X className="size-4" aria-hidden="true" />
+          {/* A message on its own is a sentence. It only reads as a title above a description. */}
+          {description == null ? (
+            message
+          ) : (
+            <>
+              <RadixToast.Title className="font-medium">{message}</RadixToast.Title>
+              <RadixToast.Description className="text-text-secondary">
+                {description}
+              </RadixToast.Description>
+            </>
+          )}
+        </div>
+        {buttons && (
+          <div
+            className={cn(
+              'ms-auto flex max-w-full flex-wrap justify-end gap-2',
+              long ? 'self-start' : 'self-center',
+            )}
+          >
+            {cancel != null && (
+              <ToastAction open={toast.open} button={cancel} variant="outline-tray" />
+            )}
+            {action != null && (
+              <ToastAction
+                open={toast.open}
+                button={action}
+                variant="default"
+                icon={soft ? <RotateCcw className="size-3.5" aria-hidden="true" /> : undefined}
+              />
+            )}
+          </div>
+        )}
+      </div>
+      {closable && (
+        <RadixToast.Close asChild>
+          <Button
+            variant="quiet"
+            size="compact"
+            shape="popover-inset"
+            className={cn('aspect-square shrink-0 p-0', buttons && '-ms-0.5')}
+            aria-label={localize('com_ui_close')}
+            onMouseDown={keepFocus}
+            onPointerDown={keepStill}
+          >
+            <X className="size-4" aria-hidden="true" />
+          </Button>
         </RadixToast.Close>
       )}
     </div>
@@ -347,6 +444,10 @@ function useAttention(viewport: HTMLOListElement | null, toasts: readonly ToastS
   const [pressed, setPressed] = React.useState(false);
   const [away, setAway] = React.useState(false);
   const origin = React.useRef<HTMLElement | null>(null);
+  /** The part of a toast that has focus, or had it when an update removed that part. */
+  const last = React.useRef<Element | null>(null);
+  /** Radix moves focus to the list itself when the toast that had it closes. */
+  const stranded = React.useRef(false);
   const empty = !toasts.some(({ open }) => open);
 
   React.useEffect(() => {
@@ -356,14 +457,25 @@ function useAttention(viewport: HTMLOListElement | null, toasts: readonly ToastS
     if (region == null || host == null) {
       return;
     }
-    const inside = (target: EventTarget | null) => region.contains(target as Node | null);
+    const contains = (target: EventTarget | null) => region.contains(target as Node | null);
     const onFocusIn = (event: FocusEvent) => {
-      if (!inside(event.relatedTarget)) {
+      if (!contains(event.relatedTarget)) {
         origin.current = event.relatedTarget as HTMLElement | null;
       }
+      last.current = event.target as Element;
+      stranded.current = event.target === viewport && contains(event.relatedTarget);
       setFocused(true);
     };
-    const onFocusOut = (event: FocusEvent) => setFocused(inside(event.relatedTarget));
+    const onFocusOut = (event: FocusEvent) => {
+      const left = event.target as Element;
+      setFocused(contains(event.relatedTarget));
+      /** Some browsers report a removed element like one the reader left. Only the latter stays. */
+      host.setTimeout(() => {
+        if (left.isConnected && last.current === left) {
+          last.current = null;
+        }
+      });
+    };
     const onMove = (event: PointerEvent) => event.pointerType !== 'touch' && setHovered(true);
     const onLeave = () => setHovered(false);
     const onDown = () => setPressed(true);
@@ -399,19 +511,36 @@ function useAttention(viewport: HTMLOListElement | null, toasts: readonly ToastS
     const region = viewport?.parentElement;
     const active = region?.ownerDocument.activeElement;
     const within = active != null && region?.contains(active) === true;
-    if (!empty) {
-      setFocused(within);
-      return;
-    }
-    setHovered(false);
-    setPressed(false);
-    setFocused(false);
-    if (within) {
+    const giveBack = () => {
       if (origin.current?.isConnected) {
         origin.current.focus();
       } else {
         (active as HTMLElement).blur();
       }
+    };
+    if (!empty) {
+      setFocused(within);
+      /** Focus on the list shows nowhere and would keep the other toasts up. */
+      if (stranded.current && active === viewport) {
+        giveBack();
+      }
+      stranded.current = false;
+      /** An update can take away the button that had focus, which leaves it on the page itself. */
+      if (last.current?.isConnected === false) {
+        last.current = null;
+        if (active === region?.ownerDocument.body) {
+          origin.current?.focus();
+        }
+      }
+      return;
+    }
+    last.current = null;
+    stranded.current = false;
+    setHovered(false);
+    setPressed(false);
+    setFocused(false);
+    if (within) {
+      giveBack();
     }
     origin.current = null;
   }, [empty, toasts, viewport]);
@@ -555,6 +684,9 @@ export function Toaster({
         ref={setViewport}
         className={cn(placements[position], side === 'bottom' && BOTTOM, viewportClassName)}
         label={`${localize('com_ui_notifications')} ({hotkey})`}
+        /** An open dialog hides the rest of the page from screen readers, but not live regions. This
+         *  keeps the buttons on a toast reachable. The announcer above does the talking. */
+        aria-live="off"
       />
     </RadixToast.Provider>
   );

@@ -1489,6 +1489,9 @@ export const AUDIT_ACTIONS = [
   'audit.read',
   'audit.exported',
   'audit.purged',
+  /** A secret saved for or removed from an agent; target `{ type: 'agent_secret', id, name }`. */
+  'agent_secret.set',
+  'agent_secret.removed',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -1593,6 +1596,8 @@ export const AUDIT_ACTION_CATEGORY: Record<AuditAction, AuditCategory> = {
   'langfuse.updated': 'config',
   'skill_credential.set': 'credential',
   'skill_credential.deleted': 'credential',
+  'agent_secret.set': 'credential',
+  'agent_secret.removed': 'credential',
   'passkey.registered': 'auth',
   'passkey.removed': 'auth',
   'dead_letter.requeued': 'agent_run',

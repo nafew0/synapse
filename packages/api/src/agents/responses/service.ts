@@ -1,6 +1,9 @@
 import type { DocumentBlock } from '~/types';
+import type { UsageRecord } from '../meter';
+import { hasNothingToSend, invokesSkill, NOTHING_TO_SEND_MESSAGE } from '../remote/empty';
 import { hasNonPersistableDocumentUrl } from '../remote/documentUrl';
 import { describeInvalidParameter } from '../remote/ranges';
+import { readPartFileIds } from '../remote/fileIds';
 /**
  * Open Responses API Service
  *
@@ -11,6 +14,7 @@ import { createHash } from 'node:crypto';
 import { ContentTypes } from 'librechat-data-provider';
 import type { ResponsesToolSchemaLimits } from 'librechat-data-provider';
 import type { ProcessedToolCall } from '@librechat/agents';
+import type { FilePlace } from '@librechat/data-schemas';
 import type { Response as ServerResponse } from 'express';
 import type {
   FunctionCallOutputItemParam,
@@ -61,7 +65,7 @@ import {
   type StreamHandlerConfig,
 } from './handlers';
 import { declaredClientToolNames, validateClientTools } from './clientTools';
-import { isResponseItemId, submittedResponseItem } from './replayItem';
+import { isResponseItemId, submittedFiles, submittedResponseItem } from './replayItem';
 import { extractFileContent } from '~/protection/adapters/submissions';
 import { describeInvalidCodeDecision } from '~/code/decision';
 import { createMcpServerNameResolver } from '../mcpIdentity';
@@ -104,10 +108,12 @@ function completedRunStepTool(
     typeof call.output !== 'string'
   )
     return undefined;
+  /** These arguments are the dispatcher's, which the caller has not seen under the tool's name. */
+  const forwarded = 'dispatched' in call && call.dispatched != null;
   return {
     id: call.id,
     output: call.output,
-    ...('args' in call && typeof call.args === 'string' ? { args: call.args } : {}),
+    ...(!forwarded && 'args' in call && typeof call.args === 'string' ? { args: call.args } : {}),
   };
 }
 
@@ -133,6 +139,8 @@ export function validateResponseRequest(
   options: {
     deferStoredToolOutputs?: boolean;
     toolSchemaLimits?: Partial<ResponsesToolSchemaLimits>;
+    /** The agent asked for, which decides what a system message of the caller is. */
+    agent?: Parameters<typeof hasNothingToSend>[1];
   } = {},
 ): RequestValidationResult {
   if (!body || typeof body !== 'object') {
@@ -226,6 +234,18 @@ export function validateResponseRequest(
     if (toolExchangeError !== undefined) {
       return { valid: false, error: toolExchangeError };
     }
+  }
+
+  /** An earlier response brings its conversation, so only a first turn can be judged here. */
+  if (
+    !request.previous_response_id &&
+    !invokesSkill(request) &&
+    hasNothingToSend(
+      convertInputToMessages(request.input as ResponseRequest['input']),
+      options.agent,
+    )
+  ) {
+    return { valid: false, error: NOTHING_TO_SEND_MESSAGE };
   }
 
   return { valid: true, request: request as unknown as ResponseRequest };
@@ -402,6 +422,7 @@ export type InternalToolCallPart = {
  */
 export type InternalMessage = {
   [submittedResponseItem]?: string;
+  [submittedFiles]?: FilePlace[];
   messageId?: string;
   role: 'system' | 'user' | 'assistant';
   content: string | Array<InternalContentPart | InternalToolCallPart>;
@@ -458,11 +479,13 @@ export function convertInputToMessages(
       const messageItem = item;
 
       let content: InternalMessage['content'];
+      let named: FilePlace[] = [];
 
       if (typeof messageItem.content === 'string') {
         content = messageItem.content;
       } else if (Array.isArray(messageItem.content)) {
         content = convertContentParts(messageItem.content, files);
+        named = messageItem.role === 'user' ? readFilePlaces(messageItem.content) : [];
       } else {
         content = '';
       }
@@ -484,6 +507,7 @@ export function convertInputToMessages(
       messages.push({
         role,
         content,
+        ...(named.length && { [submittedFiles]: named }),
         ...(messageItem.role === 'assistant' &&
           isResponseItemId(messageItem.id) && { [submittedResponseItem]: messageItem.id }),
       });
@@ -542,6 +566,17 @@ export function convertInputToMessages(
   }
 
   return messages;
+}
+
+/** The stored files that content parts name, by their places in what `convertContentParts` makes. */
+function readFilePlaces(parts: (InputContent | ModelContent)[]): FilePlace[] {
+  let part = 0;
+  return parts.flatMap((source) => {
+    if (!convertContentParts([source]).length) return [];
+    const named = readPartFileIds([source]).map((file_id) => ({ file_id, part }));
+    part += 1;
+    return named;
+  });
 }
 
 /** Maps Open Responses content parts to the content parts LibreChat persists. */
@@ -1411,6 +1446,8 @@ export interface ResponseAggregator {
   mcpServerNames: Map<string, string>;
   /** What the run's subagents did, by the call_id that started each, for canonical persistence */
   subagents: SubagentBuffers;
+  /** The context and the cost of the run so far, for canonical persistence */
+  readUsage?: () => UsageRecord | undefined;
   usage: {
     inputTokens: number;
     outputTokens: number;

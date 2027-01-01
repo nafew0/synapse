@@ -15,6 +15,8 @@ import type { GoogleClientOptions, VertexAIClientOptions } from '@librechat/agen
 import type { GoogleAIToolType } from '@librechat/agents/langchain/google-common';
 import type * as t from '~/types';
 import { mergeGoogleHeaders } from '~/utils/headers';
+import { warnUnsupportedSocks } from '~/utils/proxy';
+import { toSendableAddress } from '~/utils/env';
 import { resolveGoogleAuth } from './auth';
 import { isEnabled } from '~/utils';
 
@@ -714,6 +716,7 @@ export function getGoogleConfig(
 
   // If we have a GCP project => Vertex AI
   if (provider === Providers.VERTEXAI) {
+    warnUnsupportedSocks('Google Vertex AI sign-in', 'https://oauth2.googleapis.com/token');
     (llmConfig as VertexAIClientOptions).authOptions = removeNullishValues(
       {
         ...(hasServiceKeyCredentials(serviceKey) && { credentials: { ...serviceKey } }),
@@ -779,7 +782,7 @@ export function getGoogleConfig(
   }
 
   if (reverseProxyUrl) {
-    (llmConfig as GoogleClientOptions).baseUrl = reverseProxyUrl;
+    (llmConfig as GoogleClientOptions).baseUrl = toSendableAddress(reverseProxyUrl);
   }
 
   if (authHeader) {

@@ -2,12 +2,16 @@ import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { getTenantId } from '@librechat/data-schemas';
 import { Constants, scheduleMCPOutcomeSchema } from 'librechat-data-provider';
+import type { PluginNote } from 'librechat-data-provider';
 import type { RequestHandler } from 'express';
 import type { ChatMessage, ChatCompletionResponse, ToolCall, ServerToolResult } from './types';
 import type { ConversationWriteContext } from '~/conversations/save';
+import type { FindKeyAnswer } from '~/apiKeys/chats';
+import type { UsageRecord } from '../meter';
 import { requireResponseStorageWrite } from '../responses/foreground';
 import { getConversationWriteContext } from '~/conversations/save';
 import { buildResponseInputChain } from '../responses/persistence';
+import { getLimitedKeyId } from '~/apiKeys/chats';
 import { MAX_STORED_CHAT_INPUTS } from './limits';
 import { sendErrorResponse } from './service';
 
@@ -45,6 +49,8 @@ const receipt = z.object({
   incomplete: z.boolean(),
   nullContent: z.boolean(),
   mcp: z.array(scheduleMCPOutcomeSchema).optional(),
+  /** The API key that received the answer. */
+  keyId: z.string().optional(),
 });
 export class ChatStorageError extends Error {
   constructor() {
@@ -70,7 +76,9 @@ interface MessageRow {
   expiredAt?: Date;
   content?: Part[];
   text?: string;
+  metadata?: UsageRecord;
   chatCompletionReceipt?: unknown;
+  pluginContext?: PluginNote[];
 }
 type ChatReservation = { target: string; token: string; fresh: boolean; messageRefs: string[] };
 interface WriteDeps {
@@ -177,10 +185,13 @@ function visibleText(parts: Part[]): string {
 export async function saveStoredChatCompletion(
   req: Parameters<typeof getConversationWriteContext>[0],
   conversationId: string,
-  input: ChatMessage[],
+  input: (ChatMessage & { pluginContext?: PluginNote[] })[],
   response: ChatCompletionResponse,
   deps: WriteDeps,
   signal?: AbortSignal,
+  keyId?: string,
+  /** The context and the cost of the run. */
+  record?: UsageRecord,
 ): Promise<void> {
   if (input.length > MAX_STORED_CHAT_INPUTS) throw new ChatStorageError();
   const context = getConversationWriteContext(req);
@@ -248,6 +259,7 @@ export async function saveStoredChatCompletion(
             sender: message.role,
             text: visibleText(content),
             content,
+            ...(message.pluginContext?.length && { pluginContext: message.pluginContext }),
           },
           { ...options, chatPublicationRow: reservation.messageRefs[savedIds.length] },
         ),
@@ -276,6 +288,7 @@ export async function saveStoredChatCompletion(
           sender: 'Assistant',
           text: assistant.content ?? '',
           content,
+          ...(record && { metadata: record }),
         },
         {
           ...options,
@@ -293,6 +306,7 @@ export async function saveStoredChatCompletion(
             incomplete: assistant.tool_results_incomplete === true,
             nullContent: assistant.content === null,
             ...(response.mcp && { mcp: response.mcp }),
+            ...(keyId && { keyId }),
           },
         },
       ),
@@ -408,6 +422,27 @@ function readInput(row: MessageRow, entry: InputLayout) {
     ...(list.length && { tool_calls: list }),
   };
 }
+/**
+ * Lets a key that reaches only its own chats name a conversation in which it received an answer.
+ * A completion loads no history: its caller sends it, so there is nothing to cut off here.
+ */
+export function createChatContinuationCheck(deps: {
+  findKeyAnswer: FindKeyAnswer;
+}): RequestHandler {
+  return async (req, res, next) => {
+    const keyId = getLimitedKeyId(req);
+    const id = req.body?.conversation_id;
+    if (!keyId || typeof id !== 'string') return next();
+    try {
+      const user = (req.user as { id: string }).id;
+      const received = await deps.findKeyAnswer({ user, keyId, id });
+      if (received?.conversationId === id) return next();
+      sendErrorResponse(res, 404, 'Conversation not found');
+    } catch (error) {
+      next(error);
+    }
+  };
+}
 export function createStoredChatReader(deps: ReadDeps, messages = false): RequestHandler {
   return async (req, res) => {
     const principal = req.user as { id?: string; tenantId?: string } | undefined;
@@ -435,6 +470,8 @@ export function createStoredChatReader(deps: ReadDeps, messages = false): Reques
       const parsed = receipt.safeParse(row.chatCompletionReceipt);
       if (!parsed.success) return void missing();
       const data = parsed.data;
+      const limited = getLimitedKeyId(req);
+      if (limited && data.keyId !== limited) return void missing();
       const readParent = (sealed?: boolean) =>
         deps.getConvo(user, row.conversationId, {
           omitMessages: true,

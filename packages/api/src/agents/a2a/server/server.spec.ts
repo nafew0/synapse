@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ErrorTypes, EModelEndpoint } from 'librechat-data-provider';
 import { Role, TaskState, ListTasksRequest, SendMessageRequest } from '@a2a-js/sdk';
 import type { StreamResponse, Task } from '@a2a-js/sdk';
 import type { IUser } from '@librechat/data-schemas';
@@ -14,6 +15,7 @@ import {
   stopDatabase,
   startDatabase,
 } from './serving.helper';
+import { SubmissionRefusedError } from '~/agents/hooks/refusal';
 import { GenerationJobManager } from '~/stream';
 
 jest.setTimeout(60_000);
@@ -147,6 +149,23 @@ it('says 401 without a valid key, and the same 404 for an agent that is not open
   );
   expect(new Set(closed.map(({ status }) => status))).toEqual(new Set([404]));
   expect(new Set(closed.map(({ text }) => text)).size).toBe(1);
+});
+
+it('says that 404 for the card and a task of an agent that enforced model specs do not name', async () => {
+  const { config, call, address } = await serve();
+  const headers = { authorization: `Bearer ${key.key}` };
+  const card = async () => (await fetch(`${address()}/agent-card.json`, { headers })).status;
+  const preset = { endpoint: EModelEndpoint.agents, agent_id: 'agent' };
+  config.modelSpecs = { enforce: true, prioritize: true, list: [] };
+  expect(await card()).toBe(200);
+  config.modelSpecs.list = [
+    { name: 'other', label: 'Other', preset: { ...preset, agent_id: 'x' } },
+  ];
+  expect(await card()).toBe(404);
+  const [refused, missing] = await Promise.all([call(key.key, {}), call(key.key, {}, 'missing')]);
+  expect(refused).toEqual(missing);
+  config.modelSpecs.list = [{ name: 'agent', label: 'Agent', preset }];
+  expect(await card()).toBe(200);
 });
 
 it('shows a card that holds nothing of how the agent is made', async () => {
@@ -471,6 +490,23 @@ describe('a pause', () => {
     });
     expect(statusText(ended)).toContain('review_expired');
   });
+});
+
+it('tells a caller what a plugin said about its message', async () => {
+  const { connect, state } = await serve();
+  const client = await connect(key.key);
+  const message = 'The plugin "Guard" refused this message: Name a version.';
+  state.generate = async () => {
+    throw new SubmissionRefusedError({
+      code: ErrorTypes.PLUGIN_REFUSED,
+      plugin: 'Guard',
+      message,
+    });
+  };
+  const refused = await send(client, 'Ship it');
+  expect(refused.status?.state).toBe(FAILED);
+  expect(refused.status?.message?.parts[0].content).toEqual({ $case: 'text', value: message });
+  expect(statusText(refused)).toContain('plugin_refused');
 });
 
 it('tells a caller nothing of what went wrong, or of how the answer was made', async () => {

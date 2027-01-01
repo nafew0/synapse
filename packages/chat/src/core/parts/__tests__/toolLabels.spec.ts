@@ -102,7 +102,10 @@ describe('getToolDisplayLabel', () => {
     expect(getToolDisplayLabel(name, identityLocalize)).toBe(key);
   });
 
-  it('returns the raw name for an unknown native tool', () => {
-    expect(getToolDisplayLabel('custom_tool', identityLocalize)).toBe('custom_tool');
-  });
+  it.each(['custom_tool', 'toString', 'constructor', '__proto__'])(
+    'returns the raw name for an unknown native tool called %s',
+    (name) => {
+      expect(getToolDisplayLabel(name, identityLocalize)).toBe(name);
+    },
+  );
 });

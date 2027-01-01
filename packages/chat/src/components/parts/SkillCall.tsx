@@ -12,6 +12,7 @@ import useToolCallState from './useToolCallState';
 import { AttachmentGroup } from './Attachment';
 import ProgressText from './ProgressText';
 import BareStatus from './BareStatus';
+import { RowNote } from './rating';
 import Stdout from './Stdout';
 
 /** The confirmation every successful load returns; anything else (a degraded
@@ -115,6 +116,7 @@ export default function SkillCall({
           />
         </div>
       )}
+      <RowNote open={showCode && phase === 'completed'} />
       {detailsEnabled && (
         <div
           className="tool-call-expand"

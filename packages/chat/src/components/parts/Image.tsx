@@ -1,5 +1,6 @@
 import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
 import { ArrowDownToLine, ImageOff } from 'lucide-react';
+import { resolveSandboxFilename } from 'librechat-data-provider';
 import { cn, Button, Skeleton, useLocalize } from '@librechat/client';
 import type { CSSProperties } from 'react';
 import {
@@ -39,6 +40,8 @@ export interface ImageProps {
   };
   width?: number;
   height?: number;
+  /** The stored file the picture is, which lets its window offer to edit an area of it. */
+  fileId?: string;
 }
 
 const Image = ({
@@ -50,6 +53,7 @@ const Image = ({
   args,
   width,
   height,
+  fileId,
 }: ImageProps): React.JSX.Element => {
   const localize = useLocalize();
   const [isOpen, setIsOpen] = useState(false);
@@ -78,7 +82,10 @@ const Image = ({
         throw new Error(`Failed to fetch image: ${response.status}`);
       }
       const blob = await response.blob();
-      triggerDownload(window.URL.createObjectURL(blob), filename);
+      triggerDownload(
+        window.URL.createObjectURL(blob),
+        resolveSandboxFilename(filename, blob.type),
+      );
     } catch (error) {
       console.error('Download failed:', error);
       triggerDownload(absoluteImageUrl, filename);
@@ -216,6 +223,7 @@ const Image = ({
         args={args}
         triggerRef={triggerRef}
         title={altText || undefined}
+        fileId={fileId}
       />
     </div>
   );

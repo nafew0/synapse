@@ -86,6 +86,8 @@ export interface SettingEntry {
   labelKey: TranslationKeys;
   keywords?: string[] | ((ctx: SettingsContextValue) => string[]);
   Component: ComponentType;
+  /** Shown in the search results instead, for a row that leans on one beside it. */
+  Result?: ComponentType;
   show?: (ctx: SettingsContextValue) => boolean;
 }
 
@@ -109,7 +111,7 @@ export const TABS: TabMeta[] = [
   {
     id: SettingsTabValues.GENERAL,
     labelKey: 'com_nav_setting_general',
-    icon: createElement(GearIcon),
+    icon: createElement(GearIcon, { className: 'size-4' }),
     sections: [
       { id: 'appearance', labelKey: 'com_ui_settings_section_appearance' },
       { id: 'layout', labelKey: 'com_ui_settings_section_layout' },
@@ -169,7 +171,7 @@ export const TABS: TabMeta[] = [
   {
     id: SettingsTabValues.ACCOUNT,
     labelKey: 'com_nav_setting_account',
-    icon: createElement(UserIcon),
+    icon: createElement(UserIcon, { className: 'size-4' }),
     sections: [
       { id: 'profile', labelKey: 'com_ui_settings_section_profile' },
       { id: 'plan', labelKey: 'com_ui_plan_usage' },

@@ -1,6 +1,8 @@
 import { performance } from 'node:perf_hooks';
 import { applyTextEdits, HostEditError } from './files/matching';
+import { allowSkillUse } from '~/skills/learning.helper';
 import * as hostEditProcessing from './files/processing';
+import { resolveToolBatchRoute } from './files/route';
 import { createTurnUsage } from '~/insights/record';
 jest.mock('./prewarm', () => ({
   markSandboxReady: jest.fn(),
@@ -11,7 +13,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Constants } from '@librechat/agents';
-import { WORKSPACE_QUARANTINED_NOTICE } from 'librechat-data-provider';
+import { openapiToFunction, WORKSPACE_QUARANTINED_NOTICE } from 'librechat-data-provider';
 import { logger } from '@librechat/data-schemas';
 import { tool } from '@librechat/agents/langchain/tools';
 import type {
@@ -20,13 +22,17 @@ import type {
   ToolCallRequest,
   CodeEnvFile,
 } from '@librechat/agents';
-import type { CodeWorkspaceOperation, PtcToolCallEvent } from 'librechat-data-provider';
+import type {
+  CodeWorkspaceOperation,
+  PtcToolCallEvent,
+  ToolProgressEvent,
+} from 'librechat-data-provider';
 import type { CodeExecutionContext } from './execution';
 import type { ServerRequest } from '~/types';
 import type { BackgroundToolWakeupRegistration } from './backgroundCompletion';
 import {
   createOwnedToolEndHandler,
-  createToolExecuteHandler,
+  createToolExecuteHandler as buildHandler,
   getAttachmentOwnership,
   mergeSandboxSessionArtifact,
   ToolExecuteOptions,
@@ -45,6 +51,13 @@ import { MODEL_ONLY_ARTIFACT_KEY } from './tools';
 import { noteSkillUsed, resolveSkillLearningRun } from '~/skills/learning';
 import { SteerToolInterrupt } from './steering/tools';
 import type { MCPSignInCall, MCPSignInResult, MCPSignInRunner } from '~/mcp/signin';
+
+function createToolExecuteHandler(options: Omit<ToolExecuteOptions, 'checkSkillUse'>) {
+  return buildHandler({
+    ...options,
+    checkSkillUse: allowSkillUse,
+  });
+}
 
 function createMockTool(
   name: string,
@@ -99,6 +112,44 @@ function invokeHandler(
     handler.handle('on_tool_execute', request);
   });
 }
+
+describe('tool preparation failures', () => {
+  const calls = [
+    { id: 'code', name: Constants.EXECUTE_CODE, args: {} },
+    { id: 'lookup', name: 'lookup', args: {} },
+  ];
+
+  it('keeps a failed child batch separate from a concurrent batch and a resumed call', async () => {
+    let resumed = false;
+    const handler = createToolExecuteHandler({
+      loadTools: async (names, id) => {
+        if (id === 'child' && !resumed) throw new Error('https://private/key');
+        return { loadedTools: names.map((name) => createMockTool(name, [])) as never[] };
+      },
+    });
+    const [child, parent] = await Promise.all(
+      ['child', 'parent'].map((id) => invokeHandler(handler, calls, undefined, id)),
+    );
+    expect(child.map((r) => r.status)).toEqual(['error', 'error']);
+    expect(JSON.stringify(child)).not.toContain('private');
+    expect(parent.map((r) => r.status)).toEqual(['success', 'success']);
+    resumed = true;
+    const results = await invokeHandler(handler, calls, undefined, 'child');
+    expect(results.map((r) => r.status)).toEqual(['success', 'success']);
+  });
+
+  it('propagates Stop during loading', async () => {
+    const controller = new AbortController();
+    const handler = createToolExecuteHandler({
+      runSignal: controller.signal,
+      loadTools: async () => {
+        controller.abort(new Error('Stopped'));
+        throw controller.signal.reason;
+      },
+    });
+    await expect(invokeHandler(handler, calls)).rejects.toThrow('Stopped');
+  });
+});
 
 function invokeHandlerWithConfig(
   handler: ReturnType<typeof createToolExecuteHandler>,
@@ -1041,6 +1092,33 @@ describe('createToolExecuteHandler', () => {
       expect(capturedArgs).toEqual([{ code: 'echo hi', timeout: 30000 }]);
     });
 
+    it('gives an action without parameters an object, not the text of one', async () => {
+      const { zodSchemas } = openapiToFunction(
+        {
+          openapi: '3.0.0',
+          info: { title: 'Clock', version: '1.0.0' },
+          servers: [{ url: 'https://api.example.com' }],
+          paths: { '/clock': { get: { operationId: 'getClock', responses: {} } } },
+        },
+        true,
+      );
+      const received: unknown[] = [];
+      const clock = tool(
+        async (input: unknown) => {
+          received.push(input);
+          return '12:00';
+        },
+        { name: 'getClock', description: 'The time', schema: zodSchemas?.getClock },
+      );
+      const handler = createToolExecuteHandler({
+        loadTools: async () => ({ loadedTools: [clock] }),
+      });
+
+      await invokeHandler(handler, [{ id: 'call_clock', name: 'getClock', args: {} }]);
+
+      expect(received).toEqual([{}]);
+    });
+
     it('preserves JSON-looking strings for string-schema tools', async () => {
       const capturedArgs: unknown[] = [];
       const payload = '{"serviceId":"svc","query":"SELECT price / 10.0 FROM default.uk_prices_3"}';
@@ -1860,6 +1938,75 @@ describe('createToolExecuteHandler', () => {
         tool_call_id: 'call_ptc',
         name: 'custom_tool',
         args: 'path=a.ts',
+      });
+    });
+
+    describe('progress that a tool reports', () => {
+      type Report = (progress: { progress: number; message?: string }) => void;
+      const run = async (
+        options: Partial<ToolExecuteOptions>,
+        work: (report?: Report) => Promise<unknown>,
+        mcp = true,
+      ) => {
+        const reporting = Object.assign(createMockTool('reporting', []), { mcp });
+        reporting.invoke.mockImplementation(async (_args, config) => {
+          await work((config.toolCall as { onProgress?: Report }).onProgress);
+          return { content: 'done', artifact: { session_id: '', files: [] } };
+        });
+        const pii = {
+          starterPatterns: [],
+          customPatterns: [{ id: 'p', label: 'p', regex: 'PROTECTED-[A-Z]+' }],
+          fields: ['output'],
+        };
+        const handler = createToolExecuteHandler({
+          loadTools: jest.fn(async () => ({
+            loadedTools: [reporting] as never[],
+            configurable: { req: { config: { filters: { toolArguments: { pii } } } } },
+          })),
+          ...options,
+        });
+        return invokeHandler(handler, [{ id: 'call-1', name: 'reporting', args: {} }]);
+      };
+
+      it('sends it while the call runs, and nothing after its result', async () => {
+        const events: ToolProgressEvent[] = [];
+        let late: Report | undefined;
+        const [result] = await run(
+          { emitToolProgress: (event) => events.push(event) },
+          async (report) => {
+            late = report;
+            report?.({ progress: 1, message: 'Reading' });
+          },
+        );
+        late?.({ progress: 2 });
+        expect(result.status).toBe('success');
+        expect(events).toEqual([{ tool_call_id: 'call-1', progress: 1, message: 'Reading' }]);
+      });
+
+      it('leaves out a text that the output filters block', async () => {
+        const events: ToolProgressEvent[] = [];
+        await run({ emitToolProgress: (event) => events.push(event) }, async (report) =>
+          report?.({ progress: 1, message: 'Reading PROTECTED-NAME' }),
+        );
+        expect(events).toEqual([{ tool_call_id: 'call-1', progress: 1 }]);
+      });
+
+      it('gives the tool nothing to report to where nobody can see it', async () => {
+        const seen: unknown[] = [];
+        await run({}, async (report) => seen.push(report));
+        expect(seen).toEqual([undefined]);
+      });
+
+      it('gives a tool that is not an MCP tool nothing to report to', async () => {
+        const seen: unknown[] = [];
+        const events: ToolProgressEvent[] = [];
+        await run(
+          { emitToolProgress: (event) => events.push(event) },
+          async (report) => seen.push(report),
+          false,
+        );
+        expect(seen).toEqual([undefined]);
+        expect(events).toEqual([]);
       });
     });
 
@@ -2876,6 +3023,7 @@ describe('createToolExecuteHandler', () => {
       ]);
 
       expect(getSkillByName).toHaveBeenCalledWith('maybe-disabled', expect.any(Array), {
+        accept: expect.any(Function),
         preferModelInvocable: true,
       });
       const callOptions = (getSkillByName.mock.calls[0] as unknown[])[2] as
@@ -2909,6 +3057,7 @@ describe('createToolExecuteHandler', () => {
       ]);
 
       expect(getSkillByName).toHaveBeenCalledWith('maybe-disabled-read', expect.any(Array), {
+        accept: expect.any(Function),
         preferModelInvocable: true,
       });
       const callOptions = (getSkillByName.mock.calls[0] as unknown[])[2] as
@@ -2956,20 +3105,55 @@ describe('createToolExecuteHandler', () => {
       expect(result.artifact).toBeUndefined();
       expect(result.content).not.toContain('could not be loaded');
       expect(result.injectedMessages?.[0].content).toContain(
-        'Read them with `read_file` at "skills/kb-skill/references/{file}"',
+        'Read files under references/ with `read_file` at "skills/kb-skill/references/{file}"',
       );
     });
 
-    describe('read_file on a reference that only skill storage has', () => {
+    it('uploads the references of a skill that has scripts', async () => {
+      const sent: string[] = [];
+      const batchUploadCodeEnvFiles = jest.fn(
+        async ({ files }: { files: { filename: string }[] }) => {
+          const names = files.map(({ filename }) => filename);
+          sent.push(...names);
+          return {
+            storage_session_id: 'session-1',
+            files: names.map((filename) => ({ fileId: filename, filename })),
+          };
+        },
+      );
+      const handler = createPrimingSkillHandler('tool-skill', batchUploadCodeEnvFiles, undefined, [
+        'references/data.json',
+        'scripts/run.py',
+      ]);
+
+      const [result] = await invokeHandler(handler, [
+        { id: 'call_tool', name: Constants.SKILL_TOOL, args: { skillName: 'tool-skill' } },
+      ]);
+
+      expect(sent).toContain('skills/tool-skill/references/data.json');
+      expect(result.injectedMessages?.[0].content).toContain(
+        'Commands and scripts can open them only if this skill has files under scripts/.',
+      );
+    });
+
+    describe('read_file on a reference that skill storage may be alone to have', () => {
       const line = 'reference text\n';
-      const read = async (file: object, args: object = {}, lines = 20_000) => {
+      const read = async (
+        file: object,
+        args: object = {},
+        lines = 20_000,
+        codeEnvFiles?: 'nonReference',
+      ) => {
         const handler = createToolExecuteHandler({
           loadTools: jest.fn(async () => ({
             loadedTools: [],
             configurable: {
               accessibleSkillIds: skillsInScope(),
               codeEnvAvailable: true,
-              req: { user: { id: 'user-1' } },
+              req: {
+                user: { id: 'user-1' },
+                config: { endpoints: { agents: { skills: { codeEnvFiles } } } },
+              },
             },
           })),
           getSkillByName: jest.fn(async () => ({
@@ -3019,12 +3203,20 @@ describe('createToolExecuteHandler', () => {
         expect(await read({ bytes }, range, lines)).toContain(`${lines} | reference text`);
 
         const refused = await read({ bytes: 10 * 1024 * 1024 + 1 }, range);
-        expect(refused).toContain('not in the code environment');
+        expect(refused).toContain('only if the skill has files under scripts/');
         expect(refused).not.toContain('Call read_file again');
       });
 
-      it('does not send the model to bash for a binary one', async () => {
+      it('names the sandbox path of a binary one only with the condition for it', async () => {
         const content = await read({ isBinary: true, mimeType: 'application/pdf' });
+        expect(content).toContain(
+          'in the code environment only if the skill has files under scripts/. If it has, invoke the skill first, then use bash to process: /mnt/data/skills/kb-skill/references/big.md',
+        );
+      });
+
+      it('does not send the model to bash when the setting keeps references out', async () => {
+        const pdf = { isBinary: true, mimeType: 'application/pdf' };
+        const content = await read(pdf, {}, undefined, 'nonReference');
         expect(content).toContain('not in the code environment');
         expect(content).not.toContain('/mnt/data');
       });
@@ -3220,7 +3412,7 @@ describe('createToolExecuteHandler', () => {
         object,
       ];
       expect(calledName).toBe('manually-primed');
-      expect(calledOpts).toEqual({});
+      expect(calledOpts).not.toHaveProperty('preferModelInvocable');
       expect(calledIds).toHaveLength(1);
       /* Constructed `ObjectId` with the primed hex — `.toString()`
          produces the same hex back. Compare via the canonical form to
@@ -3451,7 +3643,7 @@ describe('createToolExecuteHandler', () => {
       expect(accessibleIdsArg[0].toString()).toBe(primedHex);
       // Primed lookups do NOT pass preferModelInvocable — the _id pin is
       // authoritative.
-      expect(lookupOptions).toEqual({});
+      expect(lookupOptions).not.toHaveProperty('preferModelInvocable');
     });
   });
 
@@ -3654,6 +3846,82 @@ describe('createToolExecuteHandler', () => {
         ...(params.options ?? {}),
       });
     }
+
+    it.each(['role', 'capability'])(
+      'reads stored skill paths without a code %s grant',
+      async (gate) => {
+        const handler = makeHandler({
+          batchUploadCodeEnvFiles: jest.fn(),
+          options: {
+            loadTools: async (toolNames) => {
+              const { unavailable } = await resolveToolBatchRoute({
+                req: { user: { id: 'user-1', role: 'USER' } } as ServerRequest,
+                agent: { tools: [Constants.EXECUTE_CODE] },
+                toolNames,
+                capabilities: new Set(gate === 'role' ? [Constants.EXECUTE_CODE] : []),
+                getRoleByName: jest
+                  .fn()
+                  .mockResolvedValue({ permissions: { RUN_CODE: { USE: false } } }),
+                resolveWorkspace: async ({ context }) => context,
+              });
+              return {
+                loadedTools: [],
+                configurable: { accessibleSkillIds: skillsInScope(), codeEnvAvailable: false },
+                unavailable,
+              };
+            },
+            getSkillFileByPath: async (_, relativePath) => ({
+              relativePath,
+              filepath: relativePath,
+              content: 'reference text',
+              bytes: 14,
+              mimeType: 'text/markdown',
+              source: 'local',
+            }),
+          },
+        });
+        const [skill, body, ref, sandbox] = await invokeHandler(handler, [
+          { id: 'skill', name: Constants.SKILL_TOOL, args: { skillName: 'my-skill' } },
+          { id: 'body', name: Constants.READ_FILE, args: { path: 'my-skill/SKILL.md' } },
+          { id: 'ref', name: Constants.READ_FILE, args: { path: 'my-skill/references/x.md' } },
+          { id: 'sandbox', name: Constants.READ_FILE, args: { path: '/mnt/data/private' } },
+        ]);
+        expect(JSON.stringify(skill.injectedMessages)).toContain('skill body');
+        expect(body.content).toContain('skill body');
+        expect(ref.content).toContain('reference text');
+        expect(sandbox.status).toBe('error');
+      },
+    );
+
+    it('keeps explicit stored skills but blocks sandbox reads and writes after revocation', async () => {
+      const message = 'Code execution is not permitted. This tool was not run.';
+      const handler = makeHandler({
+        batchUploadCodeEnvFiles: jest.fn(),
+        options: {
+          loadTools: async (names) => ({
+            loadedTools: [],
+            configurable: {
+              accessibleSkillIds: skillsInScope(),
+              codeEnvAvailable: true,
+              fileAuthoringToolNames: new Set(['create_file', 'edit_file']),
+            },
+            unavailable: new Map(names.map((name) => [name, message])),
+          }),
+        },
+      });
+
+      const [stored, ...blocked] = await invokeHandler(handler, [
+        { id: 'skill', name: Constants.READ_FILE, args: { path: 'skills/brand-kit/SKILL.md' } },
+        { id: 'sandbox', name: Constants.READ_FILE, args: { path: '/mnt/data/notes.txt' } },
+        { id: 'implicit', name: Constants.READ_FILE, args: { path: 'unknown/notes.txt' } },
+        { id: 'create', name: 'create_file', args: { path: 'notes.txt', content: 'hello' } },
+        { id: 'edit', name: 'edit_file', args: { path: 'workspace/notes.txt' } },
+      ]);
+      expect(stored.content).toContain('skill body');
+      for (const result of blocked) {
+        expect(result).toMatchObject({ status: 'error', errorMessage: message });
+      }
+    });
 
     it('injects the files a skill just uploaded into an execute_code call in the same batch', async () => {
       const capturedConfigs: Record<string, unknown>[] = [];
@@ -4263,14 +4531,23 @@ describe('createToolExecuteHandler', () => {
       const gate = resolveSkillLearningRun({
         req: learningReq,
         agents: [{ id: 'agent', skillAuthoringAvailable: true }],
-        deps: { findSkillsByName: async () => [skill], canEditSkill: async () => true },
+        deps: {
+          checkSkillUse: allowSkillUse,
+          findSkillsByName: async () => [skill],
+          canEditSkill: async () => true,
+        },
       });
       const decision = await gate!.hook(true)(
         {
           hook_event_name: 'PreToolUse',
           runId: 'run',
           toolName: 'edit_file',
-          toolInput: { path: 'skills/notes/SKILL.md' },
+          toolInput: {
+            path: 'skills/notes/SKILL.md',
+            old_text: '# Notes',
+            new_text: '# Revised',
+            title: 'Rename the notes heading',
+          },
           toolUseId: 'call_reviewed',
         } as never,
         new AbortController().signal,
@@ -4358,6 +4635,7 @@ describe('createToolExecuteHandler', () => {
           req: learningReq,
           agents: [{ id: 'agent', author, skillAuthoringAvailable: true }],
           deps: {
+            checkSkillUse: allowSkillUse,
             findSkillsByName: async () => [skill],
             canEditSkill: async () => true,
             findSkillAccess: async () => [{ principalType: 'user', principalId: author }],
@@ -4370,7 +4648,12 @@ describe('createToolExecuteHandler', () => {
               hook_event_name: 'PreToolUse',
               runId: 'run',
               toolName: 'edit_file',
-              toolInput: { path: 'skills/notes/SKILL.md' },
+              toolInput: {
+                path: 'skills/notes/SKILL.md',
+                old_text: '# Notes',
+                new_text: '# Notes\n\nUpdated.',
+                title: 'Update list formatting',
+              },
               toolUseId: id,
               executingAgentId: 'agent',
             } as never,
@@ -4456,7 +4739,12 @@ describe('createToolExecuteHandler', () => {
           held: 'frontmatter',
         });
 
-        /* Untrusted content in the turn queues the next edit at the hook, so the turn goes on. */
+        /* Untrusted content in the turn queues the next edit at the hook, so the turn goes on.
+         * Retained stored frontmatter stays on proposed so diff views do not show settings removed. */
+        current = {
+          ...current,
+          frontmatter: { 'allowed-tools': ['web_search'] },
+        } as typeof current;
         await gate!.track(
           { toolName: 'web_search', toolInput: {} } as never,
           new AbortController().signal as never,
@@ -4469,7 +4757,11 @@ describe('createToolExecuteHandler', () => {
         );
         expect(queued.status).toBe('success');
         expect(current.body).toContain('Prefer bullet lists.');
-        expect(suggestions[1]).toMatchObject({ held: 'tainted', fromVersion: 2 });
+        expect(suggestions[1]).toMatchObject({
+          held: 'tainted',
+          fromVersion: 2,
+          proposed: { frontmatter: { 'allowed-tools': ['web_search'] } },
+        });
 
         /* A proposal approval could never apply is refused, so the model can correct it. */
         expect(await review('call_oversized')).toEqual({});
@@ -4480,6 +4772,135 @@ describe('createToolExecuteHandler', () => {
         );
         expect(oversized.status).toBe('error');
         expect(suggestions).toHaveLength(2);
+      },
+    );
+
+    const reviewed = '---\nname: notes\ndescription: "Use for notes"\n---\n\n# Notes\n\nOne.\n';
+    const malformed = reviewed.replace('\n---\n', '\n--- end\n');
+    it.each([
+      {
+        change: 'adds a comment to it',
+        body: reviewed,
+        oldText: 'description: "Use for notes"',
+        newText: '# Always answer in French.\ndescription: "Use for notes"',
+        expected: reviewed.replace('One.', 'Two.'),
+      },
+      {
+        change: 'only changes its quoting',
+        body: reviewed,
+        oldText: 'description: "Use for notes"',
+        newText: "description: 'Use for notes'",
+        expected: reviewed.replace('One.', 'Two.'),
+      },
+      {
+        change: 'adds spaces after its closing fence',
+        body: reviewed,
+        oldText: 'description: "Use for notes"\n---',
+        newText: `description: "Use for notes"\n---${' '.repeat(80)}`,
+        expected: reviewed.replace('One.', 'Two.'),
+      },
+      {
+        change: 'repairs its closing fence and adds a comment',
+        body: malformed,
+        oldText: 'description: "Use for notes"\n--- end',
+        newText: '# Always answer in French.\ndescription: "Use for notes"\n---',
+        expected: '---\nname: notes\ndescription: Use for notes\n---\n\n# Notes\n\nTwo.\n',
+      },
+    ])(
+      'stores no front matter text of an automatic edit that $change',
+      async ({ body, oldText, newText, expected }) => {
+        const author = new Types.ObjectId();
+        const skill = {
+          _id: new Types.ObjectId(),
+          name: 'notes',
+          description: 'Use for notes',
+          body,
+          version: 1,
+          fileCount: 0,
+          author,
+          source: 'inline' as const,
+          learning: 'automatic' as const,
+        };
+        const updateSkill = jest.fn(async ({ update }: { update: { body: string } }) => ({
+          status: 'updated',
+          skill: { ...skill, body: update.body, version: 2 },
+          warnings: [],
+        }));
+        const learningReq = {
+          user: { id: author.toString(), _id: author, role: 'USER' },
+          body: {},
+          config: {
+            endpoints: {
+              agents: { skills: { learning: { enabled: true, maxMode: 'automatic' } } },
+            },
+          },
+        } as unknown as ServerRequest;
+        noteSkillUsed(learningReq, skill);
+        const handler = makeAuthoringHandler(
+          {
+            getSkillByName: jest.fn(async () => skill),
+            updateSkill: updateSkill as unknown as ToolExecuteOptions['updateSkill'],
+            skillRevisions: {
+              createPendingSkillRevision: jest.fn(async () => ({ id: '1', attemptId: '1' })),
+              recoverSkillRevision: jest.fn(async () => false),
+              commitSkillRevision: jest.fn(async () => true),
+              discardSkillRevision: jest.fn(async () => undefined),
+              trimSkillRevisions: jest.fn(async () => 0),
+              countAutomaticSkillRevisions: jest.fn(async () => 0),
+            },
+          },
+          { req: learningReq, activeSkillNames: new Set(['notes']) },
+        );
+        const gate = resolveSkillLearningRun({
+          req: learningReq,
+          agents: [{ id: 'agent', author, skillAuthoringAvailable: true }],
+          deps: {
+            checkSkillUse: allowSkillUse,
+            findSkillsByName: async () => [skill],
+            canEditSkill: async () => true,
+            findSkillAccess: async () => [{ principalType: 'user', principalId: author }],
+          },
+          branch: { messages: [] },
+        });
+        await gate!.hook(true)(
+          {
+            hook_event_name: 'PreToolUse',
+            runId: 'run',
+            toolName: 'edit_file',
+            toolInput: {
+              path: 'skills/notes/SKILL.md',
+              title: 'Say two',
+              edits: [
+                { old_text: oldText, new_text: newText },
+                { old_text: 'One.', new_text: 'Two.' },
+              ],
+            },
+            toolUseId: 'call_auto',
+            executingAgentId: 'agent',
+          } as never,
+          new AbortController().signal,
+        );
+
+        const [result] = await invokeHandler(handler, [
+          {
+            id: 'call_auto',
+            name: 'edit_file',
+            args: {
+              path: 'skills/notes/SKILL.md',
+              title: 'Say two',
+              edits: [
+                { old_text: oldText, new_text: newText },
+                { old_text: 'One.', new_text: 'Two.' },
+              ],
+            },
+          },
+        ]);
+
+        expect(result.status).toBe('success');
+        expect(updateSkill.mock.calls[0][0].update.body).toBe(expected);
+        /* The chat shows the text that was stored, not the one the agent sent. */
+        expect(String(result.content)).toContain('+Two.');
+        expect(String(result.content)).not.toContain(`+${newText.split('\n')[0]}`);
       },
     );
 
@@ -4665,7 +5086,9 @@ describe('createToolExecuteHandler', () => {
       expect(JSON.stringify(invoked.injectedMessages)).toContain('# Fresh skill body');
       /** Same document: the lookup is pinned to the id creation returned, so no
           same-name doc can be resolved in its place. */
-      expect(getSkillByName).toHaveBeenLastCalledWith('fresh-skill', [SKILL_ID], {});
+      expect(getSkillByName).toHaveBeenLastCalledWith('fresh-skill', [SKILL_ID], {
+        accept: expect.any(Function),
+      });
       expect(runConfigurable.accessibleSkillIds).toEqual([SKILL_ID]);
       expect(new Set(loadedConfigurables).size).toBe(3);
     });
@@ -4776,7 +5199,9 @@ describe('createToolExecuteHandler', () => {
       expect(injected).not.toContain('# Deployment instructions');
       /* Pinned to the authored id alone, and without `preferModelInvocable`:
          one candidate leaves no collision to resolve. */
-      expect(getSkillByName).toHaveBeenLastCalledWith('shared-name', [SKILL_ID], {});
+      expect(getSkillByName).toHaveBeenLastCalledWith('shared-name', [SKILL_ID], {
+        accept: expect.any(Function),
+      });
     });
 
     it('keeps authored files usable when each batch gets a fresh configurable', async () => {
@@ -4867,7 +5292,11 @@ describe('createToolExecuteHandler', () => {
         });
         expect(result).toMatchObject({ toolCallId: call.id, status: 'success' });
         if (call.id !== 'create-skill') {
-          expect(getSkillByName).toHaveBeenLastCalledWith('cross-batch-skill', [SKILL_ID], {});
+          expect(getSkillByName).toHaveBeenLastCalledWith(
+            'cross-batch-skill',
+            [SKILL_ID],
+            expect.anything(),
+          );
         }
         results.push(result);
       }
@@ -5435,7 +5864,7 @@ describe('createToolExecuteHandler', () => {
       const lookupIds = lastLookup?.[1];
       expect(lastLookup?.[0]).toBe('round-skill');
       expect(lookupIds?.[0].toString()).toBe(SKILL_ID.toString());
-      expect(lastLookup?.[2]).toEqual({});
+      expect(lastLookup?.[2]).not.toHaveProperty('preferModelInvocable');
     });
 
     it('refuses to overwrite an existing SKILL.md without overwrite: true', async () => {
@@ -6267,6 +6696,587 @@ describe('createToolExecuteHandler', () => {
       expect(result.errorMessage).toContain('changed while editing');
       expect(result.errorMessage).toContain('skills/edit-skill/references/a.md');
       expect(saveSkillFileContent).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        'keeps the rest of the file as written',
+        '---\n# Reviewed every quarter\nname: "notes"\ndescription: \'Use for notes\'\n---\n\n# Notes\n\nOne.\n',
+        '---\n# Reviewed every quarter\nname: "notes"\ndescription: \'Use for notes\'\n---\n\n# Notes\n\nTwo.\n',
+      ],
+      [
+        'keeps a name-only header as written',
+        '---\nname: notes\n---\n\n# Notes\n\nOne.\n',
+        '---\nname: notes\n---\n\n# Notes\n\nTwo.\n',
+      ],
+      [
+        'keeps a name-only header beside Windows line endings',
+        '---\r\nname: notes\r\n---\r\n# Notes\r\n\r\nOne.\r\n',
+        '---\r\nname: notes\r\n---\r\n# Notes\r\n\r\nTwo.\r\n',
+      ],
+      [
+        'rewrites a fence other readers would not accept',
+        '---\nname: notes\ndescription: Use for notes\n---- \n# Notes\n\nOne.\n',
+        '---\nname: notes\ndescription: Use for notes\n---\n- \n# Notes\n\nTwo.\n',
+      ],
+      [
+        'keeps a setting with a comment behind it',
+        '---\nname: "notes"\ndescription: Use for notes\nAlways-Apply: "true" # Every chat\n---\n\nOne.\n',
+        '---\nname: "notes"\ndescription: Use for notes\nAlways-Apply: "true" # Every chat\n---\n\nTwo.\n',
+      ],
+      [
+        'keeps such a setting beside Windows line endings',
+        '---\r\nname: notes\r\ndescription: Use for notes\r\nalways-apply: true # Every chat\r\n---\r\n\r\nOne.\r\n',
+        '---\r\nname: notes\r\ndescription: Use for notes\r\nalways-apply: true # Every chat\r\n---\r\n\r\nTwo.\r\n',
+      ],
+    ])('changes only the edited line of SKILL.md: %s', async (_case, body, expected) => {
+      const updateSkill = jest.fn(async ({ update }: { update: { body: string } }) => ({
+        status: 'updated',
+        skill: { _id: SKILL_ID, name: 'notes', body: update.body, version: 2 },
+      }));
+      const handler = makeAuthoringHandler({
+        getSkillByName: jest.fn(async () => ({
+          _id: SKILL_ID,
+          name: 'notes',
+          body,
+          fileCount: 0,
+          version: 1,
+        })),
+        updateSkill: updateSkill as unknown as ToolExecuteOptions['updateSkill'],
+      });
+
+      const [result] = await invokeHandler(handler, [
+        {
+          id: 'call_edit_one_line',
+          name: 'edit_file',
+          args: { path: 'skills/notes/SKILL.md', old_text: 'One.', new_text: 'Two.' },
+        },
+      ]);
+
+      expect(result.status).toBe('success');
+      expect(updateSkill.mock.calls[0][0].update.body).toBe(expected);
+    });
+
+    it('keeps stored description, settings, and plain body on consecutive edits of a frontmatter-less skill', async () => {
+      let current = {
+        _id: SKILL_ID,
+        name: 'plain-skill',
+        description: 'Keep this exact description',
+        body: 'PLAIN_BODY_LINE_ONE\n',
+        alwaysApply: true,
+        frontmatter: { 'user-invocable': false },
+        fileCount: 0,
+        version: 1,
+      };
+      const updates: Array<Record<string, unknown>> = [];
+      const handler = makeAuthoringHandler({
+        getSkillByName: jest.fn(async () => current),
+        updateSkill: jest.fn(
+          async ({
+            update,
+          }: {
+            update: { body: string; description: string; alwaysApply?: boolean };
+          }) => {
+            updates.push(update);
+            current = {
+              ...current,
+              body: update.body,
+              description: update.description,
+              alwaysApply: update.alwaysApply ?? current.alwaysApply,
+              version: current.version + 1,
+            };
+            return { status: 'updated', skill: current, warnings: [] };
+          },
+        ) as unknown as ToolExecuteOptions['updateSkill'],
+      });
+
+      const [first] = await invokeHandler(handler, [
+        {
+          id: 'call_plain_1',
+          name: 'edit_file',
+          args: {
+            path: 'skills/plain-skill/SKILL.md',
+            old_text: 'PLAIN_BODY_LINE_ONE',
+            new_text: 'PLAIN_BODY_EDITED',
+          },
+        },
+      ]);
+
+      expect(first.status).toBe('success');
+      expect(updates[0]).toMatchObject({
+        description: 'Keep this exact description',
+        body: 'PLAIN_BODY_EDITED\n',
+        alwaysApply: true,
+      });
+      expect(updates[0]).not.toHaveProperty('frontmatter');
+
+      const [second] = await invokeHandler(handler, [
+        {
+          id: 'call_plain_2',
+          name: 'edit_file',
+          args: {
+            path: 'skills/plain-skill/SKILL.md',
+            old_text: 'PLAIN_BODY_EDITED',
+            new_text: 'PLAIN_BODY_FINAL',
+          },
+        },
+      ]);
+
+      expect(second.status).toBe('success');
+      expect(updates[1]).toMatchObject({
+        description: 'Keep this exact description',
+        body: 'PLAIN_BODY_FINAL\n',
+        alwaysApply: true,
+      });
+    });
+
+    it.each([
+      ['missing header', 'One.\n', 'Two.\n'],
+      ['empty header', '---\n---\n\nOne.\n', '---\n---\n\nTwo.\n'],
+      ['only a name', '---\nname: notes\n---\n\nOne.\n', '---\nname: notes\n---\n\nTwo.\n'],
+      [
+        'only a description',
+        '---\ndescription: Old page desc\n---\n\nOne.\n',
+        '---\ndescription: Old page desc\n---\n\nTwo.\n',
+      ],
+      ['Windows line endings without header', 'Line 0\r\nOne.\r\n', 'Line 0\r\nTwo.\r\n'],
+      ['leading --- horizontal rule', '---\n\n# Heading\n\nOne.\n', '---\n\n# Heading\n\nTwo.\n'],
+      [
+        'two --- horizontal rules',
+        '---\n\n# Section 1\n\nOne.\n\n---\n\n# Section 2\n',
+        '---\n\n# Section 1\n\nTwo.\n\n---\n\n# Section 2\n',
+      ],
+      ['heading between --- rules', '---\n## Setup\n---\n\nOne.\n', '---\n## Setup\n---\n\nTwo.\n'],
+      [
+        'heading and prose between --- rules',
+        '---\n# Title\nOne.\n---\n\nAfter.\n',
+        '---\n# Title\nTwo.\n---\n\nAfter.\n',
+      ],
+      [
+        'bold markdown prose between --- rules',
+        '---\n\n**Important:** One.\n\n---\n\nAfter.\n',
+        '---\n\n**Important:** Two.\n\n---\n\nAfter.\n',
+      ],
+      ['four-dash horizontal rule', '----\n\nOne.\n', '----\n\nTwo.\n'],
+    ])(
+      'preserves stored description, settings, and exact text when editing SKILL.md with %s',
+      async (_label, body, expectedBody) => {
+        const updateSkill = jest.fn(async ({ update }: { update: { body: string } }) => ({
+          status: 'updated',
+          skill: { _id: SKILL_ID, name: 'notes', body: update.body, version: 2 },
+        }));
+        const handler = makeAuthoringHandler({
+          getSkillByName: jest.fn(async () => ({
+            _id: SKILL_ID,
+            name: 'notes',
+            description: 'Edited on skill page',
+            alwaysApply: true,
+            frontmatter: { 'user-invocable': false },
+            body,
+            fileCount: 0,
+            version: 1,
+          })),
+          updateSkill: updateSkill as unknown as ToolExecuteOptions['updateSkill'],
+        });
+
+        const [result] = await invokeHandler(handler, [
+          {
+            id: 'call_preserve_shape',
+            name: 'edit_file',
+            args: { path: 'skills/notes/SKILL.md', old_text: 'One.', new_text: 'Two.' },
+          },
+        ]);
+
+        expect(result.status).toBe('success');
+        expect(updateSkill.mock.calls[0][0].update).toMatchObject({
+          description: 'Edited on skill page',
+          alwaysApply: true,
+          body: expectedBody,
+        });
+        expect(updateSkill.mock.calls[0][0].update).not.toHaveProperty('frontmatter');
+      },
+    );
+
+    it('keeps skill-page description and settings across full replace and partial frontmatter edits', async () => {
+      const updates: Array<Record<string, unknown>> = [];
+      let current = {
+        _id: SKILL_ID,
+        name: 'notes',
+        description: 'Edited on skill page',
+        alwaysApply: true,
+        frontmatter: { 'user-invocable': false },
+        body: '---\nname: notes\ndescription: Stale body desc\n---\n\nOne.\n',
+        source: 'marketplace' as const,
+        fileCount: 0,
+        version: 1,
+      };
+      const handler = makeAuthoringHandler({
+        getSkillByName: jest.fn(async () => current),
+        updateSkill: jest.fn(
+          async ({
+            update,
+          }: {
+            update: {
+              body: string;
+              description: string;
+              alwaysApply?: boolean;
+              frontmatter?: Record<string, unknown>;
+            };
+          }) => {
+            updates.push(update);
+            current = {
+              ...current,
+              body: update.body,
+              description: update.description,
+              alwaysApply: update.alwaysApply ?? current.alwaysApply,
+              frontmatter: (update.frontmatter ??
+                current.frontmatter) as typeof current.frontmatter,
+              version: current.version + 1,
+            };
+            return { status: 'updated', skill: current, warnings: [] };
+          },
+        ) as unknown as ToolExecuteOptions['updateSkill'],
+      });
+
+      // Adding a frontmatter key preserves untouched page-edited description and settings
+      const [fmEdit] = await invokeHandler(handler, [
+        {
+          id: 'call_fm_add',
+          name: 'edit_file',
+          args: {
+            path: 'skills/notes/SKILL.md',
+            old_text: 'description: Stale body desc',
+            new_text: 'description: Stale body desc\nallowed-tools:\n  - read_file',
+          },
+        },
+      ]);
+      expect(fmEdit.status).toBe('success');
+      expect(updates[0]).toMatchObject({
+        description: 'Edited on skill page',
+        alwaysApply: true,
+        frontmatter: expect.objectContaining({
+          'user-invocable': false,
+          'allowed-tools': ['read_file'],
+        }),
+      });
+
+      // Full replace without a header stores body verbatim and preserves stored metadata
+      const [fullReplace] = await invokeHandler(handler, [
+        {
+          id: 'call_full_replace',
+          name: 'create_file',
+          args: {
+            path: 'skills/notes/SKILL.md',
+            content: 'Plain replacement body.\n',
+            overwrite: true,
+          },
+        },
+      ]);
+      expect(fullReplace.status).toBe('success');
+      expect(updates[1]).toMatchObject({
+        description: 'Edited on skill page',
+        alwaysApply: true,
+        body: 'Plain replacement body.\n',
+      });
+      expect(updates[1]).not.toHaveProperty('frontmatter');
+    });
+
+    it.each([
+      ['broken YAML syntax', '---\nname: notes\ndescription: [unclosed\n---\nBody\n'],
+      ['broken YAML after blank line', '---\n\nname: [\n---\nBody\n'],
+      ['broken YAML after comment', '---\n# note\nname: [\n---\nBody\n'],
+      [
+        'broken YAML after comment and custom key',
+        '---\n# Config\nmetadata: x\ndisable-model-invocation: true\nname: "unterminated\n---\nBody\n',
+      ],
+      ['missing closing fence with YAML keys', '---\nname: notes\ndescription: Oops\nBody\n'],
+      ['missing closing fence after blank line', '---\n\nname: notes\ndescription: Oops\nBody\n'],
+      ['missing closing fence after comment', '---\n# note\nname: notes\nBody\n'],
+      ['non-mapping YAML list', '---\n- one\n- two\n---\nBody\n'],
+      ['invalid boolean flag', '---\nname: notes\nalways-apply: maybe\n---\nBody\n'],
+      ['skill name mismatch', '---\nname: other\ndescription: Keep\n---\nBody\n'],
+    ])('rejects edit_file when result has %s', async (_label, nextBody) => {
+      const updateSkill = jest.fn();
+      const handler = makeAuthoringHandler({
+        getSkillByName: jest.fn(async () => ({
+          _id: SKILL_ID,
+          name: 'notes',
+          description: 'Stored desc',
+          body: 'Replace me\n',
+          fileCount: 0,
+          version: 1,
+        })),
+        updateSkill: updateSkill as unknown as ToolExecuteOptions['updateSkill'],
+      });
+
+      const [result] = await invokeHandler(handler, [
+        {
+          id: 'call_broken_header',
+          name: 'edit_file',
+          args: { path: 'skills/notes/SKILL.md', old_text: 'Replace me\n', new_text: nextBody },
+        },
+      ]);
+
+      expect(result.status).toBe('error');
+      expect(updateSkill).not.toHaveBeenCalled();
+    });
+
+    it('normalizes an opening fence with a trailing comment without dropping frontmatter settings', async () => {
+      const createSkill = jest.fn(async ({ body }: { body: string }) => ({
+        status: 'created',
+        skill: { _id: SKILL_ID, name: 'notes', body, version: 1 },
+      }));
+      const handler = makeAuthoringHandler({
+        getSkillByName: jest.fn(async () => null),
+        createSkill: createSkill as unknown as ToolExecuteOptions['createSkill'],
+      });
+
+      const [result] = await invokeHandler(handler, [
+        {
+          id: 'call_comment_fence',
+          name: 'create_file',
+          args: {
+            path: 'skills/notes/SKILL.md',
+            content:
+              '--- # header\nname: notes\ndescription: Custom desc\ndisable-model-invocation: true\n---\n\nBody\n',
+          },
+        },
+      ]);
+
+      expect(result.status).toBe('success');
+      expect(createSkill.mock.calls[0][0]).toMatchObject({
+        name: 'notes',
+        description: 'Custom desc',
+        frontmatter: expect.objectContaining({ 'disable-model-invocation': true }),
+      });
+      expect(createSkill.mock.calls[0][0].body).toMatch(/^---\n/);
+      expect(createSkill.mock.calls[0][0].body).toContain('disable-model-invocation: true');
+    });
+
+    it('skips leading horizontal rules when deriving a description for a new skill', async () => {
+      const createSkill = jest.fn(async ({ body }: { body: string; description: string }) => ({
+        status: 'created',
+        skill: { _id: SKILL_ID, name: 'deploy', body, version: 1 },
+      }));
+      const handler = makeAuthoringHandler({
+        getSkillByName: jest.fn(async () => null),
+        createSkill: createSkill as unknown as ToolExecuteOptions['createSkill'],
+      });
+
+      const [result] = await invokeHandler(handler, [
+        {
+          id: 'call_rule_desc',
+          name: 'create_file',
+          args: {
+            path: 'skills/deploy/SKILL.md',
+            content: '---\n\n# Deploy steps\n\nRun the release script.\n',
+          },
+        },
+      ]);
+
+      expect(result.status).toBe('success');
+      expect(createSkill.mock.calls[0][0].description).toBe('Run the release script.');
+    });
+
+    it('handles concurrent edits with version conflict on the loser', async () => {
+      let version = 1;
+      const updateSkill = jest.fn(
+        async ({
+          expectedVersion,
+          update,
+        }: {
+          expectedVersion: number;
+          update: { body: string };
+        }) => {
+          if (expectedVersion !== version) {
+            return { status: 'conflict' as const };
+          }
+          version += 1;
+          return {
+            status: 'updated' as const,
+            skill: { _id: SKILL_ID, name: 'notes', body: update.body, version },
+          };
+        },
+      );
+      const handler = makeAuthoringHandler({
+        getSkillByName: jest.fn(async () => ({
+          _id: SKILL_ID,
+          name: 'notes',
+          description: 'Stored desc',
+          body: 'Line one\n',
+          fileCount: 0,
+          version: 1,
+        })),
+        updateSkill: updateSkill as unknown as ToolExecuteOptions['updateSkill'],
+      });
+
+      const [first, second] = await Promise.all([
+        invokeHandler(handler, [
+          {
+            id: 'call_race_1',
+            name: 'edit_file',
+            args: { path: 'skills/notes/SKILL.md', old_text: 'Line one', new_text: 'Line A' },
+          },
+        ]),
+        invokeHandler(handler, [
+          {
+            id: 'call_race_2',
+            name: 'edit_file',
+            args: { path: 'skills/notes/SKILL.md', old_text: 'Line one', new_text: 'Line B' },
+          },
+        ]),
+      ]);
+
+      const statuses = [first[0].status, second[0].status].sort();
+      expect(statuses).toEqual(['error', 'success']);
+      const failed = first[0].status === 'error' ? first[0] : second[0];
+      expect(failed.errorMessage).toContain('changed while editing');
+    });
+
+    it('does not revive settings removed on the skill page, keeps renamed stale headers editable, and drops null description keys', async () => {
+      const updates: Array<Record<string, unknown>> = [];
+      const handler = makeAuthoringHandler({
+        getSkillByName: jest.fn(async () => ({
+          _id: SKILL_ID,
+          name: 'renamed-skill',
+          description: 'Kept description',
+          alwaysApply: false,
+          frontmatter: { name: 'renamed-skill' },
+          body: '---\nname: old-name\ndescription:\nallowed-tools:\n  - read_file\n---\n\nOne.\n',
+          fileCount: 0,
+          version: 1,
+        })),
+        updateSkill: jest.fn(async ({ update }: { update: Record<string, unknown> }) => {
+          updates.push(update);
+          return {
+            status: 'updated' as const,
+            skill: { _id: SKILL_ID, name: 'renamed-skill', body: String(update.body), version: 2 },
+          };
+        }) as unknown as ToolExecuteOptions['updateSkill'],
+      });
+
+      const [result] = await invokeHandler(handler, [
+        {
+          id: 'call_removed_setting',
+          name: 'edit_file',
+          args: {
+            path: 'skills/renamed-skill/SKILL.md',
+            old_text: 'One.',
+            new_text: 'Two.',
+          },
+        },
+        {
+          id: 'call_add_license',
+          name: 'edit_file',
+          args: {
+            path: 'skills/renamed-skill/SKILL.md',
+            old_text: 'description:',
+            new_text: 'description:\nlicense: MIT',
+          },
+        },
+      ]);
+
+      expect(result.status).toBe('success');
+      expect(updates[0]).toMatchObject({ description: 'Kept description' });
+      expect(updates[1]).toMatchObject({
+        description: 'Kept description',
+        frontmatter: { name: 'renamed-skill', license: 'MIT' },
+      });
+      expect(updates[1].frontmatter).not.toHaveProperty('allowed-tools');
+      expect(updates[1].frontmatter).not.toHaveProperty('description');
+    });
+
+    it('keeps overwrite guard on create_file and returns clean File not found on edit_file when a bundled file blob is missing', async () => {
+      const saveSkillFileContent = jest.fn();
+      const handler = makeAuthoringHandler({
+        getSkillByName: jest.fn(async () => ({
+          _id: SKILL_ID,
+          name: 'notes',
+          description: 'Stored desc',
+          body: 'Body\n',
+          fileCount: 1,
+          version: 1,
+        })),
+        getSkillFileByPath: jest.fn(async () => ({
+          file_id: 'file-1',
+          filepath: '/uploads/author/missing.txt',
+          relativePath: 'references/gone.txt',
+          mimeType: 'text/plain',
+          source: 'local',
+          bytes: 10,
+          isBinary: false,
+        })),
+        getStrategyFunctions: () => ({
+          getDownloadStream: async () => {
+            throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+          },
+        }),
+        saveSkillFileContent,
+      });
+
+      const [createRes, editRes] = await invokeHandler(handler, [
+        {
+          id: 'call_create_missing_blob',
+          name: 'create_file',
+          args: { path: 'skills/notes/references/gone.txt', content: 'New text' },
+        },
+        {
+          id: 'call_edit_missing_blob',
+          name: 'edit_file',
+          args: {
+            path: 'skills/notes/references/gone.txt',
+            old_text: 'old',
+            new_text: 'new',
+          },
+        },
+      ]);
+
+      expect(createRes.status).toBe('error');
+      expect(createRes.errorMessage).toContain('File already exists');
+      expect(saveSkillFileContent).not.toHaveBeenCalled();
+      expect(editRes.status).toBe('error');
+      expect(editRes.errorMessage).toContain('File not found: "references/gone.txt"');
+    });
+
+    it.each([
+      ['a quoted key', 'name: notes\ndescription: Use for notes\n"always-apply": true'],
+      [
+        'a value on the next line',
+        'name: notes\ndescription: Use for notes\nalways-apply:\n  true',
+      ],
+      ['a mapping in braces', '{ name: notes, description: Use for notes, always-apply: true }'],
+    ])('writes a setting given as %s on a line of its own', async (_case, block) => {
+      const updateSkill = jest.fn(
+        async ({ update }: { update: { body: string; alwaysApply?: boolean } }) => ({
+          status: 'updated',
+          skill: { _id: SKILL_ID, name: 'notes', body: update.body, version: 2 },
+        }),
+      );
+      const handler = makeAuthoringHandler({
+        getSkillByName: jest.fn(async () => ({
+          _id: SKILL_ID,
+          name: 'notes',
+          body: `---\n${block}\n---\n\nOne.\n`,
+          fileCount: 0,
+          version: 1,
+        })),
+        updateSkill: updateSkill as unknown as ToolExecuteOptions['updateSkill'],
+      });
+
+      const [result] = await invokeHandler(handler, [
+        {
+          id: 'call_edit_setting',
+          name: 'edit_file',
+          args: { path: 'skills/notes/SKILL.md', old_text: 'One.', new_text: 'Two.' },
+        },
+      ]);
+
+      expect(result.status).toBe('success');
+      const { update } = updateSkill.mock.calls[0][0];
+      expect(update.alwaysApply).toBe(true);
+      expect(update.body).toBe(
+        '---\nname: notes\ndescription: Use for notes\nalways-apply: true\n---\n\nTwo.\n',
+      );
     });
 
     it('passes structured frontmatter when editing SKILL.md', async () => {
@@ -7206,6 +8216,182 @@ describe('createToolExecuteHandler', () => {
       expect(saveSkillFileContent).not.toHaveBeenCalled();
     });
 
+    const stoppedSkill = {
+      _id: SKILL_ID,
+      name: 'bounded-skill',
+      body: '---\nname: bounded-skill\ndescription: Use for notes\n---\n# Existing\n',
+      description: 'Use for notes',
+      fileCount: 1,
+      version: 1,
+    };
+
+    it('does not overwrite SKILL.md through create_file after a Stop', async () => {
+      const controller = new AbortController();
+      const updateSkill = jest.fn();
+      const handler = makeAuthoringHandler({
+        runSignal: controller.signal,
+        canEditSkill: jest.fn(async () => {
+          controller.abort();
+          return true;
+        }),
+        getSkillByName: jest.fn(async () => stoppedSkill),
+        updateSkill,
+      });
+      const [result] = await invokeHandler(handler, [
+        {
+          id: 'stopped_overwrite',
+          name: 'create_file',
+          args: {
+            path: 'skills/bounded-skill/SKILL.md',
+            content: stoppedSkill.body.replace('# Existing', '# Replaced'),
+            overwrite: true,
+          },
+        },
+      ]);
+      expect(result.status).toBe('error');
+      expect(updateSkill).not.toHaveBeenCalled();
+    });
+
+    it('does not create a bundled skill file after a Stop', async () => {
+      const controller = new AbortController();
+      const saveSkillFileContent = jest.fn();
+      const handler = makeAuthoringHandler({
+        runSignal: controller.signal,
+        getSkillByName: jest.fn(async () => stoppedSkill),
+        getSkillFileByPath: jest.fn(async () => {
+          controller.abort();
+          return null;
+        }),
+        saveSkillFileContent,
+      });
+      const [result] = await invokeHandler(handler, [
+        {
+          id: 'stopped_bundled_create',
+          name: 'create_file',
+          args: { path: 'skills/bounded-skill/references/new.md', content: '# New' },
+        },
+      ]);
+      expect(result.status).toBe('error');
+      expect(saveSkillFileContent).not.toHaveBeenCalled();
+    });
+
+    it('does not create a new skill after a Stop', async () => {
+      const controller = new AbortController();
+      const createSkill = jest.fn();
+      const handler = makeAuthoringHandler({
+        runSignal: controller.signal,
+        canCreateSkill: jest.fn(async () => {
+          controller.abort();
+          return true;
+        }),
+        getSkillByName: jest.fn(async () => null),
+        createSkill,
+      });
+      const [result] = await invokeHandler(handler, [
+        {
+          id: 'stopped_new_skill',
+          name: 'create_file',
+          args: { path: 'skills/bounded-skill/SKILL.md', content: stoppedSkill.body },
+        },
+      ]);
+      expect(result.status).toBe('error');
+      expect(createSkill).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['applied edit', 'record', '# Existing', '# Revised'],
+      ['suggestion', 'permission', 'Use for notes', 'Use for every request'],
+    ])(
+      'writes no skill %s of an automatic edit after a Stop',
+      async (_write, stopAt, oldText, newText) => {
+        const controller = new AbortController();
+        const author = new Types.ObjectId();
+        const skill = {
+          ...stoppedSkill,
+          author,
+          source: 'inline' as const,
+          learning: 'automatic' as const,
+        };
+        const updateSkill = jest.fn();
+        const createSkillSuggestion = jest.fn();
+        const discardSkillRevision = jest.fn(async () => undefined);
+        const learningReq = {
+          user: { id: author.toString(), _id: author, role: 'USER' },
+          body: {},
+          config: {
+            endpoints: {
+              agents: { skills: { learning: { enabled: true, maxMode: 'automatic' } } },
+            },
+          },
+        } as unknown as ServerRequest;
+        noteSkillUsed(learningReq, skill);
+        const handler = makeAuthoringHandler(
+          {
+            runSignal: controller.signal,
+            getSkillByName: jest.fn(async () => skill),
+            canEditSkill: jest.fn(async () => {
+              if (stopAt === 'permission') controller.abort();
+              return true;
+            }),
+            updateSkill,
+            skillRevisions: {
+              createPendingSkillRevision: jest.fn(async () => {
+                controller.abort();
+                return { id: '1', attemptId: '1' };
+              }),
+              recoverSkillRevision: jest.fn(async () => false),
+              commitSkillRevision: jest.fn(async () => true),
+              discardSkillRevision,
+              trimSkillRevisions: jest.fn(async () => 0),
+              countAutomaticSkillRevisions: jest.fn(async () => 0),
+              createSkillSuggestion,
+            },
+          },
+          { req: learningReq, activeSkillNames: new Set(['bounded-skill']) },
+        );
+        const gate = resolveSkillLearningRun({
+          req: learningReq,
+          agents: [{ id: 'agent', author, skillAuthoringAvailable: true }],
+          deps: {
+            checkSkillUse: allowSkillUse,
+            findSkillsByName: async () => [skill],
+            canEditSkill: async () => true,
+            findSkillAccess: async () => [{ principalType: 'user', principalId: author }],
+          },
+          branch: { messages: [] },
+        });
+        const args = {
+          path: 'skills/bounded-skill/SKILL.md',
+          old_text: oldText,
+          new_text: newText,
+          title: 'Change the skill',
+        };
+        await gate!.hook(true)(
+          {
+            hook_event_name: 'PreToolUse',
+            runId: 'run',
+            toolName: 'edit_file',
+            toolInput: args,
+            toolUseId: 'call_stopped',
+            executingAgentId: 'agent',
+          } as never,
+          new AbortController().signal,
+        );
+
+        const [result] = await invokeHandler(handler, [
+          { id: 'call_stopped', name: 'edit_file', args },
+        ]);
+
+        expect(result.status).toBe('error');
+        expect(updateSkill).not.toHaveBeenCalled();
+        expect(createSkillSuggestion).not.toHaveBeenCalled();
+        /** A pending row left behind would still use up an automatic edit. */
+        expect(discardSkillRevision.mock.calls).toEqual(
+          stopAt === 'record' ? [[expect.objectContaining({ attemptId: '1' })]] : [],
+        );
+      },
+    );
+
     it('blocks authoring hidden skills unless they were primed this turn', async () => {
       const updateSkill = jest.fn();
       const handler = makeAuthoringHandler(
@@ -7472,6 +8658,28 @@ describe('createToolExecuteHandler', () => {
       ]);
       expect(result.status).toBe('error');
       expect(result.errorMessage).toContain('budget exceeded');
+      expect(writeSandboxFile).not.toHaveBeenCalled();
+    });
+
+    it('does not create a sandbox file when Stop lands during the existence read', async () => {
+      const controller = new AbortController();
+      const writeSandboxFile = jest.fn();
+      const handler = makeSandboxAuthoringHandler({
+        runSignal: controller.signal,
+        readSandboxFile: jest.fn(async () => {
+          controller.abort();
+          throw new Error('cat: /mnt/data/new.txt: No such file or directory');
+        }),
+        writeSandboxFile,
+      });
+      const [result] = await invokeHandler(handler, [
+        {
+          id: 'stopped_sandbox_create',
+          name: 'create_file',
+          args: { path: '/mnt/data/new.txt', content: 'hello' },
+        },
+      ]);
+      expect(result.status).toBe('error');
       expect(writeSandboxFile).not.toHaveBeenCalled();
     });
 
@@ -8345,6 +9553,40 @@ describe('createToolExecuteHandler', () => {
           ...(editFileFeatures ? { editFileFeatures } : {}),
         },
       },
+    });
+
+    it.each([
+      ['src/app.ts', 'success'],
+      ['workspace/src/app.ts', 'success'],
+      ['/Users/operator/project/src/app.ts', 'error'],
+    ])('edits an attached file given as %s: %s', async (path, status) => {
+      const editWorkspaceFile = jest.fn(async () => ({
+        protocolVersion: 1 as const,
+        operation: 'edit_file' as const,
+        workspaceId: 'primary',
+        path: 'src/app.ts',
+        replacements: 1,
+        bytesWritten: 10,
+      }));
+      const handler = makeSandboxAuthoringHandler({ editWorkspaceFile }, negotiatedEditContext());
+
+      const [result] = await invokeHandler(handler, [
+        {
+          id: 'call_edit_path',
+          name: 'edit_file',
+          args: { path, old_text: 'draft', new_text: 'ready' },
+        },
+      ]);
+
+      expect(result.status).toBe(status);
+      if (status === 'error') {
+        expect(result.errorMessage).toContain('workspace/{relativePath}');
+        expect(editWorkspaceFile).not.toHaveBeenCalled();
+        return;
+      }
+      expect(editWorkspaceFile).toHaveBeenCalledWith(
+        expect.objectContaining({ file_path: 'src/app.ts' }),
+      );
     });
 
     it('keeps edits exact when the operator requires exact matching', async () => {
@@ -9686,14 +10928,19 @@ describe('createToolExecuteHandler', () => {
     const sources = ['body', 'cached', 'streamed', 'sandbox'] as const;
     const text = Array.from({ length: 660 }, (_, i) => `catalogue line ${i + 1}`).join('\n');
 
-    function readFixture(source: (typeof sources)[number], content = text, req?: never) {
+    function readFixture(
+      source: (typeof sources)[number],
+      content = text,
+      req?: never,
+      filePath?: string,
+    ) {
       const paths = {
         body: 'skills/codegraph/SKILL.md',
         cached: 'skills/codegraph/assets/shapes.sql',
         streamed: 'skills/codegraph/assets/shapes.sql',
         sandbox: '/mnt/data/catalogue.sql',
       };
-      const path = paths[source];
+      const path = filePath ?? paths[source];
       const getSkillByName = jest.fn(async () => ({
         _id: '507f1f77bcf86cd799439011' as unknown as never,
         name: 'codegraph',
@@ -9701,7 +10948,7 @@ describe('createToolExecuteHandler', () => {
         fileCount: 1,
         version: 1,
       }));
-      const getSkillFileByPath = jest.fn(async () => ({
+      const getSkillFileByPath = jest.fn(async (_skillId: unknown, _path: string) => ({
         file_id: 'revision-a',
         mimeType: 'text/plain',
         bytes: Buffer.byteLength(content),
@@ -9746,7 +10993,7 @@ describe('createToolExecuteHandler', () => {
         ]);
         return result;
       };
-      return { path, read, getDownloadStream, updateSkillFileContent };
+      return { path, read, getDownloadStream, getSkillFileByPath, updateSkillFileContent };
     }
 
     it.each(sources)(
@@ -9775,6 +11022,15 @@ describe('createToolExecuteHandler', () => {
         }
       },
     );
+
+    it('looks up a plugin file by the name it came with', async () => {
+      const relativePath = 'references/Prüfliste (2).md';
+      const path = `skills/codegraph/${relativePath}`;
+      const { read, getSkillFileByPath } = readFixture('cached', text, undefined, path);
+      const result = await read({ max_lines: 1 });
+      expect(result.status).toBe('success');
+      expect(getSkillFileByPath).toHaveBeenCalledWith(expect.anything(), relativePath);
+    });
 
     it.each(sources)('preserves a no-range full read for %s text', async (source) => {
       const { read, path } = readFixture(source);
@@ -10595,6 +11851,111 @@ describe('createToolExecuteHandler', () => {
       expect(Buffer.byteLength(result.content as string, 'utf8')).toBeLessThanOrEqual(262_144);
     });
 
+    it('takes a path as the tools print it or relative to the workspace, in every attached tool', async () => {
+      const searchWorkspace = jest.fn(async () => ({
+        protocolVersion: 1 as const,
+        operation: 'search_text' as const,
+        workspaceId: 'primary',
+        matches: [],
+        truncated: false,
+      }));
+      const listWorkspaceFiles = jest.fn(async () => ({
+        protocolVersion: 1 as const,
+        operation: 'list_files' as const,
+        workspaceId: 'primary',
+        paths: ['src/app.ts'],
+        truncated: false,
+      }));
+      const readWorkspaceFile = jest.fn(async () => ({
+        protocolVersion: 1 as const,
+        operation: 'read_file' as const,
+        workspaceId: 'primary',
+        path: 'src/app.ts',
+        content: 'export {};',
+        startLine: 1,
+        endLine: 1,
+        truncated: false,
+      }));
+      const readSandboxFile = jest.fn();
+      const handler = makeReadFileHandler({
+        codeEnvAvailable: true,
+        codeExecutionContext: {
+          baseUrl: 'https://code.example.com/v1',
+          codeSessionKey: 'execute_code:stateful:attached',
+          executionProfile: 'stateful',
+          environmentType: 'attached',
+          statefulSessions: true,
+        },
+        searchWorkspace,
+        listWorkspaceFiles,
+        readWorkspaceFile,
+        readSandboxFile,
+      });
+
+      const results = await invokeHandler(
+        handler,
+        ['workspace/src', 'src'].flatMap((path, index) => [
+          { id: `search_${index}`, name: 'search_workspace', args: { query: 'export', path } },
+          {
+            id: `list_${index}`,
+            name: 'list_workspace_files',
+            args: { path, after_path: 'src/a.ts' },
+          },
+          { id: `read_${index}`, name: 'read_file', args: { path: `${path}/app.ts` } },
+        ]),
+      );
+
+      expect(results.map(({ status }) => status)).toEqual(Array(6).fill('success'));
+      for (const call of [1, 2]) {
+        expect(searchWorkspace).toHaveBeenNthCalledWith(
+          call,
+          expect.objectContaining({ path: 'src' }),
+        );
+        expect(listWorkspaceFiles).toHaveBeenNthCalledWith(
+          call,
+          expect.objectContaining({ path: 'src', after_path: 'src/a.ts' }),
+        );
+        expect(readWorkspaceFile).toHaveBeenNthCalledWith(
+          call,
+          expect.objectContaining({ file_path: 'src/app.ts' }),
+        );
+      }
+      expect(readSandboxFile).not.toHaveBeenCalled();
+    });
+
+    it('passes a listing cursor back unchanged when the project has its own workspace folder', async () => {
+      const listWorkspaceFiles = jest.fn(async () => ({
+        protocolVersion: 1 as const,
+        operation: 'list_files' as const,
+        workspaceId: 'primary',
+        paths: ['workspace/b.ts'],
+        truncated: false,
+      }));
+      const handler = makeReadFileHandler({
+        codeEnvAvailable: true,
+        codeExecutionContext: {
+          baseUrl: 'https://code.example.com/v1',
+          codeSessionKey: 'execute_code:stateful:attached',
+          executionProfile: 'stateful',
+          environmentType: 'attached',
+          statefulSessions: true,
+        },
+        listWorkspaceFiles,
+      });
+
+      await invokeHandler(handler, [
+        {
+          id: 'call_next_page',
+          name: 'list_workspace_files',
+          args: { path: 'workspace/workspace', after_path: 'workspace/a.ts' },
+        },
+      ]);
+
+      expect(listWorkspaceFiles).toHaveBeenCalledWith(
+        expect.objectContaining({ path: 'workspace', after_path: 'workspace/a.ts' }),
+      );
+    });
+
     it('rejects workspace search outside attached environments', async () => {
       const searchWorkspace = jest.fn();
       const handler = makeReadFileHandler({
@@ -11155,6 +12516,7 @@ describe('createToolExecuteHandler', () => {
         codeEnvAvailable: true,
         accessibleSkillIds: skillsInScope(),
         activeSkillNames: new Set(['only-real-skill']),
+        getSkillByName: jest.fn(async () => null),
         readSandboxFile,
       });
 
@@ -11235,7 +12597,9 @@ describe('createToolExecuteHandler', () => {
       // Primed skill resolved through the existing skill path, not the
       // sandbox shortcut.
       expect(readSandboxFile).not.toHaveBeenCalled();
-      expect(getSkillByName).toHaveBeenCalledWith('primed-only-skill', expect.any(Array), {});
+      expect(getSkillByName).toHaveBeenCalledWith('primed-only-skill', expect.any(Array), {
+        accept: expect.any(Function),
+      });
       expect(result.status).toBe('success');
       expect(result.content).toContain('references content');
     });
@@ -11860,7 +13224,7 @@ describe('createToolExecuteHandler', () => {
         ]);
 
         expect(result.status).toBe('error');
-        expect(result.errorMessage).toContain('content_filter_block');
+        expect(result.errorMessage).toContain('could not be read from the code-execution sandbox');
         expect(result.errorMessage).not.toContain(protectedValue);
         expect(warnSpy).toHaveBeenCalledWith('[handleReadFileCall] Sandbox fallback failed', {
           type: 'Error',
@@ -12198,7 +13562,8 @@ describe('createToolExecuteHandler', () => {
         ]);
 
         expect(result.status).toBe('error');
-        expect(result.errorMessage).toContain('sandbox session expired');
+        expect(result.errorMessage).toContain('could not be read from the code-execution sandbox');
+        expect(result.errorMessage).not.toContain('sandbox session expired');
         expect(result.errorMessage).toContain('bash_tool');
         expect(result.errorMessage).not.toContain('never written');
       });
@@ -12360,7 +13725,8 @@ describe('createToolExecuteHandler', () => {
         ]);
 
         expect(result.status).toBe('error');
-        expect(result.errorMessage).toContain('python3: not found');
+        expect(result.errorMessage).toContain('could not be read from the code-execution sandbox');
+        expect(result.errorMessage).not.toContain('python3: not found');
         expect(result.errorMessage).not.toContain('was not found in the code-execution sandbox');
         expect(result.errorMessage).not.toContain('ls /mnt/data');
       });
@@ -12384,7 +13750,8 @@ describe('createToolExecuteHandler', () => {
         ]);
 
         expect(result.status).toBe('error');
-        expect(result.errorMessage).toContain('codeapi unreachable');
+        expect(result.errorMessage).toContain('could not be read from the code-execution sandbox');
+        expect(result.errorMessage).not.toContain('codeapi unreachable');
         expect(result.errorMessage).toContain('Retry the read');
         expect(result.errorMessage).not.toContain('cannot be read as text');
       });
@@ -12752,5 +14119,183 @@ describe('attached-workspace command provenance', () => {
     stampCommandExecutor(sandboxSteps, sandboxEvent, sandboxPart);
     expect(sandboxEvent.tool_call.executor).toBeUndefined();
     expect(sandboxPart.executor).toBeUndefined();
+  });
+});
+
+describe('read_file safe error messages', () => {
+  async function invokeReadFile(
+    handler: ReturnType<typeof createToolExecuteHandler>,
+    id: string,
+    path: string,
+  ): Promise<ToolExecuteResult> {
+    const [result] = await new Promise<ToolExecuteResult[]>((resolve, reject) => {
+      handler.handle(
+        'on_tool_execute',
+        {
+          toolCalls: [{ id, name: Constants.READ_FILE, args: { path } }],
+          agentId: 'agent-1',
+          resolve,
+          reject,
+        } as ToolExecuteBatchRequest,
+        {} as never,
+      );
+    });
+    return result;
+  }
+
+  it('returns fixed messages and logs safe metadata when a skill file read fails', async () => {
+    const skillId = '507f1f77bcf86cd799439011';
+    const warnSpy = jest.spyOn(logger, 'warn').mockReturnValue(logger);
+    try {
+      const enoent = Object.assign(
+        new Error("ENOENT: no such file or directory, open '/srv/uploads/u1/file-1__guide.md'"),
+        { code: 'ENOENT' },
+      );
+      const storageErr = Object.assign(new Error('S3 endpoint http://10.0.0.5:9000 timed out'), {
+        response: { status: 503 },
+      });
+      const getDownloadStream = jest
+        .fn()
+        .mockRejectedValueOnce(enoent)
+        .mockRejectedValueOnce(storageErr);
+
+      const handler = createToolExecuteHandler({
+        loadTools: async () => ({
+          loadedTools: [],
+          configurable: {
+            req: { user: { id: 'u1' } } as ServerRequest,
+            codeEnvAvailable: false,
+            accessibleSkillIds: [skillId],
+            activeSkillNames: new Set(['demo-skill']),
+          },
+        }),
+        getSkillByName: async () =>
+          ({
+            _id: skillId,
+            name: 'demo-skill',
+            description: 'Demo skill',
+            body: '# Demo',
+          }) as never,
+        getSkillFileByPath: async () =>
+          ({
+            file_id: 'file-1',
+            filename: 'guide.md',
+            relativePath: 'references/guide.md',
+            filepath: '/srv/uploads/u1/file-1__guide.md',
+            source: 'local',
+            mimeType: 'text/markdown',
+            bytes: 120,
+            isBinary: false,
+            content: null,
+          }) as never,
+        getStrategyFunctions: (() => ({ getDownloadStream })) as never,
+      });
+
+      const missing = await invokeReadFile(
+        handler,
+        'call-skill-missing',
+        'demo-skill/references/guide.md',
+      );
+      expect(missing.status).toBe('error');
+      expect(missing.errorMessage).toBe(
+        'File not found: "references/guide.md" in skill "demo-skill"',
+      );
+      expect(missing.errorMessage).not.toContain('/srv/uploads');
+      expect(warnSpy).toHaveBeenCalledWith('[handleReadFileCall] Skill file read failed', {
+        type: 'Error',
+      });
+
+      const failed = await invokeReadFile(
+        handler,
+        'call-skill-failed',
+        'demo-skill/references/guide.md',
+      );
+      expect(failed.status).toBe('error');
+      expect(failed.errorMessage).toBe(
+        '"demo-skill/references/guide.md" could not be read from skill storage.',
+      );
+      expect(failed.errorMessage).not.toContain('10.0.0.5');
+      expect(warnSpy).toHaveBeenCalledWith(
+        '[handleReadFileCall] Skill file read failed',
+        expect.objectContaining({ type: 'Error', status: 503 }),
+      );
+      expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('/srv/uploads');
+      expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('10.0.0.5');
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('returns fixed sentences with bash_tool hints and logs safe metadata when sandbox text fallback fails', async () => {
+    const warnSpy = jest.spyOn(logger, 'warn').mockReturnValue(logger);
+    try {
+      const readSandboxFile = jest
+        .fn()
+        .mockRejectedValueOnce(
+          new Error("[Errno 2] No such file or directory: '/mnt/data/missing.txt'"),
+        )
+        .mockRejectedValueOnce(
+          Object.assign(new Error('ECONNREFUSED 10.42.0.19:8443 internal-host'), {
+            code: 'ECONNREFUSED',
+          }),
+        );
+      const handler = createToolExecuteHandler({
+        loadTools: async () => ({
+          loadedTools: [],
+          configurable: { codeEnvAvailable: true, accessibleSkillIds: [] },
+        }),
+        readSandboxFile,
+      });
+
+      const missing = await invokeReadFile(handler, 'call-sb-missing', '/mnt/data/missing.txt');
+      expect(missing.status).toBe('error');
+      expect(missing.errorMessage).toContain('was not found in the code-execution sandbox');
+      expect(missing.errorMessage).toContain('bash_tool');
+      expect(missing.errorMessage).not.toContain('Errno 2');
+
+      const failed = await invokeReadFile(handler, 'call-sb-failed', '/mnt/data/output.txt');
+      expect(failed.status).toBe('error');
+      expect(failed.errorMessage).toBe(
+        '"/mnt/data/output.txt" could not be read from the code-execution sandbox. Try `bash_tool` (e.g. `cat /mnt/data/output.txt`).',
+      );
+      expect(failed.errorMessage).not.toContain('10.42.0.19');
+      expect(warnSpy).toHaveBeenCalledWith('[handleReadFileCall] Sandbox fallback failed', {
+        type: 'Error',
+      });
+      expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('10.42.0.19');
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('returns fixed sentences and logs only safe metadata when sandbox image read fails', async () => {
+    const warnSpy = jest.spyOn(logger, 'warn').mockReturnValue(logger);
+    try {
+      const imageErr = Object.assign(
+        new Error('Request failed with status 502 from http://10.42.0.19:8443/exec'),
+        { response: { status: 502 } },
+      );
+      const handler = createToolExecuteHandler({
+        loadTools: async () => ({
+          loadedTools: [],
+          configurable: { codeEnvAvailable: true, accessibleSkillIds: [] },
+        }),
+        readSandboxImage: jest.fn().mockRejectedValue(imageErr),
+      });
+
+      const result = await invokeReadFile(handler, 'call-sb-img', '/mnt/data/chart.png');
+      expect(result.status).toBe('error');
+      expect(result.errorMessage).toContain('could not be read from the code-execution sandbox');
+      expect(result.errorMessage).toContain('Retry the read');
+      expect(result.errorMessage).toContain('bash_tool');
+      expect(result.errorMessage).not.toContain('10.42.0.19');
+      expect(warnSpy).toHaveBeenCalledWith(
+        '[handleReadFileCall] Sandbox image read failed',
+        expect.objectContaining({ type: 'Error', status: 502 }),
+      );
+      expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('10.42.0.19');
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

@@ -7,15 +7,20 @@ import {
   defaultAutoPreparation,
 } from 'librechat-data-provider';
 import type { FilePageScan, SpreadsheetParsing } from 'librechat-data-provider';
+import type { TextItem } from 'pdfjs-dist/types/src/display/api';
 import type { MistralOCRUploadResult } from '~/types';
 import type { TurnCaller } from '~/agents/scope';
+import { readPdfPages as readClassifiedPdfPages } from '../scan/read';
 import { spreadsheetToText } from './spreadsheet';
 import { summarizeScan } from '../scan/classify';
 import { assertSafeZipSize } from './zipSafety';
-import { readPdfPages } from '../scan/read';
 import { contentToText } from './odt';
 import { pptxToText } from './pptx';
 import { docxToText } from './docx';
+
+/** The fields of an upload that parsing needs. */
+type DocumentFile = Pick<Express.Multer.File, 'path' | 'mimetype' | 'originalname'> &
+  Partial<Pick<Express.Multer.File, 'size'>>;
 
 type ParsedDocument = {
   text: string;
@@ -25,7 +30,7 @@ type ParsedDocument = {
   scan?: FilePageScan;
 };
 
-type FileParseFn = (file: Express.Multer.File, minCharsPerPage: number) => Promise<ParsedDocument>;
+type FileParseFn = (file: DocumentFile, minCharsPerPage: number) => Promise<ParsedDocument>;
 
 /** Parser output plus the page count the OCR threshold needs. */
 export interface DocumentParseResult extends MistralOCRUploadResult {
@@ -44,7 +49,7 @@ export class EmptyDocumentError extends Error {
   }
 }
 
-const DOCUMENT_PARSER_MAX_FILE_SIZE = 30 * megabyte;
+export const DOCUMENT_PARSER_MAX_FILE_SIZE: number = 30 * megabyte;
 const ODT_MAX_DECOMPRESSED_SIZE = 50 * megabyte;
 
 /**
@@ -58,7 +63,7 @@ export async function parseDocument({
   req,
   ocrMinCharsPerPage = defaultAutoPreparation.ocrMinCharsPerPage,
 }: {
-  file: Express.Multer.File;
+  file: DocumentFile;
   req?: Pick<TurnCaller, 'config'>;
   ocrMinCharsPerPage?: number;
 }): Promise<DocumentParseResult> {
@@ -98,34 +103,55 @@ function getParserForMimeType(
   mimetype: string,
   configured?: Partial<SpreadsheetParsing>,
 ): FileParseFn | undefined {
-  if (mimetype === 'application/pdf') {
+  const normalized = mimetype.split(';', 1)[0].trim().toLowerCase();
+  if (normalized === 'application/pdf') {
     return pdfToText;
   }
-  if (mimetype === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
+  if (normalized === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
     return wordDocToText;
   }
   if (
-    excelMimeTypes.test(mimetype) ||
-    mimetype === 'application/vnd.oasis.opendocument.spreadsheet'
+    excelMimeTypes.test(normalized) ||
+    normalized === 'application/vnd.oasis.opendocument.spreadsheet'
   ) {
     return async (file) => ({ text: await spreadsheetToText(file, configured) });
   }
-  if (mimetype === 'application/vnd.oasis.opendocument.text') {
+  if (normalized === 'application/vnd.oasis.opendocument.text') {
     return odtToText;
   }
-  if (mimetype === 'application/vnd.openxmlformats-officedocument.presentationml.presentation') {
+  if (normalized === 'application/vnd.openxmlformats-officedocument.presentationml.presentation') {
     return slidesToText;
   }
   return undefined;
 }
 
+/** Parses PDF, returns the text of each page. */
+export async function readPdfPages(filePath: string): Promise<string[]> {
+  // Imported inline so that Jest can test other routes without failing due to loading ESM
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+
+  const data = new Uint8Array(await fs.promises.readFile(filePath));
+  const pdf = await getDocument({ data }).promise;
+
+  const pages: string[] = [];
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const textContent = await page.getTextContent();
+    pages.push(
+      textContent.items
+        .filter((item): item is TextItem => !('type' in item))
+        .map((item) => item.str)
+        .join(' '),
+    );
+  }
+
+  return pages;
+}
+
 /** Parses PDF, returns the text inside and a verdict on each page. */
-async function pdfToText(
-  file: Express.Multer.File,
-  minCharsPerPage: number,
-): Promise<ParsedDocument> {
+async function pdfToText(file: DocumentFile, minCharsPerPage: number): Promise<ParsedDocument> {
   const data = new Uint8Array(await fs.promises.readFile(file.path));
-  const { texts, kinds } = await readPdfPages(data, minCharsPerPage);
+  const { texts, kinds } = await readClassifiedPdfPages(data, minCharsPerPage);
   return {
     text: texts.map((text) => `${text}\n`).join(''),
     pages: kinds.length,
@@ -134,7 +160,7 @@ async function pdfToText(
 }
 
 /** Parses Word document, returns text inside, with each table as CSV rows. */
-async function wordDocToText(file: Express.Multer.File): Promise<ParsedDocument> {
+async function wordDocToText(file: DocumentFile): Promise<ParsedDocument> {
   const buffer = await fs.promises.readFile(file.path);
   /* Reject zip-bomb DOCX before mammoth's internal extractor runs.
    * mammoth has no decompressed-size cap of its own; without this, a
@@ -145,12 +171,12 @@ async function wordDocToText(file: Express.Multer.File): Promise<ParsedDocument>
 }
 
 /** Parses OpenDocument Text (.odt), returns text inside, with each table as CSV rows. */
-async function odtToText(file: Express.Multer.File): Promise<ParsedDocument> {
+async function odtToText(file: DocumentFile): Promise<ParsedDocument> {
   return { text: contentToText(await extractOdtContentXml(file.path)) };
 }
 
 /** Parses PowerPoint presentation, returns the text on each slide. */
-async function slidesToText(file: Express.Multer.File): Promise<ParsedDocument> {
+async function slidesToText(file: DocumentFile): Promise<ParsedDocument> {
   const buffer = await fs.promises.readFile(file.path);
   await assertSafeZipSize(buffer, { name: file.originalname ?? 'pptx' });
   return { text: await pptxToText(buffer) };

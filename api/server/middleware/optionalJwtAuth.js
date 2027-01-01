@@ -8,6 +8,7 @@ const {
   tenantContextMiddleware,
   isTwoFactorEnrollmentRequired,
 } = require('@librechat/api');
+const isBanned = require('~/cache/accountBan');
 
 const hasPassportStrategy = (strategy) =>
   typeof passport._strategy === 'function' && passport._strategy(strategy) != null;
@@ -22,28 +23,27 @@ const optionalJwtAuth = (req, res, next) => {
     tokenProvider === 'openid' &&
     isEnabled(process.env.OPENID_REUSE_TOKENS) &&
     hasPassportStrategy('openidJwt');
-  const callback = (err, user) => {
+  const callback = (err, user, info) => {
     if (err) {
       return next(err);
     }
     /** A session that did not come through bdren.ai SSO is treated as anonymous while SSO-only is on. */
-    if (user && !needsSsoSession(user, req.originalUrl)) {
-      return continueAfterOptionalAuth(
-        req,
-        res,
-        next,
-        user,
-        useOpenIdJwt ? 'openidJwt' : 'jwt',
-        tenantContextMiddleware,
-        { clearCloudFrontCookies, enrollmentRequired: isTwoFactorEnrollmentRequired },
-      );
-    }
-    next();
+    const sessionUser = user && needsSsoSession(user, req.originalUrl) ? false : user;
+    return continueAfterOptionalAuth(
+      req,
+      res,
+      next,
+      sessionUser,
+      useOpenIdJwt ? 'openidJwt' : 'jwt',
+      tenantContextMiddleware,
+      { isBanned, clearCloudFrontCookies, enrollmentRequired: isTwoFactorEnrollmentRequired },
+      info,
+    ).catch(next);
   };
   if (useOpenIdJwt) {
     return passport.authenticate('openidJwt', { session: false }, callback)(req, res, next);
   }
-  passport.authenticate('jwt', { session: false }, callback)(req, res, next);
+  return passport.authenticate('jwt', { session: false }, callback)(req, res, next);
 };
 
 module.exports = optionalJwtAuth;

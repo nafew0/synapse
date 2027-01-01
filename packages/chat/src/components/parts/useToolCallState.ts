@@ -116,14 +116,15 @@ export default function useToolCallState({
   const lone = useContext(LoneGroupContext);
   const generatedLabel = useContext(GeneratedToolLabelContext);
   const solo = useContext(SoleToolContext) === true || lone || generatedLabel;
+  const [expanded, setExpansionOverride, closed] = useToolExpansion(hasContent);
   const bare =
     detailsEnabled &&
     solo &&
+    !closed &&
     (panelReady ?? hasContent) &&
     (phase === 'completed' || (generatedLabel && phase === 'failed')) &&
     !keepRow &&
     !(keepLabelRow && !generatedLabel);
-  const [expanded, setExpansionOverride] = useToolExpansion(hasContent);
   const showCode = detailsEnabled && (bare || expanded);
   /** A bare panel is open without the reader expanding it, so it asks for the stored part too. */
   useToolContentRequest(bare);

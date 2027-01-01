@@ -12,7 +12,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const sharp = require('sharp');
-const { Calculator, FakeChatModel } = require('@librechat/agents');
+const { FakeChatModel } = require('@librechat/agents');
 const { ChatGenerationChunk } = require('@langchain/core/outputs');
 const { AIMessageChunk } = require('@langchain/core/messages');
 const { tryBindReplay } = require('./model-replay');
@@ -39,6 +39,9 @@ const EDIT_SKILL_TITLE_MARKER = 'E2E_EDIT_SKILL_TITLE:';
 /** Followed by JSON, `{"name","args","repair"?}`, up to the end of the message: the call to make, and
  *  what to change if the result says that the artifact displays with errors. */
 const ARTIFACT_CALL_MARKER = 'E2E_ARTIFACT_CALL:';
+/** Followed by JSON, `{"name","args"}`, up to the end of the message: one call of a tool that is
+ *  found through the tool search first. */
+const DEFERRED_CALL_MARKER = 'E2E_DEFERRED_CALL:';
 const ASSERT_SKILLS_MARKER = 'E2E_ASSERT_SKILLS:';
 const ASSERT_MANUAL_SKILL_MARKER = 'E2E_ASSERT_MANUAL_SKILL:';
 const INVOKE_SKILL_MARKER = 'E2E_INVOKE_SKILL:';
@@ -151,6 +154,9 @@ const ASK_USER_QUESTIONS_MARKER = 'E2E_ASK_USER_QUESTIONS:';
 const ASK_USER_LONG_QUESTIONS_MARKER = 'E2E_ASK_USER_LONG_QUESTIONS:';
 const RESUME_ICON_REPLY_MARKER = 'E2E_RESUME_ICON_REPLY:';
 const FORCED_ERROR_MARKER = 'E2E_FORCED_ERROR:';
+/** Fails only after a while, so messages can be queued behind a reply that will not succeed. */
+const LATE_ERROR_MARKER = 'E2E_LATE_ERROR:';
+const LATE_ERROR_DELAY_MS = 8_000;
 /** `<CODE>:<label>`: throws mid-stream the way LangChain classifies a provider failure, with a
  *  gateway's explanation after the status code (the `BARE` variant carries the status alone, the
  *  `LONG` one a multi-line explanation with a link, past a sentence's length). */
@@ -187,6 +193,8 @@ const FLUX_IMAGE_MARKER = 'E2E_FLUX_IMAGE:';
  *  the same turn, `code` only runs bash_tool, for a turn after the image was generated. */
 const IMAGE_CODE_MARKER = 'E2E_IMAGE_CODE:';
 const FLUX_TOOL_NAME = 'flux';
+/** `E2E_OAI_IMAGE:<generate|edit>:<url|foreign>:<label>` calls an OpenAI image tool. */
+const OAI_IMAGE_MARKER = 'E2E_OAI_IMAGE:';
 const INVALID_TOOL_ARGS_MARKER = 'E2E_INVALID_TOOL_ARGS:';
 /** `E2E_WATCH:<owner/repo#number>` calls the agent events `watch` tool on that pull request and
  *  `E2E_UNWATCH:<owner/repo#number>` calls `unwatch`. The reply says the tool was not offered
@@ -211,6 +219,8 @@ const SUBAGENT_ACTIVITY_MARKER = 'E2E_SUBAGENT_ACTIVITY:';
 const SUBAGENT_ACTIVITY_CHILD_MARKER = 'E2E_SUBAGENT_ACTIVITY_CHILD:';
 const RUN_FILES_MARKER = 'E2E_RUN_FILES:';
 const RUN_FILES_CHILD_MARKER = 'E2E_RUN_FILES_CHILD:';
+const SUBAGENT_CODE_MARKER = 'E2E_SUBAGENT_CODE:';
+const SUBAGENT_CODE_CHILD_MARKER = 'E2E_SUBAGENT_CODE_CHILD:';
 const RUN_FILES_FOLLOWUP_MARKER = 'E2E_RUN_FILES_FOLLOWUP:';
 const RUN_FILE_VERSIONS_MARKER = 'E2E_RUN_FILE_VERSIONS:';
 const RUN_FILE_VERSIONS_CHILD_MARKER = 'E2E_RUN_FILE_VERSIONS_CHILD:';
@@ -1009,6 +1019,15 @@ function replyResponses(text) {
     return {
       responses: [`E2E forced error prelude ${errorName}`],
       thrownError: `E2E forced stream error ${errorName}`,
+    };
+  }
+
+  const lateErrorName = getMarkerValue(text, LATE_ERROR_MARKER);
+  if (lateErrorName) {
+    return {
+      responses: [`E2E late error prelude ${lateErrorName}`],
+      thrownError: `E2E late stream error ${lateErrorName}`,
+      sleep: LATE_ERROR_DELAY_MS,
     };
   }
 
@@ -2843,6 +2862,7 @@ function runFilesResponses(text) {
             command: `printf 'source,count\\npdf,1\\n' > /mnt/data/${outputName}\n# E2E_RUN_FILE_ARTIFACT:${label}`,
           });
         }
+        if (code.status === 'error') return failure('child code was refused', code);
         const catalog = resultFor(messages, 'artifacts');
         if (!catalog) return call('artifacts', 'list_run_files');
         const artifact = findRunFile(parseRunFileResult(catalog), outputName);
@@ -2868,6 +2888,46 @@ function runFilesResponses(text) {
       const file = findRunFile(parseRunFileResult(catalog), outputName);
       if (file?.id !== fileId) return failure('parent cannot see the published reference', catalog);
       return { response: `E2E run files complete ${label} file=${fileId}` };
+    },
+  };
+}
+
+/** A subagent that reads one file from its own sandbox. The code service records which files
+ *  that call received, which is what the spec checks. */
+function subagentCodeResponses(text) {
+  const marker = getMarkerValue(text, SUBAGENT_CODE_MARKER);
+  if (!marker) {
+    return null;
+  }
+  const [childId, label, filename] = marker.split(':');
+  const childPrompt = `${SUBAGENT_CODE_CHILD_MARKER}${label}`;
+  const call = (phase, name, args) => ({
+    response: '',
+    toolCalls: [{ id: `call_e2e_subagent_code_${label}_${phase}`, name, args, type: 'tool_call' }],
+  });
+  const answered = (messages, phase) =>
+    findLastToolMessage(messages, `call_e2e_subagent_code_${label}_${phase}`);
+
+  return {
+    responses: [''],
+    overrideSubagentModel: true,
+    resolveInvocation: (messages) => {
+      const isChild = messages.some(
+        (message) =>
+          ['human', 'user'].includes(messageType(message)) &&
+          getContentText(message.content).includes(childPrompt),
+      );
+      if (isChild) {
+        const command = `cat /mnt/data/${filename}\n# ${childPrompt}`;
+        if (!answered(messages, 'read')) return call('read', 'bash_tool', { command });
+        /* A second call: the files have to stay in the session, not only reach the first. */
+        return answered(messages, 'again')
+          ? { response: 'E2E subagent code read done' }
+          : call('again', 'bash_tool', { command: `${command}:again` });
+      }
+      return answered(messages, 'delegate')
+        ? { response: `E2E subagent code complete ${label}` }
+        : call('delegate', 'subagent', { description: childPrompt, subagent_type: childId });
     },
   };
 }
@@ -3300,6 +3360,36 @@ function fluxImageResponses(value, toolNames) {
         type: 'tool_call',
       },
     ],
+  };
+}
+
+/**
+ * Calls the real `image_gen_oai` or `image_edit_oai` tool against the image endpoints of
+ * `e2e/setup/fake-flux-server.js`, which answer with a URL. An edit takes the image ID the
+ * conversation's generation returned, and the reply says whether the download failed.
+ */
+function oaiImageResponses(value, toolNames) {
+  const [action, mode, label] = value.split(':');
+  const name = action === 'edit' ? 'image_edit_oai' : 'image_gen_oai';
+  if (!toolNames.has(name)) {
+    return { responses: [`E2E image unavailable: ${name} was not advertised.`] };
+  }
+  const id = `call_e2e_oai_${action}_${label}`;
+  return {
+    responses: [''],
+    resolveInvocation: async (messages) => {
+      const result = findLastToolMessage(messages, id);
+      if (result) {
+        const failed = getContentText(result.content).includes('could not be downloaded');
+        return { response: `E2E image ${action} ${failed ? 'refused' : 'done'} for ${label}.` };
+      }
+      const args = { prompt: `oai-e2e:${mode}:${label}` };
+      if (action === 'edit') {
+        const source = findLastToolMessageText(messages, 'generated_image_id');
+        args.image_ids = [/generated_image_id: \\?"([0-9a-f-]{36})/.exec(source)?.[1] ?? ''];
+      }
+      return { response: '', toolCalls: [{ id, name, args, type: 'tool_call' }] };
+    },
   };
 }
 
@@ -3934,6 +4024,32 @@ function deferredOAuthInvocationResponse(messages) {
   };
 }
 
+/** Finds one deferred tool, calls it, and repeats its result as the reply. */
+function deferredCallInvocationResponse(messages) {
+  const text = getLatestUserText(messages);
+  const start = text.indexOf(DEFERRED_CALL_MARKER);
+  if (start < 0) {
+    return null;
+  }
+
+  const { name, args } = JSON.parse(text.slice(start + DEFERRED_CALL_MARKER.length));
+  const turn = messages.slice(messages.findLastIndex((message) => message.getType() === 'human'));
+  const results = turn.filter((message) => message.getType() === 'tool');
+  const answer = results.find((message) => message.name === name);
+  if (answer) {
+    return { response: `E2E ${name}: ${getContentText(answer.content)}` };
+  }
+
+  const call =
+    results.length > 0
+      ? { name, args }
+      : { name: TOOL_SEARCH_NAME, args: { query: name, max_results: 1 } };
+  return {
+    response: '',
+    toolCalls: [{ ...call, id: `call_e2e_${call.name}_${Date.now()}`, type: 'tool_call' }],
+  };
+}
+
 /**
  * An agent going without a server's tools holds a sign-in tool in their place: the model calls it,
  * and once the user has signed in, the server's tool is bound for the next model call of the turn.
@@ -4532,6 +4648,9 @@ function resolveResponses({ graph, messages, text, toolNames, conversationId }) 
     return runFileVersions;
   }
 
+  const subagentCode = subagentCodeResponses(text);
+  if (subagentCode) return subagentCode;
+
   const runFiles = runFilesResponses(text);
   if (runFiles) {
     return runFiles;
@@ -4580,6 +4699,11 @@ function resolveResponses({ graph, messages, text, toolNames, conversationId }) 
   const fluxImage = getMarkerValue(text, FLUX_IMAGE_MARKER);
   if (fluxImage) {
     return fluxImageResponses(fluxImage, toolNames);
+  }
+
+  const oaiImage = getMarkerValue(text, OAI_IMAGE_MARKER);
+  if (oaiImage) {
+    return oaiImageResponses(oaiImage, toolNames);
   }
 
   const approvalLabel = getMarkerValue(text, TOOL_APPROVAL_MARKER);
@@ -4928,8 +5052,9 @@ const calculatorAudits = new Map();
 
 function observeCalculator(prompt, input) {
   if (calculatorAudits.size === 0) {
-    const call = Calculator.prototype._call;
-    Calculator.prototype._call = function (input) {
+    const { BoundedCalculator } = require('@librechat/api');
+    const call = BoundedCalculator.prototype._call;
+    BoundedCalculator.prototype._call = function (input) {
       const audit = calculatorAudits.get(input);
       if (audit) fs.appendFileSync(audit, 'call\n');
       return call.call(this, input);
@@ -5019,6 +5144,7 @@ module.exports = function fakeModelHook(run, context) {
         runManager,
       }) ??
       deferredOAuthInvocationResponse(streamMessages) ??
+      deferredCallInvocationResponse(streamMessages) ??
       subagentTaskInvocationResponse(streamMessages) ??
       signInToolInvocationResponse({
         graph,

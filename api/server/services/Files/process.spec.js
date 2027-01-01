@@ -135,8 +135,11 @@ jest.mock('@librechat/api', () => {
     '../../../../packages/api/src/files/orphan',
   );
   return {
+    createToolValueReader: () => jest.fn(),
     readChatTurnState: jest.requireActual('../../../../packages/api/src/agents/chat/state')
       .readChatTurnState,
+    ...jest.requireActual('../../../../packages/api/src/files/owner'),
+    isRagEnabled: (...args) => real().isRagEnabled(...args),
     ...jest.requireActual('../../../../packages/api/src/files/storage'),
     ...jest.requireActual('../../../../packages/api/src/files/operations'),
     ...jest.requireActual('../../../../packages/api/src/files/finalize'),
@@ -146,6 +149,11 @@ jest.mock('@librechat/api', () => {
     ...jest.requireActual('../../../../packages/api/src/files/mistral/auth'),
     ...jest.requireActual('../../../../packages/api/src/files/mime'),
     ...jest.requireActual('../../../../packages/api/src/files/upload/code'),
+    ...jest.requireActual('../../../../packages/api/src/files/upload/errors'),
+    extractContextText: jest.requireActual('../../../../packages/api/src/files/extract')
+      .extractContextText,
+    persistExtractedTextFile: jest.requireActual('../../../../packages/api/src/files/extract')
+      .persistExtractedTextFile,
     uploadImageBuffer: (...args) => real().uploadImageBuffer(...args),
     saveBase64Image: (...args) => real().saveBase64Image(...args),
     /** Preparation planning, token counting and SSE stages are pure: exercise the real logic. */
@@ -169,7 +177,7 @@ jest.mock('@librechat/api', () => {
     /** Real: the sandbox copy is uploaded under this exact transform, and a record whose
      *  filename disagrees with it hands the model a path that does not exist. */
     sanitizeFilename: (...args) => real().sanitizeFilename(...args),
-    parseText: jest.fn().mockResolvedValue({ text: '', bytes: 0 }),
+    parseText: jest.fn().mockResolvedValue({ text: 'parsed text', bytes: 11 }),
     /** Real: reads the multer temp file byte for byte. */
     parseTextNative: (...args) => real().parseTextNative(...args),
     isTextType: (...args) => real().isTextType(...args),
@@ -187,7 +195,8 @@ jest.mock('@librechat/api', () => {
     getFileExtractionLogDetails,
     getSafeErrorMetadata,
     hasActiveFilePolicy,
-    inspectContent: jest.fn(),
+    abortOnClose: jest.fn(),
+    inspectLargeContent: jest.fn(),
     extractFileContent: jest.fn((input) => [input]),
     hasActiveFileFieldPolicy,
     contentFilterBlockResponse: jest.fn((finding) => ({
@@ -264,6 +273,8 @@ jest.mock('~/models', () => ({
   releaseFileDeletion: jest.fn().mockResolvedValue(true),
   clearFileEmbeddings: jest.fn().mockResolvedValue(true),
   findFileById: jest.fn(),
+  deleteFile: jest.fn(),
+  isAgentTriggerPrincipalActive: jest.fn().mockResolvedValue(true),
   getConvo: jest.fn(),
   getExpiredFiles: jest.fn(),
   getFiles: jest.fn().mockResolvedValue([]),
@@ -355,11 +366,11 @@ const {
   filterFile,
 } = require('./process');
 const {
-  inspectContent,
+  abortOnClose,
+  inspectLargeContent,
   extractFileContent,
   processAudioFile,
   extractInspectableFileText,
-  assertExtractedTextInspectable,
   contentFilterBlockResponse,
   createCodeApiRateLimitBudget,
   getCodeApiUploadOptions,
@@ -515,7 +526,7 @@ describe('processAgentFileUpload', () => {
         .mockResolvedValue({ text: 'extracted text', bytes: 42, filepath: 'doc://result' }),
     });
     mergeFileConfig.mockReturnValue(makeFileConfig());
-    inspectContent.mockReturnValue(null);
+    inspectLargeContent.mockReturnValue(null);
   });
 
   describe('content filtering for extracted context', () => {
@@ -527,15 +538,20 @@ describe('processAgentFileUpload', () => {
     };
 
     it('blocks extracted document text before agent-resource and file persistence', async () => {
-      inspectContent.mockReturnValueOnce(extractedTextFinding);
+      const { signal } = new AbortController();
+      abortOnClose.mockReturnValueOnce(signal);
+      inspectLargeContent.mockReturnValueOnce(extractedTextFinding);
       const req = makeReq({ filters });
 
       await processAgentFileUpload({ req, res: mockRes, metadata: makeMetadata() });
 
       expect(extractFileContent).toHaveBeenCalledWith({ extractedText: 'extracted text' });
-      expect(inspectContent).toHaveBeenCalledWith([{ extractedText: 'extracted text' }], {
-        filters,
-      });
+      expect(abortOnClose).toHaveBeenCalledWith(mockRes);
+      expect(inspectLargeContent).toHaveBeenCalledWith(
+        [{ extractedText: 'extracted text' }],
+        { filters },
+        signal,
+      );
       expect(contentFilterBlockResponse).toHaveBeenCalledWith(extractedTextFinding);
       expect(mockRes.status).toHaveBeenCalledWith(400);
       expect(mockRes.json).toHaveBeenCalledWith({
@@ -549,7 +565,7 @@ describe('processAgentFileUpload', () => {
     });
 
     it('emits a metadata-safe SSE error when extracted text is blocked after streaming starts', async () => {
-      inspectContent.mockReturnValueOnce(extractedTextFinding);
+      inspectLargeContent.mockReturnValueOnce(extractedTextFinding);
       const req = makeReq({ filters });
       const sseStream = { sendError: jest.fn() };
 
@@ -581,7 +597,7 @@ describe('processAgentFileUpload', () => {
         source: 'file',
         field: 'transcript',
       };
-      inspectContent.mockReturnValueOnce(transcriptFinding);
+      inspectLargeContent.mockReturnValueOnce(transcriptFinding);
       mergeFileConfig.mockReturnValue(makeFileConfig({ sttSupportedMimeTypes: ['audio/webm'] }));
       const sttService = {};
       const { STTService } = require('~/server/services/Files/Audio/STTService');
@@ -651,7 +667,7 @@ describe('processAgentFileUpload', () => {
 
       await processAgentFileUpload({ req, res: mockRes, metadata: makeMetadata() });
 
-      expect(inspectContent).not.toHaveBeenCalled();
+      expect(inspectLargeContent).not.toHaveBeenCalled();
       expect(db.addAgentResourceFile).toHaveBeenCalledTimes(1);
       expect(db.createFile).toHaveBeenCalledTimes(1);
     });
@@ -666,7 +682,7 @@ describe('processAgentFileUpload', () => {
 
       await processAgentFileUpload({ req, res: mockRes, metadata: makeMetadata() });
 
-      expect(inspectContent).not.toHaveBeenCalled();
+      expect(inspectLargeContent).not.toHaveBeenCalled();
       expect(db.addAgentResourceFile).toHaveBeenCalledTimes(1);
       expect(db.createFile).toHaveBeenCalledTimes(1);
     });
@@ -971,9 +987,9 @@ describe('processAgentFileUpload', () => {
           .fn()
           .mockResolvedValue({ text: '   ', bytes: 3, filepath: 'doc://empty' }),
       });
-      assertExtractedTextInspectable.mockImplementationOnce(() => {
-        throw makeUninspectableExtractedTextError();
-      });
+      extractInspectableFileText.mockImplementationOnce(
+        jest.requireActual('@librechat/api').extractInspectableFileText,
+      );
       const req = makeReq({
         mimetype: DOCX_MIME,
         ocrConfig: null,
@@ -1042,6 +1058,8 @@ describe('processAgentFileUpload', () => {
           json: mockRes.json,
         });
         mergeFileConfig.mockReturnValue(makeFileConfig({ ocrSupportedMimeTypes: [PDF_MIME] }));
+        const { abortOnClose } = require('@librechat/api');
+        abortOnClose.mockImplementationOnce(jest.requireActual('@librechat/api').abortOnClose);
         const req = makeReq({
           mimetype: PDF_MIME,
           ocrConfig: { strategy: FileSources.mistral_ocr },
@@ -3656,8 +3674,15 @@ describe('processFileURL', () => {
 });
 
 describe('processDeleteRequest', () => {
+  const ragUrl = process.env.RAG_API_URL;
+  afterAll(() => {
+    if (ragUrl === undefined) delete process.env.RAG_API_URL;
+    else process.env.RAG_API_URL = ragUrl;
+  });
   beforeEach(() => {
     jest.clearAllMocks();
+    /* Vectors can only be deleted by a server that has a RAG API to ask. */
+    process.env.RAG_API_URL = 'http://rag.invalid';
     db.clearFileEmbeddings.mockResolvedValue(true);
     db.deleteFiles.mockImplementation(async (ids) => ({
       deletedCount: ids.length,
@@ -3930,6 +3955,8 @@ describe('processDeleteRequest', () => {
       filepath: '/uploads/embedded.txt',
       source: FileSources.local,
       embedded: true,
+      embeddingOwnersComplete: true,
+      unrecordedUpload: true,
     };
 
     const result = await processDeleteRequest({ req, files: [file] });
@@ -3938,6 +3965,35 @@ describe('processDeleteRequest', () => {
     expect(vectorDelete).toHaveBeenCalledWith(req, file);
     expect(db.deleteFiles).not.toHaveBeenCalled();
     expect(result).toEqual({ deletedFileIds: [], failedFileIds: ['embedded-file'] });
+  });
+
+  it('keeps the code copy when the RAG URL is only spaces', async () => {
+    process.env.RAG_API_URL = '   ';
+    const removed = new Set();
+    getStrategyFunctions.mockImplementation((source) => ({
+      deleteFile: async () => {
+        removed.add(source);
+        return { deleted: true };
+      },
+    }));
+    const req = {
+      body: {},
+      config: { fileConfig: { retainedFileCleanup: true } },
+      user: { id: 'user-123' },
+    };
+    const file = {
+      file_id: 'both',
+      filepath: '/uploads/both.txt',
+      source: FileSources.local,
+      embedded: true,
+      embeddingOwnersComplete: true,
+      unrecordedUpload: true,
+      metadata: { codeEnvRef: { file_id: 'code-copy' } },
+    };
+
+    const result = await processDeleteRequest({ req, files: [file] });
+    expect([...removed]).toEqual([]);
+    expect(result.blockedFileIds).toEqual(['both']);
   });
 
   it('retains primary storage, metadata and agent references through a partial cleanup retry', async () => {
@@ -3969,6 +4025,8 @@ describe('processDeleteRequest', () => {
       filepath: '/uploads/retry.png',
       source: FileSources.local,
       embedded: true,
+      embeddingOwnersComplete: true,
+      unrecordedUpload: true,
       metadata: { codeEnvRefs: { default: { file_id: 'code-copy' } } },
     };
 
@@ -4029,6 +4087,8 @@ describe('processDeleteRequest', () => {
         file_id: 'retained-agent-file',
         source: FileSources.local,
         embedded: true,
+        embeddingOwnersComplete: true,
+        unrecordedUpload: true,
         metadata: { embeddedEntities: ['agent-a'], codeEnvRef: { file_id: 'code-copy' } },
       };
       const req = {
@@ -4897,7 +4957,7 @@ describe('stored upload cleanup across storage-before-record paths', () => {
     mockRes.status.mockReturnThis();
     mockRes.json.mockReturnValue({});
     mergeFileConfig.mockReturnValue(makeFileConfig());
-    inspectContent.mockReturnValue(null);
+    inspectLargeContent.mockReturnValue(null);
     checkCapability.mockResolvedValue(true);
     uploadVectors.mockResolvedValue({ embedded: true, filename: 'embedded.bin' });
     deleteFile = jest.fn().mockResolvedValue(undefined);

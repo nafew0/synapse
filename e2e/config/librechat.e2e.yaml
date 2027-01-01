@@ -304,6 +304,8 @@ endpoints:
       - web_search
       - artifacts
       - artifact_tools
+      - schedule
+      - subscribe
       - subagents
       - subagent_graphs
       - actions
@@ -628,6 +630,24 @@ modelSpecs:
     - name: 'e2e-hitl'
       label: 'E2E HITL'
       askUserQuestion: true
+      preset:
+        endpoint: 'Mock Provider A'
+        model: 'mock-model-a'
+
+    # `deferLoading` leaves an `on_use` server's sign-in to its first tool call, and no other
+    # server's (mcp-oauth-spec-on-use.spec.ts).
+    - name: 'e2e-oauth-on-use'
+      label: 'E2E OAuth On Use'
+      deferLoading: true
+      mcpServers: ['e2e-oauth-deferred']
+      preset:
+        endpoint: 'Mock Provider A'
+        model: 'mock-model-a'
+
+    - name: 'e2e-oauth-turn-start'
+      label: 'E2E OAuth Turn Start'
+      deferLoading: true
+      mcpServers: ['e2e-oauth']
       preset:
         endpoint: 'Mock Provider A'
         model: 'mock-model-a'

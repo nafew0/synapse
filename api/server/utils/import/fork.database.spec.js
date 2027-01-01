@@ -155,7 +155,7 @@ describe('forkConversation with excludeFiles (database)', () => {
 
   beforeAll(async () => {
     mongoServer = await MongoMemoryServer.create({ instance: { args: ['--nounixsocket'] } });
-    await mongoose.connect(mongoServer.getUri());
+    await mongoose.connect(mongoServer.getUri(), { autoIndex: false, autoCreate: false });
   });
 
   beforeEach(async () => {
@@ -497,6 +497,21 @@ describe('forkConversation with excludeFiles (database)', () => {
       expect(copy.messages[1]).toMatchObject({ isTemporary: true, expiredAt: earlier });
     },
   );
+
+  it.each([true, false])('keeps a copy as temporary as its source (temporary=%s)', async (kept) => {
+    const expiredAt = kept ? new Date(Date.now() + 3_600_000) : null;
+    await runAsSystem(() =>
+      mongoose.models.Conversation.updateOne(
+        { conversationId, user: owner, tenantId },
+        { $set: { isTemporary: kept, expiredAt } },
+      ),
+    );
+    const { conversation } = await fork();
+    expect(conversation.isTemporary === true).toBe(kept);
+    const persisted = await readPersisted(conversation.conversationId);
+    expect(persisted.conversation.isTemporary === true).toBe(kept);
+    expect(persisted.conversation.expiredAt ?? null).toEqual(expiredAt);
+  });
 
   it('copies the visible branch with no uploads, code outputs or conversation file list', async () => {
     const result = await fork({ excludeFiles: true });

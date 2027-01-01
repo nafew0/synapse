@@ -28,6 +28,7 @@ import { DEFAULT_APP_TITLE } from '~/utils/documentTitle';
 import useNewChat from '~/hooks/Conversations/useNewChat';
 import { useGetStartupConfig } from '~/data-provider';
 import { lazyWithRecovery } from '~/lib/assets/lazy';
+import { UpdateButton } from '~/components/Update';
 import Credits from '~/components/Balance/Credits';
 import { withBasePath } from '~/utils/redirect';
 import Logo from '~/components/Brand/Logo';
@@ -139,6 +140,7 @@ const NewChatButton = memo(function NewChatButton({
 const NavIconButton = memo(function NavIconButton({
   link,
   isActive,
+  isCurrent,
   expanded,
   setActive,
   onExpand,
@@ -148,7 +150,10 @@ const NavIconButton = memo(function NavIconButton({
   showLabels,
 }: {
   link: NavLink;
+  /** Its panel is the open one, so a click folds it away. */
   isActive: boolean;
+  /** It is the entry marked in the rail. */
+  isCurrent: boolean;
   expanded: boolean;
   setActive: (id: string) => void;
   onExpand?: () => void;
@@ -203,7 +208,7 @@ const NavIconButton = memo(function NavIconButton({
     <button
       type="button"
       aria-label={localize(link.title)}
-      aria-pressed={isActive}
+      aria-pressed={isCurrent}
       disabled={link.disabled}
       data-testid={`nav-panel-${link.id}`}
       data-rail-item=""
@@ -222,7 +227,7 @@ const NavIconButton = memo(function NavIconButton({
       size="nav-row"
       variant="nav"
       aria-label={localize(link.title)}
-      aria-pressed={isActive}
+      aria-pressed={isCurrent}
       disabled={link.disabled}
       data-testid={`nav-panel-${link.id}`}
       className="w-full shrink-0"
@@ -308,7 +313,12 @@ function ExpandedPanel({
     return cutoff === links.length ? links : links.slice(0, cutoff);
   }, [coreReady, parametersReady, mcpReady, links]);
 
-  const selectedPanel = workspace ? workspacePanel(location.pathname) : effectiveActive;
+  const routePanel = workspacePanel(location.pathname);
+  const selectedPanel = workspace ? routePanel : effectiveActive;
+  /** Artifacts has a page and no panel, so its entry is current there while the panel beside it
+   *  stays open. Without the entry, the open panel's keeps the mark. */
+  const isArtifactsRoute =
+    routePanel === 'artifacts' && visibleLinks.some((link) => link.id === routePanel);
   const toggleLabel = expanded ? 'com_nav_close_sidebar' : 'com_nav_open_sidebar';
   const toggleClick = expanded ? onCollapse : onExpand;
   const toggleSidebarHint = useShortcutHint('toggleSidebar', localize(toggleLabel));
@@ -386,26 +396,28 @@ function ExpandedPanel({
             )}
           >
             <AgentMarketplaceButton layout={showLabels ? 'labels' : 'icon'} />
-            {visibleLinks.map((link) => (
-              <NavIconButton
-                key={link.id}
-                link={link}
-                /* On the Insights page its row is the active one, and on a marketplace page none
-                   is; elsewhere the open panel's row is, the Insights panel included. */
-                isActive={
-                  isInsightsRoute
-                    ? link.id === 'insights'
-                    : !isMarketplaceRoute && link.id === selectedPanel
-                }
-                expanded={expanded ?? true}
-                setActive={setActive}
-                onExpand={onExpand}
-                onCollapse={onCollapse}
-                onNavigate={onNavigate}
-                onLeaveInsights={isInsightsRoute ? onLeaveInsights : undefined}
-                showLabels={showLabels}
-              />
-            ))}
+            {visibleLinks.map((link) => {
+              /* On the Insights page its row is the active one, and on a marketplace page none
+                 is; elsewhere the open panel's row is, the Insights panel included. */
+              const isActive = isInsightsRoute
+                ? link.id === 'insights'
+                : !isMarketplaceRoute && link.id === selectedPanel;
+              return (
+                <NavIconButton
+                  key={link.id}
+                  link={link}
+                  isActive={isActive}
+                  isCurrent={isArtifactsRoute ? link.id === routePanel : isActive}
+                  expanded={expanded ?? true}
+                  setActive={setActive}
+                  onExpand={onExpand}
+                  onCollapse={onCollapse}
+                  onNavigate={onNavigate}
+                  onLeaveInsights={isInsightsRoute ? onLeaveInsights : undefined}
+                  showLabels={showLabels}
+                />
+              );
+            })}
           </div>
         </>
       ) : (
@@ -418,6 +430,8 @@ function ExpandedPanel({
       <div className="shrink-0 empty:hidden">
         <Credits labels={showLabels} />
       </div>
+      {/* An open panel says it in a line of its own, beside the account button. */}
+      {(workspace || !expanded) && <UpdateButton labels={showLabels} />}
       <div className="shrink-0">
         <Suspense
           fallback={

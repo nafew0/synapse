@@ -128,7 +128,7 @@ describe('account identifiers, tooltips, and menu stability', () => {
 });
 
 describe('AccountSettings help menu', () => {
-  let openSpy: jest.SpyInstance;
+  let clickSpy: jest.SpyInstance;
 
   const renderHelp = (config: Partial<TStartupConfig>) => {
     mockStartup.data = config;
@@ -149,11 +149,11 @@ describe('AccountSettings help menu', () => {
   };
 
   beforeEach(() => {
-    openSpy = jest.spyOn(window, 'open').mockImplementation(() => null);
+    clickSpy = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
-    openSpy.mockRestore();
+    clickSpy.mockRestore();
   });
 
   it('lists the user guide, terms and privacy items when configured', async () => {
@@ -170,7 +170,11 @@ describe('AccountSettings help menu', () => {
     expect(screen.getByText('com_ui_terms_of_service')).toBeInTheDocument();
     expect(screen.getByText('com_ui_privacy_policy')).toBeInTheDocument();
     await userEvent.click(await screen.findByText('com_nav_user_guide'));
-    expect(openSpy).toHaveBeenCalledWith('/legal/guide.html', '_blank', 'noopener,noreferrer');
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    const link = clickSpy.mock.contexts[0] as HTMLAnchorElement;
+    expect(link.getAttribute('href')).toBe('/legal/guide.html');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
   it('hides the user guide item when no URL is configured', async () => {

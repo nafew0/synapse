@@ -3,13 +3,21 @@ import {
   Constants,
   ContentTypes,
   isFailedToolOutput,
+  TOOL_DISPATCHER_NAME,
   normalizeServerName,
 } from 'librechat-data-provider';
 import type { Agents } from 'librechat-data-provider';
 import type { FunctionCallOutputItem, Response } from './types';
 import type { CitationReceipt } from './annotations';
 import type { InternalMessage } from './service';
-import { responseSubagents, responseSummary, responseToolRound } from './types';
+import {
+  responseCauses,
+  responseRatings,
+  responseForwards,
+  responseSubagents,
+  responseSummary,
+  responseToolRound,
+} from './types';
 import { attachSubagentContent, copySubagentBuffers } from '../aggregation';
 
 const rootParent = String(Constants.NO_PARENT);
@@ -23,6 +31,8 @@ export interface StoredResponseOutputLayout {
   textParts?: number;
   citations?: CitationReceipt[];
   pendingClientTool?: boolean;
+  /** The caller saw the tool that ran, while the message keeps the call to the dispatcher tool. */
+  forwarded?: true;
   /** Set on the item that an answer was cut off in. Every other item is complete. */
   status?: 'incomplete';
 }
@@ -55,6 +65,9 @@ export function projectResponseMessage(
         | 'incomplete_details'
         | typeof responseSummary
         | typeof responseSubagents
+        | typeof responseCauses
+        | typeof responseRatings
+        | typeof responseForwards
       >
     >,
   mcpServerNames?: Readonly<Record<string, string>>,
@@ -94,6 +107,9 @@ export function projectResponseMessage(
       } else if (response.status === 'cancelled' || response.status === 'failed') {
         runStepStatus = response.status;
       }
+      const cause = response[responseCauses]?.get(item.call_id);
+      const rating = response[responseRatings]?.get(item.call_id);
+      const forwarded = response[responseForwards]?.get(item.call_id);
       const rawServerName = !isClientTool ? mcpServerNames?.[item.call_id] : undefined;
       const mcpServerName =
         typeof rawServerName === 'string' && rawServerName.length > 0
@@ -103,14 +119,17 @@ export function projectResponseMessage(
         type: ContentTypes.TOOL_CALL,
         tool_call: {
           id: item.call_id,
-          name: item.name,
+          name: forwarded ? TOOL_DISPATCHER_NAME : item.name,
           args: item.arguments,
+          ...forwarded,
           ...(item[responseToolRound] && { roundId: item[responseToolRound] }),
           ...(mcpServerName ? { mcpServerName } : {}),
           ...(isClientTool && response.status === 'completed'
             ? { clientToolCall: true as const }
             : {}),
           ...(runStepStatus ? { runStepStatus } : {}),
+          ...(cause && { cause }),
+          ...(rating && { rating }),
           ...(result !== undefined ? { output: result.output } : {}),
         },
       });
@@ -229,12 +248,17 @@ async function resolveStoredContinuation(
   return { conversationId: previousResponseId, parentMessageId: rootParent };
 }
 
-/** Follow the selected reply's ancestry so continuation cannot replay a later sibling turn. */
+/**
+ * Follow the selected reply's ancestry so continuation cannot replay a later sibling turn.
+ * `ownBranch` follows an answer of any kind; without it only a response ID names a branch.
+ */
 export function selectResponseHistory<T extends StoredResponseMessage>(
   messages: T[],
   previousResponseId?: string,
+  ownBranch?: boolean,
 ): T[] {
-  if (!previousResponseId || !previousResponseId.startsWith('resp_')) return messages;
+  if (!previousResponseId || (!ownBranch && !previousResponseId.startsWith('resp_')))
+    return messages;
   const byId = new Map(messages.map((message) => [message.messageId, message]));
   const anchor = byId.get(previousResponseId);
   if (!anchor || anchor.isCreatedByUser || anchor.isUserSubmitted) return [];

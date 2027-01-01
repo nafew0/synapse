@@ -131,7 +131,23 @@ const file: Schema<IMongoFile> = new Schema(
     },
     storageOperations: {
       provisioning: { type: [String], default: undefined },
+      searchUploads: {
+        type: [
+          {
+            _id: false,
+            token: String,
+            namespace: String,
+            startedAt: Date,
+            answered: { type: Boolean, default: undefined },
+          },
+        ],
+        default: undefined,
+      },
       deleting: { type: String, default: undefined },
+      heartbeat: { type: Date, default: undefined },
+      observedToken: { type: String, default: undefined },
+      firstSeen: { type: Date, default: undefined },
+      deletionReceipt: { type: String, default: undefined },
       deletionPending: { type: Boolean, default: undefined },
       deletionComplete: { type: Boolean, default: undefined },
     },
@@ -222,6 +238,8 @@ const file: Schema<IMongoFile> = new Schema(
         type: mcpFileTransferProvenanceSchema,
         default: undefined,
       },
+      /** `file_id` of the image this one is an area edit of. */
+      editedFrom: { type: String },
       runFile: {
         type: runFileProvenanceSchema,
         default: undefined,

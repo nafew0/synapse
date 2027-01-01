@@ -1,6 +1,9 @@
 import { logger } from '@librechat/data-schemas';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import type { MCPClientCapabilityProfile } from './capabilities';
+import type { StoredSignIn } from './MCPConnectionFactory';
+import type { GraphTokenOptions } from '~/utils/graph';
+import type { MCPOAuthTokens } from './oauth';
 import type * as t from './types';
 import {
   applyRequestHeaders,
@@ -70,6 +73,21 @@ type CatalogRefresh = {
   done: Promise<void>;
   resolve: () => void;
 };
+
+/** What it takes to use the stored sign-in of one person at one server. */
+export type StoredSignInOptions = Pick<
+  t.OAuthConnectionOptions,
+  'flowManager' | 'tokenMethods' | 'requestBody' | 'customUserVars' | 'graphTokenResolver'
+> &
+  Required<Pick<t.OAuthConnectionOptions, 'user' | 'onOAuthCredentialsChanging'>> & {
+    serverName: string;
+    serverConfig: t.ParsedServerConfig;
+    /** Where the servers of this person may be. */
+    allowlists: Pick<
+      t.BasicConnectionOptions,
+      'allowedDomains' | 'allowedAddresses' | 'useSSRFProtection'
+    >;
+  };
 
 type ResolvedUserMCPConnectionOptions = Omit<
   t.UserMCPConnectionOptions,
@@ -1108,12 +1126,20 @@ export abstract class UserConnectionManager {
       if (usesDirectOpenIDBearerRecovery(config)) {
         directBearerRecoveryState.resolvedConfig = bearerConfig;
       }
+      const graph = {
+        signal,
+        serverName,
+        graphTokenResolver,
+        oboIdentityContext,
+        upstreamTokenProvider,
+        upstreamTokenProviderResolver,
+      };
       const runtimeConfig = await this.applyRuntimeOAuthDetection({
         config: bearerConfig,
         user,
         customUserVars,
         requestBody,
-        graphTokenResolver,
+        graph,
       });
       const registry = MCPServersRegistry.getInstance();
       const { allowedDomains, allowedAddresses, useSSRFProtection, mcpApps } =
@@ -1123,7 +1149,7 @@ export abstract class UserConnectionManager {
         user,
         customUserVars,
         requestBody,
-        graphTokenResolver,
+        graph,
         allowedDomains,
         allowedAddresses,
         logPrefix: `[MCP][User: ${userId}]`,
@@ -1142,6 +1168,7 @@ export abstract class UserConnectionManager {
         allowedAddresses,
         ephemeralConnection,
         cycles: this.cycles.for(userId, serverName),
+        ...(registry.programs && { programs: registry.programs }),
         capabilityProfile,
         ...(capabilityProfile === MCP_APPS_CAPABILITY_PROFILE && {
           operationLimits: mcpApps.operationLimits,
@@ -1399,7 +1426,7 @@ export abstract class UserConnectionManager {
       ) {
         return;
       }
-      const instructions = connection.client.getInstructions();
+      const instructions = connection.getInstructions();
       if (!instructions) {
         return;
       }
@@ -1426,6 +1453,82 @@ export abstract class UserConnectionManager {
   }
 
   /**
+   * One person's stored sign-in at a server, for a run that another process executes. Tokens carry
+   * the generation that storing them published, for the connection the run builds on them.
+   */
+  public async openStoredSignIn({
+    user,
+    serverName,
+    allowlists,
+    serverConfig,
+    requestBody,
+    customUserVars,
+    graphTokenResolver,
+    onOAuthCredentialsChanging,
+    ...stores
+  }: StoredSignInOptions): Promise<StoredSignIn> {
+    const { allowedDomains, allowedAddresses, useSSRFProtection } = allowlists;
+    /** Nothing of a sign-in is sent with the server's own headers, which may need more to resolve. */
+    const resolved = await this.assertResolvedRuntimeConfigAllowed({
+      config: {
+        ...serverConfig,
+        ...('headers' in serverConfig && { headers: undefined }),
+        ...('requestHeaders' in serverConfig && { requestHeaders: undefined }),
+      },
+      user,
+      customUserVars,
+      requestBody,
+      graph: { serverName, graphTokenResolver },
+      allowedDomains,
+      allowedAddresses,
+      logPrefix: `[MCP][User: ${user.id}]`,
+    });
+    let generation: string | undefined;
+    const signIn = MCPConnectionFactory.openStoredSignIn(
+      {
+        serverName,
+        serverConfig: resolved,
+        serverDefinition: serverConfig,
+        dbSourced: isUserSourced(serverConfig),
+        skipEnvProcessing: true,
+        useSSRFProtection,
+        allowedDomains,
+        allowedAddresses,
+      },
+      {
+        ...stores,
+        user,
+        requestBody,
+        customUserVars,
+        useOAuth: true,
+        returnOnOAuth: true,
+        onOAuthCredentialsChanging: async (scope) => {
+          const publish = await onOAuthCredentialsChanging(scope);
+          return async () => {
+            const published = await publish();
+            generation = published ?? generation;
+            return published;
+          };
+        },
+        onOAuthCredentialsAdopted: async (published) => {
+          generation = published;
+        },
+        onOAuthCredentialsInvalidated: async () => {
+          generation = await getMCPToolsChangedGeneration({ userId: user.id, serverName });
+          return generation;
+        },
+      },
+    );
+    const carry = (tokens: MCPOAuthTokens | null): MCPOAuthTokens | null =>
+      tokens && generation ? { ...tokens, publication_generation: generation } : tokens;
+    return {
+      ...signIn,
+      current: async () => carry(await signIn.current()),
+      renew: async (rejected) => carry(await signIn.renew(rejected)),
+    };
+  }
+
+  /**
    * Mirrors the resolution MCPConnectionFactory performs internally
    * (preProcessGraphTokens + processMCPEnv). Both must stay in sync so the
    * config validated here matches the one the factory actually connects with.
@@ -1435,13 +1538,14 @@ export abstract class UserConnectionManager {
     user,
     customUserVars,
     requestBody,
-    graphTokenResolver,
+    graph,
   }: {
     config: t.ParsedServerConfig;
     user?: t.UserMCPConnectionOptions['user'];
     customUserVars?: Record<string, string>;
     requestBody?: t.UserMCPConnectionOptions['requestBody'];
-    graphTokenResolver?: t.UserMCPConnectionOptions['graphTokenResolver'];
+    /** Where a token for Microsoft Graph comes from. */
+    graph?: GraphTokenOptions;
   }): Promise<t.ParsedServerConfig> {
     /** Mirrors the factory's entry-point normalization; without it this
      *  validation pass would inspect a different header map than the one the
@@ -1453,8 +1557,8 @@ export abstract class UserConnectionManager {
       dbSourced || isPluginSourced(runtimeConfig)
         ? runtimeConfig
         : await preProcessGraphTokens(runtimeConfig, {
+            ...graph,
             user,
-            graphTokenResolver,
             scopes: process.env.GRAPH_API_SCOPES,
           });
 
@@ -1472,7 +1576,7 @@ export abstract class UserConnectionManager {
     user,
     customUserVars,
     requestBody,
-    graphTokenResolver,
+    graph,
     allowedDomains,
     allowedAddresses,
     logPrefix,
@@ -1481,7 +1585,7 @@ export abstract class UserConnectionManager {
     user?: t.UserMCPConnectionOptions['user'];
     customUserVars?: Record<string, string>;
     requestBody?: t.UserMCPConnectionOptions['requestBody'];
-    graphTokenResolver?: t.UserMCPConnectionOptions['graphTokenResolver'];
+    graph?: GraphTokenOptions;
     allowedDomains?: string[] | null;
     allowedAddresses?: string[] | null;
     logPrefix: string;
@@ -1491,7 +1595,7 @@ export abstract class UserConnectionManager {
       user,
       customUserVars,
       requestBody,
-      graphTokenResolver,
+      graph,
     });
 
     if (!resolvedConfig.url) {
@@ -1521,13 +1625,13 @@ export abstract class UserConnectionManager {
     user,
     customUserVars,
     requestBody,
-    graphTokenResolver,
+    graph,
   }: {
     config: t.ParsedServerConfig;
     user?: t.UserMCPConnectionOptions['user'];
     customUserVars?: Record<string, string>;
     requestBody?: t.UserMCPConnectionOptions['requestBody'];
-    graphTokenResolver?: t.UserMCPConnectionOptions['graphTokenResolver'];
+    graph?: GraphTokenOptions;
   }): Promise<t.ParsedServerConfig> {
     if (
       config.requiresOAuth != null ||
@@ -1542,7 +1646,7 @@ export abstract class UserConnectionManager {
       user,
       customUserVars,
       requestBody,
-      graphTokenResolver,
+      graph,
     });
 
     if (!resolvedConfig.url || hasRuntimeUrlPlaceholders(resolvedConfig)) {

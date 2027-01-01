@@ -1,4 +1,4 @@
-const rateLimit = require('express-rate-limit');
+const { rateLimit } = require('express-rate-limit');
 const { logger } = require('@librechat/data-schemas');
 const { PublicErrorCodes } = require('librechat-data-provider');
 const { limiterCache } = require('@librechat/api');

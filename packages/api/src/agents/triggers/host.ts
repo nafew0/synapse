@@ -1,11 +1,12 @@
 import { logger, tenantStorage } from '@librechat/data-schemas';
-import { Constants, EModelEndpoint } from 'librechat-data-provider';
+import { Constants, EModelEndpoint, ViolationTypes } from 'librechat-data-provider';
 import {
   AGENT_TRIGGER_WORKER_CAPABILITY_SESSION_RUN_BUDGET_V1,
   AGENT_TRIGGER_WORKER_CAPABILITY_FIXED_SCHEDULE_V1,
 } from '@librechat/data-schemas';
 import type { CodeApprovalMode, TFile, TReasoningOverride } from 'librechat-data-provider';
 import type { ScheduledMCPIdentity } from 'librechat-data-provider';
+import type { PluginNote } from 'librechat-data-provider';
 import type {
   AgentContinueTriggerEnvelope,
   AgentFireTriggerEnvelope,
@@ -24,10 +25,15 @@ import {
 import { MANUAL_SUBSCRIPTION_EVENT, SUBSCRIPTION_SOURCE } from '~/agents/authority/context';
 import { fixedDispatchAnchor, fixedDispatchDigest } from '../../schedules/dispatch';
 import { FIXED_SCHEDULE_DISPATCH_PATH } from '../../crypto/jwt';
+import { PROJECT_RESOURCES_CHANGED } from '~/projects/turn';
 import { readRunTrigger } from '~/agents/authority/trigger';
 import { SESSION_START_SOURCE } from '../sessions/origin';
+import { getSafeErrorMetadata } from '~/utils/errors';
+import { getPlainErrorText } from '../failures/host';
 import { fill } from '~/agents/events/placeholders';
 import { dispatchAgentTrigger } from './dispatch';
+import { PLACE_REFUSED, waits } from './wait';
+import { wasNotTaken } from '../host/taken';
 
 const DEFAULT_FIRE_TIMEOUT_MS = 30_000;
 const MAX_RESPONSE_BODY_BYTES = 64 * 1024;
@@ -82,10 +88,15 @@ export type AgentTriggerContinuePreparation =
        * a fresh ordinary Agent turn rather than inject into an existing run. */
       files?: Partial<TFile>[];
       quotes?: string[];
+      /** What plugins added when they read the message. */
+      pluginContext?: PluginNote[];
       manualSkills?: string[];
       /** Parent-selected coding preference for a completion turn. Admission
        * revalidates it against live policy; event payloads cannot supply it. */
       codeApprovalMode?: CodeApprovalMode;
+      /** Epoch ms the mode was sent or read. The run never writes over a newer choice of the
+       * owner, and their own queued message also runs under it. */
+      codeApprovalModeSentAt?: number;
       reasoningOverride?: TReasoningOverride;
       /** A model-only chat's frozen run: the endpoint route it posts to and the
        * settings and tool toggles its body carries in place of an agent. */
@@ -98,6 +109,9 @@ export type AgentTriggerContinuePreparation =
       /** Compensates a durable pre-admission claim only when the host knows
        * that no generation was admitted. Ambiguous outcomes retain the claim. */
       releaseOnDefiniteFailure?: (error?: AgentTriggerExecutionError) => MaybePromise<void>;
+      /** Gives the source back while the run waits for a run process, so that it can be cancelled.
+       * A source without this one keeps its claim, which the next attempt finds again. */
+      releaseWhileWaiting?: () => MaybePromise<void>;
       /** Commits the source handoff after generation admission. Failure is
        * outcome-ambiguous: the same delivery retries with the same request id. */
       /** Durable possible-handoff marker written immediately before transport. */
@@ -114,11 +128,15 @@ export interface AgentTriggerExecutionErrorOptions {
   retryable: boolean;
   /** Release the delivery lease without consuming its logical retry budget. */
   deferWithoutAttempt?: boolean;
+  /** No run process took the run, so this attempt surely did not start it. */
+  notTaken?: boolean;
   code?: string;
   status?: number;
   retryAfter?: string;
   /** Exact readiness deadline, not subject to the polling backoff floor. */
   deferUntil?: Date;
+  /** The latest start of the run this one comes after, while that run waits to start. */
+  startBy?: Date;
 }
 
 /**
@@ -131,10 +149,12 @@ export class AgentTriggerExecutionError extends Error {
   readonly certainty: AgentTriggerFailureCertainty;
   readonly retryable: boolean;
   readonly deferWithoutAttempt: boolean;
+  readonly notTaken: boolean;
   readonly code?: string;
   readonly status?: number;
   readonly retryAfter?: string;
   readonly deferUntil?: Date;
+  readonly startBy?: Date;
 
   constructor(message: string, options: AgentTriggerExecutionErrorOptions) {
     super(message);
@@ -143,10 +163,12 @@ export class AgentTriggerExecutionError extends Error {
     this.certainty = options.certainty;
     this.retryable = options.retryable;
     this.deferWithoutAttempt = options.deferWithoutAttempt === true;
+    this.notTaken = options.notTaken === true;
     this.code = options.code;
     this.status = options.status;
     this.retryAfter = options.retryAfter;
     this.deferUntil = options.deferUntil;
+    this.startBy = options.startBy;
   }
 }
 
@@ -234,6 +256,7 @@ export interface AgentTriggerExecutionHost {
       signal?: AbortSignal;
       attempt?: number;
       requeued?: boolean;
+      inDoubt?: boolean;
       maxAttempts?: number;
       deliveryClaimToken?: string;
       completionSettleUntil?: Date;
@@ -452,7 +475,7 @@ function errorMessage(value: unknown): string | undefined {
     if (key in record) {
       const message = record[key];
       if (typeof message === 'string' && message.length > 0) {
-        return message;
+        return getPlainErrorText(message);
       }
     }
   }
@@ -468,6 +491,21 @@ function parseJson(value: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+/** The run was refused for lack of a free place, for a delivery that may wait for one. */
+function placeRefusal(
+  envelope: AgentTriggerEnvelope,
+  status: number,
+  payload: unknown,
+): string | undefined {
+  const refused =
+    status === 429 &&
+    payload != null &&
+    typeof payload === 'object' &&
+    'type' in payload &&
+    payload.type === ViolationTypes.CONCURRENT;
+  return refused && waits(envelope) ? PLACE_REFUSED : undefined;
 }
 
 function fetchErrorCode(error: unknown): string | undefined {
@@ -495,6 +533,17 @@ function isDefiniteConnectFailure(error: unknown): boolean {
 function isRetryableStatus(status: number): boolean {
   return status === 401 || status === 408 || status === 425 || status === 429 || status >= 500;
 }
+
+/**
+ * Refusals of a subscription's event that pass by themselves although their status reads as
+ * final: another turn came first, the start took too long, or the project's files moved. The same
+ * delivery is sent again under its own key, and the run record holds one run for each key.
+ */
+const PASSING_REFUSALS = [
+  'GENERATION_PREDECESSOR_MISMATCH',
+  'GENERATION_ADMISSION_EXPIRED',
+  PROJECT_RESOURCES_CHANGED,
+];
 
 function isRetryableSteerRejection(status: number, code: string): boolean {
   return code === 'RUN_PAUSED' || isRetryableStatus(status);
@@ -866,8 +915,14 @@ async function startRun(
       ...(readyPreparation?.quotes != null && {
         quotes: readyPreparation.quotes,
       }),
+      ...(readyPreparation?.pluginContext != null && {
+        pluginContext: readyPreparation.pluginContext,
+      }),
       ...(readyPreparation?.codeApprovalMode != null && {
         codeApprovalMode: readyPreparation.codeApprovalMode,
+      }),
+      ...(readyPreparation?.codeApprovalModeSentAt != null && {
+        codeApprovalModeSentAt: readyPreparation.codeApprovalModeSentAt,
       }),
       ...(readyPreparation?.manualSkills != null && {
         manualSkills: readyPreparation.manualSkills,
@@ -1051,9 +1106,16 @@ async function startRun(
         retryable:
           isRetryableStatus(response.status) ||
           deferredContinue ||
+          (envelope.event.source.type === SUBSCRIPTION_SOURCE &&
+            response.status === 409 &&
+            PASSING_REFUSALS.includes(code ?? '')) ||
           (fixed && response.status === 409 && errorCode(payload) === 'PARENT_NOT_READY'),
         deferWithoutAttempt: deferredContinue,
-        code: code ?? (mode === 'fire' ? 'FIRE_REJECTED' : 'CONTINUE_REJECTED'),
+        notTaken: wasNotTaken(response),
+        code:
+          placeRefusal(envelope, response.status, payload) ??
+          code ??
+          (mode === 'fire' ? 'FIRE_REJECTED' : 'CONTINUE_REJECTED'),
         status: response.status,
         ...(response.headers.get('retry-after') != null && {
           retryAfter: response.headers.get('retry-after') ?? undefined,
@@ -1128,6 +1190,21 @@ async function startRun(
     }
     return result;
   } catch (error) {
+    if (
+      preparation?.status === 'ready' &&
+      error instanceof AgentTriggerExecutionError &&
+      error.notTaken &&
+      context.inDoubt !== true
+    ) {
+      try {
+        await preparation.releaseWhileWaiting?.();
+      } catch (releaseError) {
+        logger.warn('[agent-triggers] a waiting run keeps its claim', {
+          deliveryKey: context.idempotencyKey,
+          ...getSafeErrorMetadata(releaseError),
+        });
+      }
+    }
     if (
       preparation?.status === 'ready' &&
       preparation.releaseOnDefiniteFailure != null &&

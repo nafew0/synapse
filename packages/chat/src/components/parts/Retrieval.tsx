@@ -22,6 +22,7 @@ import { isError } from '../../core/parts/output';
 import { useFilesHost } from '../../react/files';
 import OutputRenderer from './OutputRenderer';
 import ProgressText from './ProgressText';
+import { RowNote } from './rating';
 import ToolIcon from './ToolIcon';
 
 export type RetrievalCallProps = {
@@ -423,9 +424,9 @@ export default function RetrievalCall({
   const hasResults = displayResults.length > 0;
   const toolDetails = useToolDetailsEnabled();
   const hasExpandableContent = toolDetails && phase !== 'failed' && hasResults;
-  const [expanded, setExpanded] = useToolExpansion(hasExpandableContent);
+  const [expanded, setExpanded, closed] = useToolExpansion(hasExpandableContent);
   const generatedLabel = useContext(GeneratedToolLabelContext);
-  const bare = generatedLabel && phase === 'completed' && hasExpandableContent;
+  const bare = generatedLabel && !closed && phase === 'completed' && hasExpandableContent;
   const rowRef = useRowHandoff(bare);
   useToolContentRequest(bare);
   const showOutput = hasExpandableContent && (bare || expanded);
@@ -510,6 +511,7 @@ export default function RetrievalCall({
           />
         </div>
       )}
+      <RowNote open={showOutput && phase === 'completed'} />
       <div className="part-fold" data-open={showOutput ? 'true' : 'false'}>
         <div className="min-h-0 overflow-hidden" ref={expandRef}>
           {hasExpandableContent && (
@@ -530,7 +532,7 @@ export default function RetrievalCall({
                     />
                     {item.content && (
                       <div className="border-border-inset border-t px-3 py-3">
-                        <OutputRenderer text={item.content} />
+                        <OutputRenderer name={String(i)} text={item.content} />
                       </div>
                     )}
                   </div>

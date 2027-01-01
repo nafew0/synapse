@@ -648,6 +648,23 @@ describe('BashCall output pane', () => {
     expect(copy).toHaveBeenCalledWith(output, { format: 'text/plain' });
   });
 
+  it('shows and copies the terminal output as it is', () => {
+    const output = '  Command printed a reminder.\n\n Please fix your mistakes.';
+    finished(output);
+    expect(screen.getByText(/Command printed/).textContent).toBe(output);
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    expect(copy).toHaveBeenLastCalledWith(output, { format: 'text/plain' });
+  });
+
+  it.each([
+    '\n  Error: Bash execution failed.\n\n    missing file  \n',
+    'Error: tool call failed: Request refused.',
+  ])('shows a plain notice instead of the raw failure %j', (body) => {
+    finished(body + '\n Please fix your mistakes.');
+    expect(screen.getByText(/A tool ran into a problem/)).toBeInTheDocument();
+    expect(screen.queryByText(/missing file|Request refused/)).not.toBeInTheDocument();
+  });
+
   it('renders JSON stdout verbatim instead of reformatting it', () => {
     finished('{"a":1}');
     expect(screen.getByText('{"a":1}')).toBeInTheDocument();
@@ -753,7 +770,12 @@ describe('BashCall exit status', () => {
 
   it.each([
     ['stdout:\nsleeping\n\n[terminated by SIGKILL][timed out]', 'timed out'],
+    ['stdout:\nsleeping\n\n[terminated by SIGKILL][timed out after 5m 0s]', 'timed out'],
     ['Command completed with no output.\n[terminated by SIGTERM]', 'terminated by SIGTERM'],
+    [
+      'stderr:\nbuilding\n\n[exit code: 137][killed: out of memory, peak memory about 3.1 GB]',
+      'out of memory',
+    ],
   ])('names the reason for a stopped command: %s', (output, reason) => {
     renderSettled(output);
     expect(screen.getByTestId('progress-text')).toHaveTextContent(`Ran command · ${reason}`);

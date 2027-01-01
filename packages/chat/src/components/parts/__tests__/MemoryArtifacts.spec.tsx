@@ -90,7 +90,7 @@ describe('MemoryArtifacts', () => {
 
       render(<MemoryArtifacts attachments={attachments} />);
 
-      expect(screen.getByText('Memory Error')).toBeInTheDocument();
+      expect(screen.getByText('Memory error')).toBeInTheDocument();
       expect(screen.queryByText('Updated saved memory')).not.toBeInTheDocument();
     });
 
@@ -100,7 +100,7 @@ describe('MemoryArtifacts', () => {
       render(<MemoryArtifacts attachments={attachments} />);
 
       expect(screen.getByText('Updated saved memory')).toBeInTheDocument();
-      expect(screen.queryByText('Memory Error')).not.toBeInTheDocument();
+      expect(screen.queryByText('Memory error')).not.toBeInTheDocument();
     });
   });
 
@@ -229,7 +229,7 @@ describe('MemoryArtifacts', () => {
 
       const button = screen.getByRole('button');
       expect(button.firstElementChild).toHaveClass('text-status-error');
-      expect(screen.getByText('Memory Error')).toBeInTheDocument();
+      expect(screen.getByText('Memory error')).toBeInTheDocument();
     });
   });
 });

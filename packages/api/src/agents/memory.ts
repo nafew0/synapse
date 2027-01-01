@@ -531,6 +531,7 @@ export const createMemoryTool = ({
     value: string,
     replace: boolean,
     canCompact: boolean,
+    signal?: AbortSignal,
   ): Promise<[string, MemoryArtifactRecord?]> => {
     const existing = ledger.valuesByKey.get(key);
     const nextValue = replace ? value.trim() : mergeMemoryValue(existing, value);
@@ -539,7 +540,7 @@ export const createMemoryTool = ({
     }
     if (charLimit && nextValue.length > charLimit) {
       if (canCompact && compact && (await compact())) {
-        return write(key, value, replace, false);
+        return write(key, value, replace, false, signal);
       }
       return [`Value exceeds maximum length of ${charLimit} characters.`, undefined];
     }
@@ -550,7 +551,7 @@ export const createMemoryTool = ({
     const newTotalTokens = baseTotalTokens + tokenCount;
     if (tokenLimit && newTotalTokens > tokenLimit) {
       if (canCompact && compact && (await compact())) {
-        return write(key, value, replace, false);
+        return write(key, value, replace, false, signal);
       }
       const alreadyOver = tokenLimit - baseTotalTokens <= 0;
       return alreadyOver
@@ -576,6 +577,10 @@ export const createMemoryTool = ({
           ];
     }
 
+    /** A Stop rejects the call but leaves this function running. */
+    if (signal?.aborted) {
+      return ['Stopped before the memory was saved.', undefined];
+    }
     const result = await setMemory({ userId, key, value: nextValue, tokenCount, agentId });
     if (!result.ok) {
       logger.warn(`Failed to set memory for key "${key}" for user "${userId}"`);
@@ -599,7 +604,7 @@ export const createMemoryTool = ({
   };
 
   return tool(
-    async ({ key, value, replace }) => {
+    async ({ key, value, replace }, config) => {
       const run = async (): Promise<[string, MemoryArtifactRecord?]> => {
         try {
           /** Mirror the REST memory routes' size guards so inline writes can't
@@ -653,7 +658,7 @@ export const createMemoryTool = ({
               ? value
               : dropExampleFacts(value, userWords, [...ledger.valuesByKey.values()].join('\n'));
           if (fact === value) {
-            return await write(trimmedKey, value, replace === true, true);
+            return await write(trimmedKey, value, replace === true, true, config?.signal);
           }
           logger.warn('Memory Agent refused a prompt example', { keyLength: trimmedKey.length });
           if (!fact) {
@@ -665,7 +670,7 @@ export const createMemoryTool = ({
           const added = splitSentences(fact).filter(
             (sentence) => !saved.includes(normalizeFact(sentence)),
           );
-          return await write(trimmedKey, added.join(' '), false, true);
+          return await write(trimmedKey, added.join(' '), false, true, config?.signal);
         } catch (error) {
           logger.error('Memory Agent failed to set memory', getSafeErrorMetadata(error));
           return [`Error setting memory for key "${key.trim()}"`, undefined];
@@ -714,7 +719,7 @@ export const createDeleteMemoryTool = ({
   ledger?: MemoryLedger;
 }): DynamicStructuredTool => {
   return tool(
-    async ({ key }) => {
+    async ({ key }, config) => {
       const trimmedKey = key.trim();
       const run = async (): Promise<[string, Record<Tools.memory, MemoryArtifact>?]> => {
         try {
@@ -738,6 +743,10 @@ export const createDeleteMemoryTool = ({
             },
           };
 
+          /** A Stop rejects the call but leaves this function running. */
+          if (config?.signal?.aborted) {
+            return ['Stopped before the memory was deleted.', undefined];
+          }
           const result = await deleteMemory({ userId, key: trimmedKey, agentId });
           if (result.ok) {
             const freed = ledger.tokensByKey.get(trimmedKey);

@@ -3,7 +3,6 @@ const {
   logger,
   runAsSystem,
   tenantStorage,
-  createConnections,
   createSubscriptions,
 } = require('@librechat/data-schemas');
 const {
@@ -28,6 +27,8 @@ const {
   getAvatarFileStrategy,
   isRagEnabled,
   createUserDeletionAttempt,
+  purgeDeletedUserDeliveries,
+  sendAccountDeletionFailure,
   deleteUserMCPServers,
   revokeUserCodeEnvironmentWorkers,
   finalizeMCPAuthorizationMutation,
@@ -446,7 +447,8 @@ const deleteUserController = async (req, res) => {
         openCheckpointDeletion,
         deleteSharedLinks: (id) => deleteAllSharedLinksWithCleanup(id, { awaitCleanup: true }),
         deleteSubscriptions: (id) => createSubscriptions(mongoose).purge(id),
-        withdrawTokenConnections: (id) => createConnections(mongoose).withdrawAdded(id),
+        withdrawTokenConnections: (id) =>
+          require('~/server/services/Events/tokens').removal.erase(id),
         deleteStoredFiles: (files) =>
           processDeleteRequest({
             req: Object.assign(Object.create(req), { body: {}, config: appConfig }),
@@ -495,7 +497,7 @@ const deleteUserController = async (req, res) => {
     await invalidateCodeEnvironmentConfigCache(tenantId).catch((error) => {
       logger.error('[deleteUserController] code environment cache invalidation failed:', error);
     });
-    await purgeAgentTriggerDeliveriesForUser(user.id);
+    await purgeDeletedUserDeliveries(user.id, purgeAgentTriggerDeliveriesForUser);
     logger.info(`User deleted account. ID: ${user.id} Tenant: ${tenantId ?? 'none'}`);
     res.status(200).send({ message: 'User deleted' });
   } catch (err) {
@@ -549,7 +551,7 @@ const deleteUserController = async (req, res) => {
       }
     }
     logger.error('[deleteUserController]', err);
-    return res.status(500).json({ message: 'Something went wrong.' });
+    return sendAccountDeletionFailure(res, err);
   }
 };
 

@@ -3,9 +3,11 @@ const axios = require('axios');
 const FormData = require('form-data');
 const nodemailer = require('nodemailer');
 const handlebars = require('handlebars');
+const parseAddress = require('nodemailer/lib/addressparser');
 const { logger } = require('@librechat/data-schemas');
 const {
   isEnabled,
+  smtpAddresses,
   handleEmailError,
   readFileAsString,
   serviceRequestBudget,
@@ -136,20 +138,18 @@ const sendEmail = async ({ email, subject, payload, template, replyTo, throwErro
     // Prepare common email data
     const fromName = process.env.EMAIL_FROM_NAME || process.env.APP_TITLE;
     const fromEmail = process.env.EMAIL_FROM;
-    const fromAddress = `"${fromName}" <${fromEmail}>`;
     const recipients = email
       .split(',')
       .map((address) => address.trim())
       .filter(Boolean);
-    const toAddress =
-      recipients.length > 1 ? recipients.join(', ') : `"${payload.name}" <${recipients[0]}>`;
+    const hasManyRecipients = recipients.length > 1;
 
     // Check if Mailgun is configured
     if (process.env.MAILGUN_API_KEY && process.env.MAILGUN_DOMAIN) {
       logger.debug('[sendEmail] Using Mailgun provider');
       return await sendEmailViaMailgun({
-        from: fromAddress,
-        to: toAddress,
+        from: `"${fromName}" <${fromEmail}>`,
+        to: hasManyRecipients ? recipients.join(', ') : `"${payload.name}" <${recipients[0]}>`,
         subject: subject,
         html: html,
         replyTo,
@@ -204,16 +204,17 @@ const sendEmail = async ({ email, subject, payload, template, replyTo, throwErro
       transporterOptions.port = process.env.EMAIL_PORT ?? 25;
     }
 
+    const addresses = smtpAddresses(
+      parseAddress,
+      { name: fromName, address: fromEmail },
+      { name: payload.name, address: recipients[0] },
+    );
     const mailOptions = {
-      // Header address should contain name-addr
-      from: fromAddress,
-      to: toAddress,
-      envelope: {
-        // Envelope from should contain addr-spec
-        // Mistake in the Nodemailer documentation?
-        from: fromEmail,
-        to: recipients.length > 1 ? recipients : recipients[0],
-      },
+      ...addresses,
+      ...(hasManyRecipients && {
+        to: recipients,
+        envelope: { from: addresses.envelope.from, to: recipients },
+      }),
       subject: subject,
       html: html,
     };

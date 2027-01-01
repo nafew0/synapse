@@ -14,11 +14,6 @@
       "count": 1
     }
   },
-  "client/src/components/Agents/SearchBar.tsx": {
-    "shadcn/no-restyle": {
-      "count": 3
-    }
-  },
   "client/src/components/Artifacts/ArtifactCodeEditor.tsx": {
     "shadcn/no-inline-styles": {
       "count": 1
@@ -49,11 +44,6 @@
       "count": 1
     }
   },
-  "client/src/components/Chat/ExportAndShareMenu.tsx": {
-    "design/disabled-recipe": {
-      "count": 1
-    }
-  },
   "client/src/components/Chat/Input/CodeApprovalMenu.tsx": {
     "design/disabled-recipe": {
       "count": 1
@@ -71,7 +61,7 @@
   },
   "client/src/components/Chat/Input/PopoverButtons.tsx": {
     "shadcn/no-restyle": {
-      "count": 11
+      "count": 9
     },
     "shadcn/require-static-classes": {
       "count": 3
@@ -272,7 +262,7 @@
       "count": 1
     },
     "shadcn/no-arbitrary-values": {
-      "count": 4
+      "count": 3
     },
     "shadcn/no-restyle": {
       "count": 9
@@ -291,11 +281,6 @@
   "client/src/components/Nav/SettingsTabs/Account/DeleteAccount.tsx": {
     "shadcn/no-restyle": {
       "count": 11
-    }
-  },
-  "client/src/components/Nav/SettingsTabs/Account/TwoFactorAuthentication.tsx": {
-    "shadcn/no-restyle": {
-      "count": 1
     }
   },
   "client/src/components/Nav/SettingsTabs/Account/TwoFactorPhases/DisablePhase.tsx": {
@@ -518,11 +503,6 @@
       "count": 1
     }
   },
-  "client/src/components/SidePanel/MCPBuilder/MCPServerCard.tsx": {
-    "shadcn/no-restyle": {
-      "count": 1
-    }
-  },
   "client/src/components/SidePanel/MCPBuilder/MCPServerDialog/sections/AuthSection.tsx": {
     "shadcn/no-restyle": {
       "count": 2
@@ -586,7 +566,7 @@
       "count": 1
     },
     "shadcn/no-restyle": {
-      "count": 13
+      "count": 12
     }
   },
   "client/src/components/Skills/tree/SkillFilePreview.tsx": {
@@ -649,7 +629,7 @@
       "count": 1
     },
     "shadcn/no-restyle": {
-      "count": 26
+      "count": 23
     }
   },
   "client/src/components/ui/AdminSettingsDialog.tsx": {

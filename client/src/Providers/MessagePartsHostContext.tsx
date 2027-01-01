@@ -67,6 +67,7 @@ import useLoadedSkill from '~/hooks/Skills/useLoadedSkill';
 import useToolDetails from '~/hooks/Config/useToolDetails';
 import useBalanceDisplay from '~/hooks/useBalanceDisplay';
 import { chatDirectionAtom } from '~/store/chatDirection';
+import useImageArea from '~/hooks/Messages/useImageArea';
 import { showThinkingAtom } from '~/store/showThinking';
 import useSkillUndo from '~/hooks/Skills/useSkillUndo';
 import { reportBoundaryError } from '~/lib/rum/logs';
@@ -276,6 +277,7 @@ export const appMessagePartsHost: MessagePartsHost = {
   renderMermaid: (props) => getAppMarkdownSlots()?.renderMermaid(props) ?? null,
   renderFileLink: (props) => getAppMarkdownSlots()?.renderFileLink(props) ?? null,
   useFileDownload: useAppFileDownload,
+  useImageArea,
   onBoundaryError: (boundary, error) => reportBoundaryError(boundary, error),
   markdownExtensions: getAppMarkdownExtensions,
   useToolCallPart: useToolCallPartQuery,

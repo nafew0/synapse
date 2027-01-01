@@ -21,18 +21,21 @@ import {
   exhibitsConfigSchema,
 } from 'librechat-data-provider';
 import type { AllMethods, AppConfig, ArtifactEmbed, IUser } from '@librechat/data-schemas';
-import type { TArtifactSlot } from 'librechat-data-provider';
+import type { TArtifactCheckRequest, TArtifactSlot } from 'librechat-data-provider';
 import type { LiveSession } from '../live/servers';
 import type { SlotHandlers } from './handlers';
+import type { CheckHandlers } from '../check';
 import type { ViewGrant } from '../origin';
+import { createAddressReader, createSlotLinks, createViewLinks } from '../origin';
 import { createArtifactAccess, createArtifactFilter } from '../access';
 import { createSlotHandlers, createSlotLimiter } from './handlers';
+import { createCheckHandlers, createCheckLimiter } from '../check';
 import { createPublicAccess, createPublicLinks } from '../public';
 import { createSharedLinkRules } from '~/shared-links/access';
-import { createSlotLinks, createViewLinks } from '../origin';
 import { createServedVersions } from '../origin/versions';
 import { createArtifactMount } from '../origin/mount';
 import { createChatArtifacts } from '../chat';
+import { createHiddenPlaces } from './hidden';
 
 jest.setTimeout(30_000);
 
@@ -86,12 +89,12 @@ beforeAll(async () => {
   const bundle = { 'src/exhibit/reader/main.tsx': { file: 'main-1.js' } };
   await Promise.all([
     fs.writeFile(path.join(root, 'exhibit/manifest.json'), JSON.stringify(bundle)),
-    ...['view', 'shim', 'check'].map((name) =>
+    ...['view', 'shim', 'mark', 'check'].map((name) =>
       fs.writeFile(path.join(root, `exhibit/${name}.js`), ''),
     ),
   ]);
   server = await MongoMemoryServer.create();
-  await mongoose.connect(server.getUri());
+  await mongoose.connect(server.getUri(), { autoIndex: false, autoCreate: false });
   createModels(mongoose);
   db = createMethods(mongoose);
   base = await AppService({ config: {} });
@@ -263,7 +266,28 @@ async function start() {
     });
     return request(app).post('/').send({ ticket });
   };
-  return { load, place, exchange, ticketOf, addressOf };
+  const checks = createCheckHandlers({
+    versions: createServedVersions(deps),
+    openLink: openPublicLink,
+    read: createAddressReader(keys),
+    logger: { error: failed },
+  });
+  /** What an open page asks about what it shows. */
+  const ask = (
+    way: keyof CheckHandlers,
+    params: Record<string, string>,
+    shown: TArtifactCheckRequest,
+    user?: IUser,
+  ): request.Test => {
+    const app = express();
+    app.use(express.json());
+    app.post('/', (req, res, next) => {
+      const found = { config: configOf(user?.id), user, params };
+      checks[way](Object.assign(req, found), res).catch(next);
+    });
+    return request(app).post('/').send(shown);
+  };
+  return { load, place, exchange, ticketOf, addressOf, ask };
 }
 type Started = Awaited<ReturnType<typeof start>>;
 
@@ -625,7 +649,7 @@ describe('with live data', () => {
     const app = await start();
     const slot = await open(app, owner, page);
     expect(slot).toMatchObject({ isShown: true, links: LIVE.links });
-    expect(slot).not.toHaveProperty('isLive');
+    expect(slot).not.toHaveProperty('live');
     expect(mayJoin).not.toHaveBeenCalled();
     expect(await policyOf(app, slot)).not.toContain("'unsafe-inline' blob:");
   });
@@ -656,13 +680,13 @@ describe('with live data', () => {
       embeds: [at(inner, { live: true }), at(inner, { name: 'still' })],
     });
     const app = await start();
-    expect(await open(app, owner, page)).toMatchObject({ isLive: true });
+    expect(await open(app, owner, page)).toMatchObject({ live: { calls: { sales: {} } } });
     expect(mayJoin).toHaveBeenCalledWith(undefined, own, LIVE);
-    expect(await open(app, owner, page, 'still')).not.toHaveProperty('isLive');
+    expect(await open(app, owner, page, 'still')).not.toHaveProperty('live');
     mayJoin.mockResolvedValue(false);
     const refused = await open(app, owner, page);
     expect(refused).toMatchObject({ isShown: true });
-    expect(refused).not.toHaveProperty('isLive');
+    expect(refused).not.toHaveProperty('live');
   });
 });
 
@@ -674,7 +698,15 @@ describe('an artifact in a page that a public link shows', () => {
   const env: NodeJS.ProcessEnv = {};
   const save = async (person: IUser, { id }: Made, version: number | null = 1): Promise<string> => {
     const { id: userId, tenantId } = person;
-    const links = createPublicLinks({ db, env, check, logger: { error: failed } });
+    const links = createPublicLinks({
+      db,
+      env,
+      check,
+      filter: createArtifactFilter({ db }),
+      isBanned,
+      getAppConfig,
+      logger: { error: failed },
+    });
     const none = async () => undefined;
     const saved = await links.save(
       { user: { id: userId, role: ROLE, tenantId, idOnTheSource: null }, config: configOf() },
@@ -710,7 +742,7 @@ describe('an artifact in a page that a public link shows', () => {
     expect(status).toBe(200);
     expect(body).toMatchObject({ isShown: true, title: 'Sales' });
     expect((await app.load(body.url)).text).toContain('Sales 1');
-    for (const field of ['artifactId', 'version', 'isLive']) {
+    for (const field of ['artifactId', 'version', 'live']) {
       expect(body).not.toHaveProperty(field);
     }
     expect(JSON.stringify(body)).not.toContain(inner.id);
@@ -742,6 +774,128 @@ describe('an artifact in a page that a public link shows', () => {
     expect((await visit(await start())).body).toEqual(NOTHING);
   });
 
+  it('is listed before the page is made public, with why, if visitors will not see it', async () => {
+    const other = await join('other');
+    const [newer, none, theirs, secret] = [
+      await make(owner, 'Newer'),
+      await make(owner, 'None'),
+      await make(other, 'Theirs'),
+      await make(other, 'Secret'),
+    ];
+    await publish(owner, newer, 'Newer');
+    for (const [person, made, version] of [
+      [owner, inner, 1],
+      [owner, newer, 2],
+      [other, theirs, 1],
+      [other, secret, 1],
+    ] as const) {
+      await save(person, made, version);
+    }
+    await letSee(owner, theirs);
+    const { version: _pinned, ...following } = at(newer, { name: 'following' });
+    const places = [
+      at(inner),
+      following,
+      at(newer, { name: 'newer' }),
+      at(none, { name: 'none' }),
+      at(theirs, { name: 'theirs' }),
+      at(secret, { name: 'secret' }),
+      { name: 'gone', artifactId: 'artifact_gone', version: 1 },
+    ];
+    page = await make(owner, 'Everything', { embeds: places });
+    linkId = await save(owner, page);
+
+    const openLink = createPublicAccess({ db, env, check, isBanned, getAppConfig });
+    const find = createHiddenPlaces({ db, check, openLink });
+    const callerOf = (person: IUser) => ({
+      user: { id: person.id, role: ROLE, idOnTheSource: null },
+      config: configOf(person.id),
+    });
+    const found = await find(callerOf(owner), page.id, 1);
+    expect(found).toEqual({
+      ok: true,
+      value: [
+        { name: 'newer', title: 'Newer', reason: 'other_version' },
+        { name: 'none', title: 'None', reason: 'no_link' },
+        { name: 'theirs', title: 'Theirs', reason: 'not_shared' },
+        { name: 'secret', reason: 'not_shared' },
+        { name: 'gone', reason: 'not_shared' },
+      ],
+    });
+
+    /** It says the same as what visitors then get. */
+    const app = await start();
+    const outer = { linkId, revision: 0, newest: false, artifactId: page.id, version: 1 };
+    const shown: string[] = [];
+    for (const { name } of places) {
+      const { body } = await app.exchange('forVisitor', await app.ticketOf(outer, name), {
+        linkId,
+      });
+      shown.push(...(body.isShown ? [name] : []));
+    }
+    expect(shown).toEqual(['sales', 'following']);
+
+    await letSee(other, page);
+    expect(await find(callerOf(other), page.id)).toEqual({
+      ok: false,
+      error: { code: 'forbidden' },
+    });
+    expect(await find(callerOf(await join('stranger')), page.id)).toEqual({
+      ok: false,
+      error: { code: 'not_found' },
+    });
+    expect(await find(callerOf(owner), page.id, 9)).toEqual({
+      ok: false,
+      error: { code: 'version_not_found' },
+    });
+  });
+
+  it('tells an open page which of its places it has to ask for again', async () => {
+    await save(owner, inner);
+    const app = await start();
+    const revision = (await db.getArtifactLink(page.id))?.revision ?? 0;
+    const outer = { linkId, revision, newest: false, artifactId: page.id, version: 1 };
+    const { body } = await visit(app);
+    const shown = {
+      page: app.addressOf(outer, 'view'),
+      places: [body.url, 'https://nowhere.example/'],
+    };
+    const told = async () => (await app.ask('forVisitor', { linkId }, shown)).body;
+    expect(await told()).toEqual({ page: 'shown', stale: [1] });
+    await db.withdrawArtifactLink(inner.id);
+    passTime();
+    expect(await told()).toEqual({ page: 'shown', stale: [0, 1] });
+  });
+
+  it('has an open page loaded anew when a place changes after its address ended', async () => {
+    await save(owner, inner);
+    const app = await start();
+    const revision = (await db.getArtifactLink(page.id))?.revision ?? 0;
+    const outer = { linkId, revision, newest: false, artifactId: page.id, version: 1 };
+    const shown = { page: app.addressOf(outer, 'view'), places: [(await visit(app)).body.url] };
+    const told = async () => (await app.ask('forVisitor', { linkId }, shown)).body;
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 3 * 3_600_000);
+    expect(await told()).toEqual({ page: 'shown', stale: [] });
+    await db.withdrawArtifactLink(inner.id);
+    passTime();
+    expect(await told()).toEqual({ page: 'replaced', stale: [] });
+  });
+
+  it('takes a place made for another version than the page for one to ask for again', async () => {
+    await save(owner, inner);
+    await db.withdrawArtifactLink(page.id);
+    linkId = await save(owner, page, null);
+    const app = await start();
+    const outer = { linkId, revision: 1, newest: true, artifactId: page.id, version: 1 };
+    const placed = await app.exchange('forVisitor', await app.ticketOf(outer), { linkId });
+    const places = [urlOf(placed.body)];
+    await publish(owner, page, 'Board');
+    passTime();
+    const shown = { page: app.addressOf({ ...outer, version: 2 }, 'view'), places };
+    const { body } = await app.ask('forVisitor', { linkId }, shown);
+    expect(body).toEqual({ page: 'shown', stale: [0] });
+  });
+
   it('ends when one of the two links does', async () => {
     for (const lost of [inner, page]) {
       jest.restoreAllMocks();
@@ -770,7 +924,7 @@ describe('an artifact in a page that a public link shows', () => {
     const app = await start();
     const { body } = await visit(app);
     expect(body).toMatchObject({ isShown: true });
-    expect(body).not.toHaveProperty('isLive');
+    expect(body).not.toHaveProperty('live');
     expect(mayJoin).not.toHaveBeenCalled();
     const outer = { linkId, revision: 0, newest: false, artifactId: page.id, version: 1 };
     const ticket = await app.ticketOf(outer);
@@ -870,6 +1024,35 @@ describe('an artifact in a page of a shared chat', () => {
     expect((await app.load(body.url)).text).toContain('Sales 1');
   });
 
+  it('gives an open page one answer for what never existed, ended or is not theirs', async () => {
+    await share([
+      [page, 1],
+      [inner, 1],
+    ]);
+    const [reader, other] = [await join('reader'), await join('other')];
+    const app = await start();
+    const address = app.addressOf(outerOf(page, reader), 'view');
+    const places = [urlOf(await read(app, page, reader))];
+    const own = { shareId: SHARE_ID, artifactId: page.id, version: '1' };
+    const told = async (user?: IUser, params = own, shown = address) => {
+      const { status, body } = await app.ask('forReader', params, { page: shown, places }, user);
+      return [status, body];
+    };
+    const gone = [200, { page: 'gone', stale: [] }];
+    expect(await told(reader)).toEqual([200, { page: 'shown', stale: [] }]);
+    expect(await told(other)).toEqual(gone);
+    expect(await told()).toEqual(gone);
+    expect(await told(reader, { ...own, shareId: 'share_other' })).toEqual(gone);
+    expect(await told(reader, own, 'https://nowhere.example/')).toEqual(gone);
+    const signedOut = await app
+      .ask('forReader', own, { page: address, places })
+      .set('Authorization', 'Bearer ended');
+    expect(signedOut.status).toBe(401);
+    await mongoose.models.SharedLink.deleteMany({});
+    passTime();
+    expect(await told(reader)).toEqual(gone);
+  });
+
   it('refuses the ticket of another reader or another chat, and ends with the chat', async () => {
     await share([
       [page, 1],
@@ -916,5 +1099,21 @@ describe('createSlotLimiter', () => {
     expect(await statuses(build(), 5)).toEqual([204, 204, 204, 204, 429]);
     const answer = await request(build({ id: 'one' })).post('/');
     expect(answer.status).toBe(204);
+  });
+});
+
+describe('createCheckLimiter', () => {
+  it('lets ten open pages ask for every page that may be opened', async () => {
+    publicLinks = { enabled: true, opensPerMinute: 1 };
+    const app = express();
+    app.use((req, _res, next) => next(void Object.assign(req, { config: configOf() })));
+    app.use(createCheckLimiter({ limiterCache: () => undefined, removePorts: ({ ip }) => ip }));
+    app.post('/', (_req, res) => void res.sendStatus(204));
+    for (let asked = 0; asked < 10; asked++) {
+      expect((await request(app).post('/')).status).toBe(204);
+    }
+    const over = await request(app).post('/');
+    expect([over.status, over.body]).toEqual([429, { error: { code: 'too_many_checks' } }]);
+    expect(over.headers['cache-control']).toBe('private, no-store');
   });
 });

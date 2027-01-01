@@ -11,6 +11,7 @@ import { initializeCustom } from '../custom/initialize';
 import { initializeGoogle } from '../google/initialize';
 import { initializeOpenAI } from '../openai/initialize';
 import { getCustomEndpointConfig } from '~/app/config';
+import { pickModelParameters } from './parameters';
 import { resolveEndpointRuntime } from '~/types';
 
 /**
@@ -127,12 +128,41 @@ export function resolveTitleTiming({
   return 'immediate';
 }
 
+/** OpenAI, Anthropic, Google and Bedrock all reject a longer tool name. */
+const DEFAULT_TOOL_NAME_MAX_LENGTH = 64;
+
+/** Resolves the longest tool name an endpoint accepts: its own setting, then `endpoints.all`. */
+export function resolveToolNameMaxLength({
+  appConfig,
+  endpoint,
+}: {
+  appConfig?: AppConfig;
+  endpoint: string;
+}): number {
+  const endpoints = appConfig?.endpoints;
+  if (endpoints == null) {
+    return DEFAULT_TOOL_NAME_MAX_LENGTH;
+  }
+  let config = endpoints[endpoint as keyof typeof endpoints] as Partial<TEndpoint> | undefined;
+  if (config == null) {
+    try {
+      config = getProviderConfig({ provider: endpoint, appConfig }).customEndpointConfig;
+    } catch {
+      // Unsupported providers fall back to the default length.
+    }
+  }
+  return (
+    config?.toolNameMaxLength ?? endpoints.all?.toolNameMaxLength ?? DEFAULT_TOOL_NAME_MAX_LENGTH
+  );
+}
+
 /** The settings conversation title generation reads for one endpoint. */
 export type TitleConfig = Pick<
   Partial<TEndpoint>,
   | 'titleConvo'
   | 'titleEndpoint'
   | 'titleModel'
+  | 'titleModelParameters'
   | 'titleMethod'
   | 'titlePrompt'
   | 'titlePromptTemplate'
@@ -144,6 +174,8 @@ export type TitleConfig = Pick<
  * keys (`headers`, `streamRate`, activity labels) therefore leaves the endpoint's title
  * settings in effect. `titleEndpoint` and `titleModel` are one choice: both come from the
  * first layer that sets either, so a model named for one endpoint never runs on another.
+ * `titleModelParameters` comes whole from one layer, and is ignored when a higher layer chose the
+ * model, since those settings were written for a different one.
  */
 export function resolveTitleConfig({
   appConfig,
@@ -168,6 +200,10 @@ export function resolveTitleConfig({
     titleConvo: pick('titleConvo'),
     titleEndpoint: routing?.titleEndpoint,
     titleModel: routing?.titleModel,
+    titleModelParameters: pickModelParameters(layers, 'titleModelParameters', [
+      'titleEndpoint',
+      'titleModel',
+    ]),
     titleMethod: pick('titleMethod'),
     titlePrompt: pick('titlePrompt'),
     titlePromptTemplate: pick('titlePromptTemplate'),

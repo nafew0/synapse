@@ -1,11 +1,17 @@
-import { A2A_TASK_PREFIX } from '@librechat/data-schemas';
+import { logger, A2A_TASK_PREFIX } from '@librechat/data-schemas';
 import {
+  ErrorTypes,
   checkpointerSchema,
   channelPreviewConfigSchema,
   responseReviewDecisionSchema,
 } from 'librechat-data-provider';
+import type {
+  Agents,
+  TMessage,
+  TAgentsEndpoint,
+  ChannelRunFailureCode,
+} from 'librechat-data-provider';
 import type { ResponseTerminalReceipt, StoredResponseRecord } from '@librechat/data-schemas';
-import type { Agents, TMessage, TAgentsEndpoint } from 'librechat-data-provider';
 import type { EventHandler, Run, IState } from '@librechat/agents';
 import type { Request, Response as HttpResponse } from 'express';
 import type { ExecuteAgentRunParams, AgentExecutionConnection } from '../remote/host';
@@ -13,18 +19,22 @@ import type { GenerationJobManagerClass } from '~/stream/GenerationJobManager';
 import type { MarkToolApprovalAllowAlwaysOptions } from '../hitl/allow';
 import type { AgentExecutionEnrollment } from '../remote/lifecycle';
 import type { ResponseTerminalCompletion } from './foreground';
+import type { TurnContextPin } from '../turnContext/pin';
 import type { ResponsesRunEnvelope } from '../envelope';
+import type { cancelPausedA2ATasks } from '../a2a/run';
 import type { AnswerPreview } from '../remote/preview';
 import type { Response, ResponseError } from './types';
 import type { ResponseAggregator } from './service';
 import type { ReachableAgent } from '../traversal';
 import type { ServerRequest } from '~/types/http';
+import type { RunKeyReader } from './person';
 import type { ResponseFile } from './files';
 import type { createRun } from '../run';
 import {
   pausedOutput,
   stoppedOutput,
   stoppedResponse,
+  failedResponse,
   withoutOpenCalls,
   responseOutputText,
   seedResponseAggregator,
@@ -55,38 +65,44 @@ import {
   getRunMCPToolAliases,
   extractInvokedSkillsFromPayload,
 } from '../run';
+import { markNativeCodeToolApprovalRequests, resolveStoredCodeApprovalMode } from '../hitl/byom';
+import { responseContextMeta, responseSubagents, responseUsageRecord } from './types';
 import { cleanupMCPRequestContextForReq, getMCPRequestContext } from '~/mcp/request';
 import { captureAuthoredSkills, restoreAuthoredSkills } from '../authored';
+import { AgentRunBalanceError, getAgentErrorMetadata } from '../errors';
 import { checkpointOwnerNamespacePrefix } from '~/stream/checkpoints';
 import { buildAggregatedOutput, generateResponseId } from './service';
 import { PreflightError, refusedMCP } from '../authority/readiness';
-import { markNativeCodeToolApprovalRequests } from '../hitl/byom';
 import { resolveAgentBuilderAllowAlwaysPolicy } from '../builder';
 import { assertCodeExecutionApprovalBinding } from '../execution';
 import { storedToolContinuationReference } from './continuation';
-import { responseContextMeta, responseSubagents } from './types';
 import { readResponseProjectionState } from './projectionState';
 import { getBackgroundResponseWorkerAdmission } from './worker';
 import { getChatProjectContextKey } from '~/projects/context';
 import { buildPendingBackgroundResponse } from './background';
 import { resolveSkillLearningRun } from '~/skills/learning';
 import { resolveResponseContinuation } from './persistence';
+import { SubmissionRefusedError } from '../hooks/refusal';
 import { captureRunPendingAction } from '../hitl/capture';
 import { cleanupResponseCheckpoint } from './checkpoint';
 import { createAnswerPreview } from '../remote/preview';
 import { createResponseRetirement } from './retirement';
+import { isNothingToSendError } from '../remote/empty';
 import { collectReachableAgents } from '../traversal';
 import { copySubagentBuffers } from '../aggregation';
 import { readChatTurnState } from '../chat/state';
-import { AgentRunBalanceError } from '../errors';
 import { pauseResponseForReview } from './pause';
+import { SdkAgentRuntimeError } from '../sdk';
 import { withTimeout } from '~/utils/promise';
 import { mergeResponseFiles } from './files';
+import { A2ARunError } from '../a2a/errors';
 import { responseTenantId } from './scope';
+import { isRunOfPerson } from './person';
 
 /** The default of `remoteApi.background.stoppedOutputTimeoutMs`, for a config without the block. */
 const STOPPED_OUTPUT_TIMEOUT_MS = 2000;
 
+type RunChoices = Pick<Parameters<typeof createRun>[0], 'approvalCard' | 'codeApprovalMode'>;
 type TerminalResponse = Response & { status: ResponseTerminalReceipt['status'] };
 type ReviewAgent = NonNullable<Parameters<typeof captureRunPendingAction>[0]['agents'][number]> &
   NonNullable<Parameters<typeof markNativeCodeToolApprovalRequests>[1][number]> &
@@ -148,9 +164,13 @@ export interface ResponseExecutionRuntime {
       | 'discoveredToolNames'
       | 'reviewedToolApprovals'
       | 'sessionStartSource'
+      | 'checkpointNamespace'
       | 'toolApprovalStorage'
+      | 'previewFollow'
       | 'toolApprovalAllows'
       | 'skillLearning'
+      | 'approvalCard'
+      | 'codeApprovalMode'
     >
   >;
   seedAggregator: (aggregator: ResponseAggregator | null) => void;
@@ -166,6 +186,8 @@ export interface ResponseExecutionRuntime {
       agents: Parameters<typeof createRun>[0]['agents'];
       buildPartial: () => Response;
       visibleOutputTokens: number;
+      /** What the prompts of the run start from, if it pauses. */
+      turnContextPin?: TurnContextPin;
       persistence: {
         saveConversation: () => Promise<void>;
         saveInput: () => Promise<void>;
@@ -182,6 +204,8 @@ export interface ResponseExecutionRuntime {
   /** Call with the run's own tool handler, not a wrapped one: the skills that the agent writes stay
    *  known to it after a pause. */
   keepAuthoredSkills: (handler: EventHandler) => void;
+  /** A resumed checkpoint needs the same history prefix as the run that paused. */
+  checkpointInstructions?: (present: boolean) => boolean | 'legacy';
   /** A rebuilt graph restores messages from its checkpoint, not from a fresh input turn. */
   graphMessages: <T>(messages: T[]) => T[];
   /** Publishes the answer so far on the run's job, for a channel that shows it while it is
@@ -202,6 +226,8 @@ export interface ResponseExecutionRuntime {
     | 'resume'
     | 'retainTerminalPersistence'
   >;
+  /** The response of a run that failed, with what it had written and why it ended. */
+  failed: (response: Response, error: unknown) => Response & { status: 'failed' };
   processRun: (
     run: Pick<Run<IState>, 'processStream' | 'resume'>,
     ...args: Parameters<Run<IState>['processStream']>
@@ -209,11 +235,12 @@ export interface ResponseExecutionRuntime {
   resolveContinuation: (envelope: ResponsesRunEnvelope) => Promise<{
     conversationId: string;
     parentMessageId: string;
+    ownBranch?: boolean;
   }>;
 }
 
 /** The error a failed background response reports; a refusal for balance keeps its OpenAI code. */
-function backgroundFailure(error: unknown, message: string): ResponseError {
+export function backgroundFailure(error: unknown, message: string): ResponseError {
   if (error instanceof AgentRunBalanceError) return { type: error.type, code: error.code, message };
   // A strict run refused because an MCP server it needs did not load, as a foreground one is.
   if (error instanceof PreflightError)
@@ -222,7 +249,30 @@ function backgroundFailure(error: unknown, message: string): ResponseError {
       code: error.code,
       message,
     };
+  if (error instanceof A2ARunError || error instanceof SdkAgentRuntimeError) {
+    const meta = getAgentErrorMetadata(error);
+    return {
+      type: meta?.status != null && meta.status < 500 ? 'invalid_request' : 'server_error',
+      code: meta?.code ?? error.code,
+      message,
+    };
+  }
+  if (error instanceof SubmissionRefusedError)
+    return { type: 'invalid_request', code: error.body.code, message };
+  if (isNothingToSendError(error))
+    return { type: 'invalid_request', code: ErrorTypes.EMPTY_MESSAGES, message };
   return { type: 'server_error', code: 'execution_failed', message };
+}
+
+const UNEXPLAINED_FAILURE = 'The Agent could not complete this request.';
+
+/** What a failed run is stored with. It has to end whatever the error is like to read. */
+function storedFailure(error: unknown, describe: (error: unknown) => string): ResponseError {
+  try {
+    return backgroundFailure(error, describe(error));
+  } catch {
+    return { type: 'server_error', code: 'execution_failed', message: UNEXPLAINED_FAILURE };
+  }
 }
 
 /** Ends the stored response of a worker request refused before its run was enrolled. Nothing else
@@ -230,6 +280,7 @@ function backgroundFailure(error: unknown, message: string): ResponseError {
 export async function retireWorkerResponse(
   req: Request,
   jobs: Parameters<typeof createResponseRetirement>[0]['jobs'],
+  cancelPausedA2A?: typeof cancelPausedA2ATasks,
 ): Promise<void> {
   const admission = getBackgroundResponseWorkerAdmission(req);
   if (!admission) return;
@@ -239,10 +290,16 @@ export async function retireWorkerResponse(
     storage,
     getFileCipher,
     cleanupCheckpoint: cleanupResponseCheckpoint,
+    cancelPausedA2A: cancelPausedA2A
+      ? (tasks) => cancelPausedA2A(tasks, (req as ServerRequest).config)
+      : undefined,
   });
   if ((await retire(record, record.responseId)) !== 'stopped')
     throw new Error('Background response retirement is pending');
 }
+
+/** How the request key of a run that answers a channel message begins. */
+const CHANNEL_PREFIX = 'channel:';
 
 /** How often a run writes its answer so far, or nothing when nobody follows it. */
 function previewInterval(
@@ -250,7 +307,7 @@ function previewInterval(
   agents: Partial<TAgentsEndpoint> | undefined,
 ): number | undefined {
   if (requestKey.startsWith(A2A_TASK_PREFIX)) return agents?.remoteApi?.a2a?.streamIntervalMs;
-  if (!requestKey.startsWith('channel:')) return undefined;
+  if (!requestKey.startsWith(CHANNEL_PREFIX)) return undefined;
   const settings = channelPreviewConfigSchema.safeParse(agents?.channels?.preview ?? {});
   return settings.success && settings.data.mode !== 'off' ? settings.data.intervalMs : undefined;
 }
@@ -263,6 +320,7 @@ export function createResponseExecutionRuntime(
     generateResponseId?: () => string;
     /** What a background response's owner is told about a run that failed. */
     describeFailure: (error: unknown) => string;
+    failureReason?: (error: unknown) => ChannelRunFailureCode | undefined;
     jobs?: Pick<
       GenerationJobManagerClass,
       'getJob' | 'abortJob' | 'finishProviderTerminalPersistence'
@@ -270,11 +328,14 @@ export function createResponseExecutionRuntime(
       Partial<Pick<GenerationJobManagerClass, 'updateMetadata'>>;
     pluginHookSource?: MarkToolApprovalAllowAlwaysOptions['pluginHookSource'];
     toolApprovalStorage?: Parameters<typeof createRun>[0]['toolApprovalStorage'];
+    previewFollow?: Parameters<typeof createRun>[0]['previewFollow'];
     addConvoToolApprovalAllows?: Parameters<
       typeof recordToolApprovalAllows
     >[0]['addConvoToolApprovalAllows'];
     /** Skill learning lookups, loaded only when an interactive run builds the gate. */
     skillLearningDeps?: Parameters<typeof resolveSkillLearningRun>[0]['deps'];
+    getAgentApiKeyById?: RunKeyReader['getAgentApiKeyById'];
+    cancelPausedA2A?: typeof cancelPausedA2ATasks;
   },
 ): ResponseExecutionRuntime {
   const admission = getBackgroundResponseWorkerAdmission(req);
@@ -291,6 +352,9 @@ export function createResponseExecutionRuntime(
   let checkpoint: { checkpointNamespace: string; checkpointConfigJSON: string } | undefined;
   let enrolledExecution: AgentExecutionEnrollment | undefined;
   let rememberedTools: string[] = [];
+  /** What the person decided about approvals, as the run started with it. */
+  let choices: RunChoices = {};
+  let responseHadInstructions: boolean | 'legacy' | undefined;
   let responseParentMessageId: string | undefined;
   let prefix: Response | undefined;
   let toolHandler: EventHandler | undefined;
@@ -348,6 +412,7 @@ export function createResponseExecutionRuntime(
     return mergeResponseFiles(paused?.attachments ?? [], files);
   }
   let candidate: TerminalResponse | undefined;
+  let failedTurn: { response: TerminalResponse; turnJSON: string } | undefined;
   const completion = admission
     ? createResponseCompletion({
         storage: admission.storage,
@@ -419,6 +484,7 @@ export function createResponseExecutionRuntime(
               status,
               responseJSON: JSON.stringify({ ...buildPendingBackgroundResponse(record), status }),
               generationCreatedAt: execution.createdAt,
+              ...(admission.processId && { processId: admission.processId }),
             });
           const cancelled = current.cancellationRequestedAt != null;
           if (cancelled) execution.abort();
@@ -488,6 +554,9 @@ export function createResponseExecutionRuntime(
             recoverTerminal: completion!.finish,
             jobs: continuation.jobs!,
             cleanupCheckpoint: cleanupResponseCheckpoint,
+            cancelPausedA2A: continuation.cancelPausedA2A
+              ? (tasks) => continuation.cancelPausedA2A?.(tasks, (req as ServerRequest).config)
+              : undefined,
           })(admission.record, admission.record.responseId);
           if (stopped !== 'stopped')
             throw new Error('Background response pause retirement is pending');
@@ -528,12 +597,13 @@ export function createResponseExecutionRuntime(
           // Normal manager teardown aborts the local signal too; only durable outcome/intent classifies Stop.
           const cancelled =
             identity.outcome === 'aborted' || current.cancellationRequestedAt != null;
+          const kept = cancelled ? undefined : failedTurn;
           const result: TerminalResponse = candidate ?? {
-            ...(previous() ?? buildPendingBackgroundResponse(current)),
+            ...(kept?.response ?? previous() ?? buildPendingBackgroundResponse(current)),
             status: cancelled ? 'cancelled' : 'failed',
             completed_at: Math.floor(Date.now() / 1000),
             required_action: undefined,
-            error: cancelled ? null : backgroundFailure(error, continuation.describeFailure(error)),
+            error: cancelled ? null : storedFailure(error, continuation.describeFailure),
             ...(!cancelled && { mcp: refusedMCP(error) }),
           };
           let final = result;
@@ -560,15 +630,38 @@ export function createResponseExecutionRuntime(
               error: {
                 type: 'server_error',
                 code: 'execution_failed',
-                message: 'The Agent could not complete this request.',
+                message: UNEXPLAINED_FAILURE,
               },
             };
+
+          const { getAgentApiKeyById } = continuation;
+          if (
+            final.status === 'failed' &&
+            getAgentApiKeyById &&
+            (await isRunOfPerson(req, { getAgentApiKeyById }).catch(() => false))
+          ) {
+            /** The run has to end whatever the error is like, or nothing is answered. */
+            let reason: ChannelRunFailureCode | undefined;
+            try {
+              reason = continuation.failureReason?.(error);
+            } catch {
+              reason = undefined;
+            }
+            const runId = admission.record.requestKey.slice(CHANNEL_PREFIX.length);
+            logger.warn('[Channels] A run failed', {
+              runId,
+              ref: runId.slice(-8),
+              reason: reason ?? 'unknown',
+            });
+            if (reason) final = { ...final, reason };
+          }
 
           admission.record = await completion!.stageAndFinish(current, {
             ...identity,
             status: final.status,
             responseJSON: JSON.stringify(final),
             ...(paused?.stoppedTurnJSON != null && { turnJSON: paused.stoppedTurnJSON }),
+            ...(!candidate && kept && { turnJSON: kept.turnJSON }),
             ...(checkpoint ??
               (admission.resume && current.review?.checkpointConfigJSON
                 ? {
@@ -612,28 +705,62 @@ export function createResponseExecutionRuntime(
     admission.record = result;
     candidate = prepared;
   }
+  /** What a run that ends early has written so far, with what was saved when it paused. */
+  function written(record: StoredResponseRecord, aggregator: ResponseAggregator) {
+    const pending = buildPendingBackgroundResponse(record);
+    // What was saved at a pause still has the call that the run paused for.
+    const usage = aggregator.readUsage?.();
+    const {
+      output,
+      [responseSubagents]: subagents,
+      [responseUsageRecord]: usageRecord,
+    } = composeResponse({
+      ...pending,
+      output: stoppedOutput(buildAggregatedOutput(aggregator), finishedCalls),
+      [responseSubagents]: copySubagentBuffers(aggregator.subagents),
+      ...(usage && { [responseUsageRecord]: usage }),
+    });
+    return {
+      pending,
+      output: withoutOpenCalls(output),
+      kept: {
+        [responseSubagents]: subagents,
+        ...(usageRecord && { [responseUsageRecord]: usageRecord }),
+      },
+    };
+  }
+  /** The end of a failed run is stored once it has settled. Its turn is composed before that,
+   *  while its files are still tracked. */
+  async function keepFailed(
+    error: unknown,
+    prepareTurn: (response: Response) => Promise<string>,
+  ): Promise<void> {
+    if (!admission || !live) return;
+    const { pending, output, kept } = written(admission.record, live);
+    const response = {
+      ...failedResponse(
+        previous() ?? pending,
+        output,
+        storedFailure(error, continuation.describeFailure),
+      ),
+      ...kept,
+    };
+    failedTurn = { response, turnJSON: await prepareTurn(response) };
+  }
   /**
    * Once a stopped run has drained, its canceller may end the response as well, and only this
    * process has the output. Saving it before the drain makes either of them end with it.
    */
   async function saveStopped(prepareTurn?: (response: Response) => Promise<string>): Promise<void> {
     if (!admission || !live || !enrolledExecution) return;
-    const pending = buildPendingBackgroundResponse(admission.record);
-    const written = stoppedOutput(buildAggregatedOutput(live), finishedCalls);
-    // What was saved at a pause still has the call that the run paused for.
-    const { output: composed, [responseSubagents]: subagents } = composeResponse({
-      ...pending,
-      output: written,
-      [responseSubagents]: copySubagentBuffers(live.subagents),
-    });
-    const output = withoutOpenCalls(composed);
+    const { pending, output, kept } = written(admission.record, live);
     if (!output.length) return;
     // The local signal also ends for other reasons; only the job records a Stop.
     const job = await continuation.jobs?.getJob(admission.record.responseId);
     if (job?.createdAt !== enrolledExecution.createdAt || job.status !== 'aborted') return;
     const response = {
       ...stoppedResponse(previous() ?? pending, output),
-      [responseSubagents]: subagents,
+      ...kept,
     };
     await prepare(response, await prepareTurn?.(response));
   }
@@ -648,6 +775,13 @@ export function createResponseExecutionRuntime(
                 agentsConfig?.remoteApi?.background?.stoppedOutputTimeoutMs ??
                   STOPPED_OUTPUT_TIMEOUT_MS,
                 'Saving stopped output timed out',
+              ),
+            keepFailed: (error, prepareTurn) =>
+              withTimeout(
+                keepFailed(error, prepareTurn),
+                agentsConfig?.remoteApi?.background?.stoppedOutputTimeoutMs ??
+                  STOPPED_OUTPUT_TIMEOUT_MS,
+                'Keeping a failed turn timed out',
               ),
             afterSettle: async (execution, error) => {
               await settle(execution, error);
@@ -678,6 +812,9 @@ export function createResponseExecutionRuntime(
       if (typeof parent !== 'string' || parent.length === 0)
         throw new Error('Response resumed input identity unavailable');
       responseParentMessageId = parent;
+      const present = action.resumeContext?.responseHadInstructions;
+      // Before this flag the graph used a pointer even with instructions.
+      responseHadInstructions = typeof present === 'boolean' ? present : 'legacy';
       // The pause stored the reply, with the files the run had made by then.
       return { messages: [], parentMessageId: parent, lastStoredId: admission.record.responseId };
     },
@@ -702,6 +839,7 @@ export function createResponseExecutionRuntime(
         hitlCapable
           ? {
               toolApprovalStorage: continuation.toolApprovalStorage,
+              previewFollow: continuation.previewFollow,
               toolApprovalAllows: resolveRunToolApprovalAllows(
                 request.config?.endpoints?.agents?.toolApproval,
                 {
@@ -733,7 +871,27 @@ export function createResponseExecutionRuntime(
               reviewed,
             })
           : undefined;
-      if (!admission?.resume) return { hitlCapable, skillLearning: learning(), ...policy() };
+      const resolveMode = (stored: unknown, asksOnly = false) =>
+        resolveStoredCodeApprovalMode({
+          stored,
+          asksOnly,
+          agents: agents ?? [],
+          approvalsEnabled: request.config?.endpoints?.agents?.toolApproval?.enabled !== false,
+        });
+      const stored = request.resolvedConversation?.codeApprovalMode;
+      if (!admission?.resume) {
+        const { getAgentApiKeyById } = continuation;
+        const ofPerson =
+          hitlCapable &&
+          getAgentApiKeyById != null &&
+          (await isRunOfPerson(req, { getAgentApiKeyById }));
+        const codeApprovalMode = resolveMode(stored, !ofPerson);
+        choices = {
+          ...(ofPerson && { approvalCard: true }),
+          ...(codeApprovalMode && { codeApprovalMode }),
+        };
+        return { hitlCapable, skillLearning: learning(), ...choices, ...policy() };
+      }
       const action: Agents.PendingAction = JSON.parse(
         admission.record.review?.pendingActionJSON ?? 'null',
       );
@@ -778,6 +936,14 @@ export function createResponseExecutionRuntime(
       if (decision.actionId !== action.actionId)
         throw new Error('Response reviewed action changed');
       const discovered = action.resumeContext?.discoveredToolNames;
+      /** The run goes on with the mode it started with, unless its person chose `ask` since. */
+      const codeApprovalMode = resolveMode(
+        stored === 'ask' ? stored : action.resumeContext?.startedCodeApprovalMode,
+      );
+      choices = {
+        ...(action.resumeContext?.approvalCard === true && { approvalCard: true }),
+        ...(codeApprovalMode && { codeApprovalMode }),
+      };
       if (
         discovered != null &&
         (!Array.isArray(discovered) || discovered.some((name) => typeof name !== 'string'))
@@ -830,8 +996,10 @@ export function createResponseExecutionRuntime(
         hitlCapable,
         /** A call the user just approved is written as reviewed, as on the chat resume path. */
         skillLearning: learning({ decisions: decision.decisions ?? [] }),
+        ...choices,
         ...policy(),
         sessionStartSource: 'resume',
+        checkpointNamespace: admission.resume.checkpointNamespace,
         ...(Array.isArray(discovered) ? { discoveredToolNames: discovered } : {}),
         reviewedToolApprovals: {
           bindings: action.toolApprovalBindings,
@@ -860,6 +1028,7 @@ export function createResponseExecutionRuntime(
           partial,
           visibleOutputTokens: visibleOutputTokens(input.visibleOutputTokens),
           checkpointer: config?.checkpointer,
+          turnContextPin: input.turnContextPin,
         },
         {
           storage: admission.storage,
@@ -913,9 +1082,13 @@ export function createResponseExecutionRuntime(
                 requestFingerprintV2: computeAgentRequestFingerprint(request.body),
                 resumeContext: {
                   ...pickResumeContext(request.body, request.reasoningOverrideBase),
+                  approvalCard: choices.approvalCard,
+                  /** Not `codeApprovalMode`: that one is copied from the body, which is the caller's. */
+                  startedCodeApprovalMode: choices.codeApprovalMode,
                   discoveredToolNames: getRunDiscoveredTools(input.run),
                   authoredSkills: captureAuthoredSkills(toolHandler),
                   responseParentMessageId,
+                  responseHadInstructions,
                 },
                 heldCredits: readChatTurnState(request).heldCredits,
               },
@@ -945,6 +1118,7 @@ export function createResponseExecutionRuntime(
       const authored = action?.resumeContext?.authoredSkills;
       if (Array.isArray(authored)) restoreAuthoredSkills(handler, authored);
     },
+    checkpointInstructions: (present) => (responseHadInstructions ??= present),
     graphMessages: (messages) => (admission?.resume ? [] : messages),
     async processRun(run, input, config, options) {
       if (!admission?.resume) {
@@ -1025,6 +1199,12 @@ export function createResponseExecutionRuntime(
         options,
       );
     },
+    failed: (response, error) =>
+      failedResponse(
+        response,
+        stoppedOutput(response.output),
+        storedFailure(error, continuation.describeFailure),
+      ),
     answerPreview(execution) {
       const jobs = continuation.jobs;
       if (!admission || !jobs?.updateMetadata) return;
@@ -1095,7 +1275,8 @@ export function createResponseExecutionRuntime(
         envelope.payload.model !== record.agentId
       )
         throw new Error('Background response principal changed');
-      return { conversationId: record.conversationId, parentMessageId: record.parentMessageId };
+      const { conversationId, parentMessageId, ownBranch } = record;
+      return { conversationId, parentMessageId, ownBranch };
     },
   };
 }

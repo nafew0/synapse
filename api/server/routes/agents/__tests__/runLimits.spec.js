@@ -31,15 +31,35 @@ jest.mock('@librechat/api', () => ({
   }),
   createAgentTriggerIngressHandlers: () => ({ enqueueEvent: jest.fn(), getEvent: jest.fn() }),
   createMessageFilterPii: () => mockStep('pii'),
+  createRemoteTextRedaction: () => ({
+    completions: mockStep('redact'),
+    responses: mockStep('redact'),
+    events: mockStep('redact'),
+    message: jest.fn(),
+  }),
+  createContentFilter: () => (_req, _res, next) => next(),
+  rejectImageArea: (_req, _res, next) => next(),
   createRunAdmission: (...args) => jest.requireActual('@librechat/api').createRunAdmission(...args),
+  createRunIngress: (...args) => jest.requireActual('@librechat/api').createRunIngress(...args),
+  createRunGrantReader: () => jest.fn(),
+  createEventRowReader: () => jest.fn(),
+  createTurnSignInReader: () => jest.fn(),
+  createQueuedSessionReader: () => jest.fn(),
+  createRunSignInSwitch: () => ({
+    use: jest.fn(),
+    client: jest.fn(),
+    exchangeVia: (local) => local,
+  }),
   createRemoteModeration: () => mockStep('moderation'),
   createStoredToolContinuation: () => mockStep('continue'),
   createStoredChatReader: () => mockStep('stored'),
+  createChatContinuationCheck: () => (_req, _res, next) => next(),
   keyRunContext: (_req, _res, next) => next(),
   restoreResponseToolSchemas: (_req, _res, next) => next(),
   reportLocatorTraversalFailure: jest.fn(),
 }));
 jest.mock('@librechat/data-schemas', () => ({ logger: { error: jest.fn() } }));
+jest.mock('~/server/services/Config', () => ({ getAppConfig: jest.fn() }));
 jest.mock('~/server/services/BackgroundSignIn', () => ({
   attach: (_req, _res, next) => next(),
 }));
@@ -71,7 +91,8 @@ jest.mock('~/server/middleware', () => {
     jest.requireActual('@librechat/api');
   return {
     checkBan: (_req, _res, next) => next(),
-    configMiddleware: (_req, _res, next) => next(),
+    strictConfigMiddleware: (req, _res, next) =>
+      next(req.get('x-test-no-config') ? new Error('override lookup failed') : undefined),
     requireTermsAcceptance: (_req, _res, next) => next(),
     agentEventUserLimiter: (_req, _res, next) => next(),
     agentRunLimiters: createAgentRunRateLimiters({
@@ -176,6 +197,14 @@ describe('agent run route limits', () => {
     },
   );
 
+  it.each(Object.entries(paths))(
+    '%s replaces private details before anything else reads the request',
+    async (_run, path) => {
+      await post(path, { 'x-test-user': fresh('user') }).expect(200);
+      expect(mockOrder[0]).toBe('redact');
+    },
+  );
+
   it.each(Object.entries(paths))('%s limits each key across users', async (_run, path) => {
     const key = fresh('key');
     await post(path, { 'x-test-user': fresh('user'), 'x-test-key': key }).expect(200);
@@ -225,12 +254,30 @@ describe('agent run route limits', () => {
     },
   );
 
+  it.each([
+    ['post', paths.completion],
+    ['post', paths.response],
+    ['post', '/api/agents/v1/events'],
+    ['get', '/api/agents/v1/models'],
+    ['get', '/api/agents/v1/responses/models'],
+    ['post', '/api/agents/a2a/v1/agent'],
+  ])(
+    "%s %s does nothing while the caller's own configuration is unavailable",
+    async (method, path) => {
+      const headers = { 'x-test-user': fresh('user'), 'x-test-no-config': '1' };
+      await request(app)[method](path).set(headers).send().expect(500);
+      expect(mockOrder).toEqual([]);
+    },
+  );
+
   describe('a message of an A2A client', () => {
     const path = '/api/agents/a2a/v1/agent';
 
     it('passes the same checks in the same order as a response, after the agent is checked', async () => {
       await post(paths.response, { 'x-test-user': fresh('user') }).expect(200);
-      const response = mockOrder.filter((step) => step !== 'permission' && step !== 'response');
+      /* `read` replaces private details in the message itself. */
+      const apart = ['redact', 'permission', 'response'];
+      const response = mockOrder.filter((step) => !apart.includes(step));
       mockOrder = [];
 
       await post(path, { 'x-test-user': fresh('user'), 'x-test-key': fresh('key') }).expect(200);

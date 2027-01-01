@@ -1,6 +1,10 @@
 import { useMemo } from 'react';
 import { useLocalize } from '@librechat/client';
-import { isEphemeralAgentId, isRetiredEndpoint } from 'librechat-data-provider';
+import {
+  isRetiredEndpoint,
+  isEphemeralAgentId,
+  withoutFilePlaceholders,
+} from 'librechat-data-provider';
 import type {
   AgentDisplay,
   TMessage,
@@ -186,13 +190,18 @@ export default function ContentRow({
     () => (textOnly ? parseWakeupMessage(message) : null),
     [textOnly, message],
   );
+  /** The file cards say what the placeholders of an API question say. */
+  const content = useMemo(
+    () => withoutFilePlaceholders(message.content, message.files),
+    [message.content, message.files],
+  );
   const showThinking = host.useShowThinking();
   const autoExpandTools = host.useAutoExpandTools();
   /** A host may keep an assistant's between-tool notes out of the transcript; see `hideWorkNotes`. */
   const hidesNotes = host.hidesWorkNotes?.(message.model) === true;
   const shownContent = useMemo(
-    () => (hidesNotes ? hideWorkNotes(message.content, isSubmitting) : message.content),
-    [hidesNotes, message.content, isSubmitting],
+    () => (hidesNotes ? hideWorkNotes(content, isSubmitting) : content),
+    [hidesNotes, content, isSubmitting],
   );
   const isCreatedByUser = message.isCreatedByUser === true;
   const authorHidden =

@@ -13,9 +13,9 @@ const db = require('~/models');
 const {
   checkBan,
   agentRunLimiters,
-  configMiddleware,
   agentRunConcurrency,
   requireTermsAcceptance,
+  strictConfigMiddleware,
 } = require('~/server/middleware');
 const { checkRemoteAgentsFeature } = require('./middleware');
 
@@ -23,12 +23,12 @@ const { checkRemoteAgentsFeature } = require('./middleware');
 const callerAccess = [
   checkBan,
   requireTermsAcceptance,
-  configMiddleware,
+  strictConfigMiddleware,
   checkRemoteAgentsFeature,
   keyRunContext,
 ];
 
-const admitRun = createRunAdmission({
+const steps = {
   limiters: agentRunLimiters,
   protectOutput: admitResponsesOutputProtection,
   attachSignIn: backgroundSignIn.attach,
@@ -36,7 +36,14 @@ const admitRun = createRunAdmission({
   restoreSchemas: restoreResponseToolSchemas,
   concurrency: agentRunConcurrency,
   admitBalance: agentRunBalance.admitBackground,
-  continueTools: createStoredToolContinuation({ getMessage: db.getMessage, logger }),
-});
+  continueTools: createStoredToolContinuation({
+    getMessage: db.getMessage,
+    findKeyAnswer: db.findKeyAnswer,
+    logger,
+  }),
+};
+const admitRun = createRunAdmission(steps);
+/** The same without the rate limits, which are counted before a run is handed over. */
+const executeRun = createRunAdmission({ ...steps, limiters: [] });
 
-module.exports = { admitRun, callerAccess };
+module.exports = { admitRun, executeRun, callerAccess };

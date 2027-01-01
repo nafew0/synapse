@@ -226,6 +226,7 @@ export const AppService = async (params?: {
     [EXHIBITS_CONFIG_KEY]: exhibits,
     webSearch,
     githubCompare: config.githubCompare,
+    imageEdit: config.imageEdit,
     timeouts: config.timeouts,
     spreadsheetParsing: config.spreadsheetParsing,
     violationLog: config.violationLog,

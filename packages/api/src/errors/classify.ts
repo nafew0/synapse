@@ -52,10 +52,13 @@ const NETWORK_PATTERN =
 const TOOLS_PATTERN = /\[MCP\]|mcp server|tools? (?:are|is) unavailable/i;
 const LEADING_STATUS = /^\s*(\d{3})\b/;
 
-const typedErrorTypes = new Set<string>([
-  ...Object.values(ErrorTypes),
-  ...Object.values(ViolationTypes),
-]);
+/** `host_error` only wraps a sentence for the client to show as is, so its failure is classified
+ *  into a plain-word code like any untyped one. */
+const typedErrorTypes = new Set<string>(
+  [...Object.values(ErrorTypes), ...Object.values(ViolationTypes)].filter(
+    (type) => type !== ErrorTypes.HOST_ERROR,
+  ),
+);
 
 /** Keys that must never be forwarded to the browser, even on known typed errors. */
 const DROPPED_TYPED_KEYS = new Set(['generations', 'stack', 'message', 'error']);

@@ -5,16 +5,18 @@ import {
   SORT_ORDERS,
   tenantStorage,
 } from '@librechat/data-schemas';
+import type { FileListSortOrder, TrashPage, TrashPurgeFailure } from 'librechat-data-provider';
 import type { AppConfig, ListTrashedFilesOptions } from '@librechat/data-schemas';
-import type { FileListSortOrder, TrashPage } from 'librechat-data-provider';
 import type { NextFunction, Request, Response } from 'express';
 import type { FileSweepHandle } from './sweep';
+import type { FileLockDeps } from './locks';
 import {
   createExpiredFileSweepRequest,
   resolveExpiredFileSweepConfig,
   startExpiredFileSweep,
 } from './sweep';
 import { parseStrictLimit, resolveMaxLimit, resolveMaxSearchLength } from './list';
+import { findFileLocks, getSearchSettledBefore } from './locks';
 import { createConcurrencyLimiter } from '~/utils/promise';
 import { getBasePath } from '~/utils/path';
 
@@ -35,7 +37,7 @@ type TrashRecord = {
 };
 
 interface PurgeDependencies {
-  retryTrashedFile: (file: TrashRecord) => Promise<void>;
+  retryTrashedFile: (file: TrashRecord, untouched?: boolean) => Promise<void>;
   claimTrashedFile: (
     now: Date,
     target?: Target,
@@ -44,7 +46,14 @@ interface PurgeDependencies {
   processDeleteRequest: (params: {
     req: ReturnType<typeof createExpiredFileSweepRequest>;
     files: TrashRecord[];
-  }) => Promise<{ deletedFileIds: string[]; failedFileIds: string[] }>;
+  }) => Promise<{
+    deletedFileIds: string[];
+    failedFileIds: string[];
+    /** Failed files of which nothing was removed. */
+    intactFileIds?: string[];
+    /** Failed files this server is not set up to delete. */
+    blockedFileIds?: string[];
+  }>;
 }
 
 async function removeClaimedFile(
@@ -52,7 +61,9 @@ async function removeClaimedFile(
   file: TrashRecord,
   appConfig?: AppConfig,
   loadAppConfig?: () => Promise<AppConfig | undefined>,
-) {
+): Promise<'removed' | 'blocked' | 'failed'> {
+  let untouched = false;
+  let blocked = false;
   try {
     const config = await resolveExpiredFileSweepConfig({ appConfig, file, loadAppConfig });
     const req = createExpiredFileSweepRequest({ appConfig: config, file, userId: file.user });
@@ -61,19 +72,27 @@ async function removeClaimedFile(
       result.deletedFileIds.includes(file.file_id) &&
       !result.failedFileIds.includes(file.file_id)
     )
-      return true;
+      return 'removed';
+    untouched = result.intactFileIds?.includes(file.file_id) === true;
+    blocked = result.blockedFileIds?.includes(file.file_id) === true;
   } catch (error) {
     await deps.retryTrashedFile(file);
     throw error;
   }
-  await deps.retryTrashedFile(file);
-  return false;
+  await deps.retryTrashedFile(file, untouched);
+  return blocked ? 'blocked' : 'failed';
 }
 
 interface TrashDependencies extends PurgeDependencies {
   listTrashedFiles: (scope: ListTrashedFilesOptions) => Promise<TrashPage>;
-  trashFile: (target: Target, now: Date, purgeAfter: Date) => Promise<boolean>;
+  trashFile: (
+    target: Target,
+    now: Date,
+    purgeAfter: Date,
+    settledBefore?: Date,
+  ) => Promise<boolean>;
   restoreFile: (target: Target, now: Date) => Promise<boolean>;
+  getClaimedFiles?: FileLockDeps['getClaimedFiles'];
 }
 
 /** Moves each file to Trash under the configured retention and write concurrency. */
@@ -85,10 +104,43 @@ export function trashFiles(
   now: Date = new Date(),
 ): Promise<PromiseSettledResult<boolean>[]> {
   const deadline = new Date(now.getTime() + (config?.fileTrashRetentionDays ?? 30) * 86_400_000);
+  const settledBefore = getSearchSettledBefore(config?.fileConfig?.vectorUploadSettleHours, now);
   const limit = createConcurrencyLimiter(config?.fileTrashWriteConcurrency ?? 4);
   return Promise.allSettled(
-    fileIds.map((fileId) => limit(() => trashFile({ ...scope, fileId }, now, deadline))),
+    fileIds.map((fileId) =>
+      limit(() => trashFile({ ...scope, fileId }, now, deadline, settledBefore)),
+    ),
   );
+}
+
+export interface UnusedFileDeps {
+  /** The ids among these that anything still references. */
+  getUsedFileIds: (fileIds: string[], tenantId?: string | null) => Promise<string[]>;
+  trashFile: TrashDependencies['trashFile'];
+}
+
+/**
+ * Moves to Trash the files among `fileIds` that nothing references any more. Call it once whatever
+ * carried them is gone, so its own references do not count. A failed lookup rejects before any
+ * file moves; a file that does not move stays in the library and is only logged.
+ */
+export async function trashUnusedFiles(
+  fileIds: string[],
+  scope: Scope,
+  deps: UnusedFileDeps,
+  config?: AppConfig,
+): Promise<void> {
+  if (fileIds.length === 0) return;
+  const used = new Set(await deps.getUsedFileIds(fileIds, scope.tenantId));
+  const unused = fileIds.filter((fileId) => !used.has(fileId));
+  const results = await trashFiles(deps.trashFile, scope, unused, config);
+  const kept = unused.filter((_, index) => {
+    const result = results[index];
+    return result.status === 'rejected' || !result.value;
+  });
+  if (kept.length > 0) {
+    logger.warn('[files/trash] Some unused files could not be moved to Trash', { fileIds: kept });
+  }
 }
 
 type Handler = (req: TrashRequest, res: Response) => Promise<void>;
@@ -133,7 +185,23 @@ export function createTrashHandlers(
           (result.status === 'fulfilled' && result.value ? changed : failed).push(ids[index]);
         }
         if (single) return void res.sendStatus(changed.length ? 204 : 404);
-        return void res.json({ changed, failed });
+        const lockedFiles =
+          restore || !deps.getClaimedFiles
+            ? []
+            : await findFileLocks(
+                {
+                  ...scope,
+                  fileIds: failed,
+                  settleHours: req.config?.fileConfig?.vectorUploadSettleHours,
+                },
+                { getClaimedFiles: deps.getClaimedFiles, logger },
+                now,
+              );
+        return void res.json({
+          changed,
+          failed,
+          ...(lockedFiles.length > 0 && { lockedFiles }),
+        });
       } catch {
         logger.error('[files/trash] Could not change file trash state');
         return void res.sendStatus(500);
@@ -206,6 +274,7 @@ export function createTrashHandlers(
           tenantId: req.user.tenantId,
           limit: resolvedLimit,
           includeTotal: true,
+          leaseHours: req.config?.fileTrashPurgeLeaseHours,
           cursorFormat: wantsOpaqueCursor ? 'opaque' : 'legacy',
           ...(resolvedSortOrder !== 'desc' && { sortOrder: resolvedSortOrder }),
           ...(typeof search === 'string' && search.length > 0 && { search }),
@@ -239,7 +308,11 @@ export function createTrashHandlers(
         req.config?.fileTrashPurgeLeaseHours,
       );
       if (!file) return void res.sendStatus(404);
-      return void res.sendStatus((await removeClaimedFile(deps, file, req.config)) ? 204 : 503);
+      const outcome = await removeClaimedFile(deps, file, req.config);
+      if (outcome === 'removed') return void res.sendStatus(204);
+      if (outcome === 'failed') return void res.sendStatus(503);
+      const failure: TrashPurgeFailure = { code: 'FILE_CLEANUP_BLOCKED' };
+      return void res.status(503).json(failure);
     } catch {
       logger.error('[files/trash] Could not purge file');
       return void res.sendStatus(500);
@@ -295,11 +368,11 @@ export function startTrashPurge(
             );
             if (!file) return;
             try {
-              const removed = await tenantStorage.run(
+              const outcome = await tenantStorage.run(
                 { userId: file.user, tenantId: file.tenantId },
                 () => removeClaimedFile(deps, file, options.appConfig, options.loadAppConfig),
               );
-              if (!removed) {
+              if (outcome !== 'removed') {
                 logger.warn('[files/trash] Provider cleanup incomplete; retry on next purge');
               }
             } catch {
