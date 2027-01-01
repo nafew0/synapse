@@ -3,6 +3,7 @@ import { Mic } from 'lucide-react';
 import type { MouseEvent, PointerEvent, RefObject } from 'react';
 import type { Dictation } from '~/hooks/Input/useDictation';
 import useVoiceLevel, { VOICE_BAR_COUNT } from '~/hooks/Input/useVoiceLevel';
+import { useLocalize } from '~/hooks';
 
 /** A press held this long records only while held: releasing stops it. A shorter tap toggles. */
 export const HOLD_TO_TALK_MS = 350;
@@ -149,4 +150,35 @@ export function VoiceIcon({
     );
   }
   return <Mic className="size-5" aria-hidden="true" />;
+}
+
+/**
+ * The words beside the mic: a blinking dot, "Listening…" and the elapsed time while
+ * recording, then bouncing dots and "Transcribing…". Hidden from readers, which hear
+ * the bar's own live status instead of a ticking clock.
+ */
+export function VoiceStatus({ dictation, elapsed }: { dictation: Dictation; elapsed: string }) {
+  const localize = useLocalize();
+  if (dictation.transcribing) {
+    return (
+      <span className="lc-voice-status text-status-success" aria-hidden="true">
+        <span className="lc-voice-dots">
+          {Array.from({ length: TRANSCRIBING_DOT_COUNT }, (_, i) => (
+            <span key={i} />
+          ))}
+        </span>
+        {localize('com_ui_voice_transcribing')}
+      </span>
+    );
+  }
+  if (!dictation.active) {
+    return null;
+  }
+  return (
+    <span className="lc-voice-status text-status-error" aria-hidden="true">
+      <span className="lc-voice-status-dot bg-status-error" />
+      {localize('com_ui_voice_listening')}
+      <span className="tabular-nums">{elapsed}</span>
+    </span>
+  );
 }
