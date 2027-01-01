@@ -103,6 +103,7 @@ async function startTake(page: Page) {
   await expect(button(page, en.com_ui_stop)).toBeVisible();
   await expect(composer(page).locator('.lc-voice-bars[data-live]')).toBeVisible();
   await expect(composer(page).locator('canvas')).toHaveCount(0);
+  await expect(composer(page).getByText(en.com_ui_voice_listening)).toBeVisible();
   expect(await live(page)).toBe(1);
 }
 

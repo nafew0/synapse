@@ -11,10 +11,10 @@ import type { ExtendedFile, FileSetter } from '~/common';
 import type { VoicePress } from './Voice';
 import { SERVERS_KEY, ServersChip, ServersCatalog, useServersEntry } from './Servers';
 import usePaletteEntries from '~/hooks/Input/usePaletteEntries';
+import { VoiceIcon, VoiceStatus, useVoicePress } from './Voice';
 import MCPConfigDialog from '~/components/MCP/MCPConfigDialog';
 import useToolFavorites from '~/hooks/Input/useToolFavorites';
 import useChipWidths from '~/hooks/Input/useChipWidths';
-import { VoiceIcon, useVoicePress } from './Voice';
 import { useBadgeRowContext } from '~/Providers';
 import TokenUsage from '../TokenUsage';
 import { useLocalize } from '~/hooks';
@@ -535,11 +535,7 @@ function Bar({
                 dictating ? 'scale-100 opacity-100' : 'pointer-events-none scale-90 opacity-0',
               )}
             >
-              <span className="text-text-secondary text-xs tabular-nums" aria-hidden="true">
-                {dictation.transcribing
-                  ? localize('com_ui_transcribing')
-                  : formatElapsed(dictation.elapsed)}
-              </span>
+              <VoiceStatus dictation={dictation} elapsed={formatElapsed(dictation.elapsed)} />
             </div>
           </div>
           {approvalSlot}
