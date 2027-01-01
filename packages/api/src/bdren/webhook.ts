@@ -5,8 +5,8 @@ import type { IBdrenEvent, IInstitution } from '@librechat/data-schemas';
 import type { Request, Response } from 'express';
 import type { Model } from 'mongoose';
 import type { AllowanceSubject, BdrenConfig } from './types';
-import type { OrganizationRef } from './provision';
 import type { AllowanceService } from './allowance';
+import type { OrganizationRef } from './provision';
 import {
   readEntry,
   invalidateSubject,

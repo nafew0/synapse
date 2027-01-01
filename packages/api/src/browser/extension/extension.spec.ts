@@ -1,20 +1,20 @@
-import { writeFile } from 'fs/promises';
-import { existsSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import express from 'express';
+import { existsSync } from 'fs';
 import mongoose from 'mongoose';
 import request from 'supertest';
+import { writeFile } from 'fs/promises';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { createMethods, createModels, getTenantId } from '@librechat/data-schemas';
-import type { AllMethods, IUser } from '@librechat/data-schemas';
 import type { NextFunction, RequestHandler, Response } from 'express';
+import type { AllMethods, IUser } from '@librechat/data-schemas';
 import type { ExtensionConfig } from './config';
 import type { ExtensionRequest } from './auth';
+import type { FetchLike } from './model';
+import { createModelHandlers, droppedFields, prepareBody, usageFromStream } from './model';
 import { createExtensionAuth, createExtensionEnabledCheck } from './auth';
 import { createExtensionHandlers } from './handlers';
-import { createModelHandlers, droppedFields, prepareBody, usageFromStream } from './model';
-import type { FetchLike } from './model';
 import { normaliseCode } from './credentials';
 
 const config: ExtensionConfig = {

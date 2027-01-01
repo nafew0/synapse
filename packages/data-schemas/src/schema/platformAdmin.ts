@@ -1,6 +1,6 @@
 import { Schema } from 'mongoose';
-import { PlatformRoles } from '~/common';
 import type { IPlatformAdmin } from '~/types';
+import { PlatformRoles } from '~/common';
 
 const platformAdminSchema: Schema<IPlatformAdmin> = new Schema<IPlatformAdmin>(
   {

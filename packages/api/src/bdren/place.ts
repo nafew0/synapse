@@ -92,7 +92,7 @@ export function createMemberPlacer({ activate }: PlacerDeps): MemberPlacer {
                 membershipStatus: InstitutionMembershipStatuses.SUSPENDED,
               },
             },
-            { new: false, projection: { accountScope: 1 } },
+            { returnDocument: 'before', projection: { accountScope: 1 } },
           )
           .lean<Pick<IUser, 'accountScope'>>()
           .exec(),

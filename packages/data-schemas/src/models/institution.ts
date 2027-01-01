@@ -7,9 +7,7 @@ import institutionSchema from '~/schema/institution';
  * use ambient tenant isolation because platform routes must resolve a tenant
  * before they can enter tenant-scoped context.
  */
-export function createInstitutionModel(
-  mongoose: typeof import('mongoose'),
-): Model<IInstitution> {
+export function createInstitutionModel(mongoose: typeof import('mongoose')): Model<IInstitution> {
   return (
     mongoose.models.Institution || mongoose.model<IInstitution>('Institution', institutionSchema)
   );

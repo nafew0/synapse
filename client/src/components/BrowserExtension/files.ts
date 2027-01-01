@@ -1,5 +1,5 @@
-import type { ExtendedFile } from '~/common';
 import type { TaskFile } from './useBrowserTask';
+import type { ExtendedFile } from '~/common';
 
 /** The extension's own limits, so a file is refused here rather than after the hand-over. */
 export const MAX_TASK_FILES = 16;

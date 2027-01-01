@@ -130,7 +130,7 @@ export function createPriceStore(models: PriceStoreModels): PriceStore {
         $inc: { version: 1 },
         $setOnInsert: { override: null },
       },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     ).lean<IModelPrice>();
     const version = bumped?.version ?? 1;
     const versionDoc = await recordVersion(
@@ -234,7 +234,7 @@ export function createPriceStore(models: PriceStoreModels): PriceStore {
         $inc: { version: 1 },
         $setOnInsert: { kind: 'chat', aliases: [], status: 'ok', usedFor: [] },
       },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     ).lean<IModelPrice>();
     const version = updated?.version ?? 1;
     await recordVersion(
@@ -267,7 +267,7 @@ export function createPriceStore(models: PriceStoreModels): PriceStore {
       restored
         ? { $set: { override: null, lastChangedAt: at }, $inc: { version: 1 } }
         : { $set: { override: null } },
-      { new: true },
+      { returnDocument: 'after' },
     ).lean<IModelPrice>();
     const version = updated?.version ?? existing.version;
     if (restored) {

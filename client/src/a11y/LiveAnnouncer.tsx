@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import type { AnnounceOptions } from '~/common';
-import AnnouncerContext from '~/Providers/AnnouncerContext';
 import { CLEANUP_REGEX, INVALID_CITATION_REGEX } from '~/utils/citations';
+import AnnouncerContext from '~/Providers/AnnouncerContext';
 import { useLocalize } from '~/hooks';
 import Announcer from './Announcer';
 

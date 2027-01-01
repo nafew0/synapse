@@ -60,7 +60,7 @@ const PreparationStatus = ({
 }) => {
   const label = usePreparationLabel(file, fallback);
   return (
-    <div className="truncate text-text-secondary" title={label}>
+    <div className="text-text-secondary truncate" title={label}>
       {label}
     </div>
   );

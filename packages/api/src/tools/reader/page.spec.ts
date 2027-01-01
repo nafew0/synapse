@@ -1,8 +1,8 @@
 import { createServer } from 'http';
 import type { Server, IncomingMessage, ServerResponse } from 'http';
 import type { AddressInfo } from 'net';
-import type { WebReaderConfig } from './reader';
 import type { FirecrawlConfig } from '~/tools/firecrawl/client';
+import type { WebReaderConfig } from './reader';
 import type { WebReaderStore } from './store';
 import { readWebPage, normalizeUrl } from './page';
 import { createMemoryStore } from './store';

@@ -1,7 +1,7 @@
 import { Types } from 'mongoose';
 import { SystemRoles } from 'librechat-data-provider';
-import type { mongo } from 'mongoose';
 import type { IInstitution, IUser } from '@librechat/data-schemas';
+import type { mongo } from 'mongoose';
 import type { HumanUserInput, ZitadelClient, ZitadelUser } from './zitadel';
 import { normalizeOpenIdIssuer } from '~/auth/openid';
 

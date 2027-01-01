@@ -2,9 +2,9 @@ import { Constants, toErrorReference } from 'librechat-data-provider';
 import type { TIssueReportRequest } from 'librechat-data-provider';
 import type { TErrorSummary } from '~/errors/public';
 import type { TDiagnosis } from './diagnosis';
+import { diagnose, mergeSummaries } from './diagnosis';
 import { checkEmailConfig } from '~/utils/email';
 import { resolveBuildInfo } from '~/app/build';
-import { diagnose, mergeSummaries } from './diagnosis';
 
 export const ISSUE_REPORT_TEMPLATE = 'issueReport.handlebars';
 

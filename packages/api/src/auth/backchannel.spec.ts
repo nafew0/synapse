@@ -3,8 +3,8 @@ import express from 'express';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { generateKeyPairSync } from 'crypto';
-import type { AddressInfo } from 'net';
 import type { OpenIdEndedSession } from '@librechat/data-schemas';
+import type { AddressInfo } from 'net';
 import type { BackchannelLogoutDeps, LogoutTokenVerification } from './backchannel';
 import {
   verifyLogoutToken,

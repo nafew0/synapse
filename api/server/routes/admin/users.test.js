@@ -171,9 +171,7 @@ describe('admin users route', () => {
   });
 
   it('surfaces seat-limit conflicts on reactivation', async () => {
-    mockReactivateInstitutionMember.mockRejectedValue(
-      new mockHttpError(409, 'Seat limit reached'),
-    );
+    mockReactivateInstitutionMember.mockRejectedValue(new mockHttpError(409, 'Seat limit reached'));
 
     const res = await invokeRoute({
       path: '/:id/reactivate',

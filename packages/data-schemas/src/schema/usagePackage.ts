@@ -1,6 +1,6 @@
 import { Schema } from 'mongoose';
-import { USAGE_PACKAGE_SCOPES } from '~/types/usagePackage';
 import type { IUsagePackage } from '~/types';
+import { USAGE_PACKAGE_SCOPES } from '~/types/usagePackage';
 
 const usagePackageSchema: Schema<IUsagePackage> = new Schema<IUsagePackage>(
   {

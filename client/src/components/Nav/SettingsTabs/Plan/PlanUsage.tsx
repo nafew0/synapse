@@ -1,7 +1,7 @@
 import { Button, Progress, Skeleton } from '@librechat/client';
 import type { TPlanUsageResponse, TQuotaMeterState } from 'librechat-data-provider';
-import { useGetPlanUsage } from '~/data-provider';
 import { useAuthContext, useLocalize } from '~/hooks';
+import { useGetPlanUsage } from '~/data-provider';
 import { cn } from '~/utils';
 
 type Plan = NonNullable<TPlanUsageResponse['plan']>;
@@ -61,8 +61,8 @@ function PlanHeader({ plan, linked }: { plan: Plan; linked: boolean }) {
   return (
     <div className="flex items-start justify-between gap-4">
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="truncate text-base font-semibold text-text-primary">{plan.name}</span>
-        <span className="text-xs text-text-secondary">
+        <span className="text-text-primary truncate text-base font-semibold">{plan.name}</span>
+        <span className="text-text-secondary text-xs">
           <SourceLine plan={plan} />
           {plan.endsAt && plan.source === 'personal' && (
             <> · {localize('com_ui_plan_ends', { 0: formatDate(plan.endsAt) })}</>
@@ -74,7 +74,7 @@ function PlanHeader({ plan, linked }: { plan: Plan; linked: boolean }) {
           href={plan.upgradeUrl ?? undefined}
           target="_blank"
           rel="noopener noreferrer"
-          className="shrink-0 text-sm font-medium text-text-primary underline underline-offset-2 hover:text-text-secondary"
+          className="text-text-primary hover:text-text-secondary shrink-0 text-sm font-medium underline underline-offset-2"
         >
           {localize(changeKey)}
         </a>
@@ -91,7 +91,7 @@ function PeriodRow({ state, unlimited }: { state: TQuotaMeterState; unlimited: b
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-start justify-between gap-4">
-        <span className="pt-px text-sm text-text-secondary">{label}</span>
+        <span className="text-text-secondary pt-px text-sm">{label}</span>
         <span className="flex flex-col items-end text-right">
           <span
             className={cn(
@@ -101,7 +101,7 @@ function PeriodRow({ state, unlimited }: { state: TQuotaMeterState; unlimited: b
           >
             {localize('com_ui_plan_used', { 0: formatTaka(state.usedBdt) })}
           </span>
-          <span className="text-xs text-text-secondary">
+          <span className="text-text-secondary text-xs">
             {noCeiling
               ? localize('com_ui_usage_unlimited')
               : localize('com_ui_plan_left', {
@@ -117,7 +117,7 @@ function PeriodRow({ state, unlimited }: { state: TQuotaMeterState; unlimited: b
           aria-label={localize('com_ui_usage_used_percent', { 0: label, 1: percent })}
         />
       )}
-      <span className="text-xs font-light text-text-secondary">
+      <span className="text-text-secondary text-xs font-light">
         {localize('com_ui_usage_resets', { 0: formatDate(state.resetsAt, true) })}
       </span>
     </div>
@@ -143,7 +143,7 @@ function LoadError({ onRetry }: { onRetry: () => void }) {
   const localize = useLocalize();
   return (
     <div className="flex items-center justify-between gap-4" role="alert">
-      <span className="text-sm text-text-destructive">{localize('com_ui_plan_error')}</span>
+      <span className="text-text-destructive text-sm">{localize('com_ui_plan_error')}</span>
       <Button variant="outline" size="sm" onClick={onRetry}>
         {localize('com_ui_retry')}
       </Button>
@@ -170,10 +170,10 @@ export default function PlanUsage() {
       {plan ? (
         <PlanHeader plan={plan} linked={linked} />
       ) : (
-        <span className="text-sm text-text-secondary">{localize('com_ui_plan_none')}</span>
+        <span className="text-text-secondary text-sm">{localize('com_ui_plan_none')}</span>
       )}
       {plan?.stale && (
-        <span className="text-xs text-status-warning" role="note">
+        <span className="text-status-warning text-xs" role="note">
           {localize('com_ui_plan_stale')}
         </span>
       )}
@@ -181,7 +181,7 @@ export default function PlanUsage() {
         <PeriodRow key={state.window} state={state} unlimited={plan?.unlimited === true} />
       ))}
       {!linked && (
-        <span className="text-xs text-text-secondary" role="note">
+        <span className="text-text-secondary text-xs" role="note">
           {localize('com_ui_plan_not_linked')}
         </span>
       )}

@@ -1,9 +1,9 @@
 import mongoose, { Types } from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
-import { PlatformRoles } from '~/common';
 import type { IPlatformAdmin } from '~/types';
-import platformAdminSchema from '~/schema/platformAdmin';
 import { createPlatformAdminMethods } from './platformAdmin';
+import platformAdminSchema from '~/schema/platformAdmin';
+import { PlatformRoles } from '~/common';
 
 let mongoServer: MongoMemoryServer;
 let PlatformAdmin: mongoose.Model<IPlatformAdmin>;
@@ -46,7 +46,9 @@ describe('platformAdmin methods', () => {
       }),
     );
     expect(admin.userId?.toString()).toBe(userId.toString());
-    await expect(PlatformAdmin.countDocuments({ email: 'superadmin@example.com' })).resolves.toBe(1);
+    await expect(PlatformAdmin.countDocuments({ email: 'superadmin@example.com' })).resolves.toBe(
+      1,
+    );
   });
 
   it('updates the existing registry entry instead of creating a duplicate', async () => {
@@ -64,6 +66,8 @@ describe('platformAdmin methods', () => {
     });
 
     expect(updated.userId?.toString()).toBe(secondUserId.toString());
-    await expect(PlatformAdmin.countDocuments({ email: 'superadmin@example.com' })).resolves.toBe(1);
+    await expect(PlatformAdmin.countDocuments({ email: 'superadmin@example.com' })).resolves.toBe(
+      1,
+    );
   });
 });

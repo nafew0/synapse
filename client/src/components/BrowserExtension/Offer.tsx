@@ -99,16 +99,16 @@ export default function Offer() {
   return (
     <section
       aria-labelledby="browser-extension-offer-title"
-      className="fixed bottom-4 right-4 z-50 w-[calc(100%-2rem)] max-w-sm space-y-3 rounded-xl border border-border-medium bg-surface-primary p-4 shadow-lg"
+      className="border-border-medium bg-surface-primary fixed right-4 bottom-4 z-50 w-[calc(100%-2rem)] max-w-sm space-y-3 rounded-xl border p-4 shadow-lg"
     >
-      <h2 id="browser-extension-offer-title" className="text-base font-semibold text-text-primary">
+      <h2 id="browser-extension-offer-title" className="text-text-primary text-base font-semibold">
         {localize(
           mode === 'switch'
             ? 'com_ui_browser_ext_offer_switch_title'
             : 'com_ui_browser_ext_offer_connect_title',
         )}
       </h2>
-      <p className="text-sm text-text-secondary">
+      <p className="text-text-secondary text-sm">
         {mode === 'switch'
           ? localize('com_ui_browser_ext_offer_switch_body', {
               0: account?.name ?? '',

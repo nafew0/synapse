@@ -167,8 +167,17 @@ export function shouldEscalateToOcr({
 }
 
 /** Whether this upload also gets a copy in the sandbox, which is what makes it editable. */
-export function hasSandboxCopy(category: FileCategory, availability: PreparationAvailability): boolean {
+export function hasSandboxCopy(
+  category: FileCategory,
+  availability: PreparationAvailability,
+): boolean {
   return availability.sandbox && category !== FileCategory.image;
+}
+
+function fullTextLabel(category: FileCategory, editable: boolean): PreparationLabel {
+  if (editable) return PreparationLabel.sandbox;
+  if (category === FileCategory.audio) return PreparationLabel.transcribed;
+  return PreparationLabel.read_in_full;
 }
 
 /**
@@ -236,11 +245,7 @@ export function planDelivery({
       delivery: DeliveryMethod.full_text,
       toolResource: EToolResources.context,
       budgetTokens: textTokens,
-      label: editable
-        ? PreparationLabel.sandbox
-        : category === FileCategory.audio
-          ? PreparationLabel.transcribed
-          : PreparationLabel.read_in_full,
+      label: fullTextLabel(category, editable),
     };
   }
 

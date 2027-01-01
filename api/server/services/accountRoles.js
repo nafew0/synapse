@@ -57,9 +57,7 @@ function resolveMemberRole({ role, tenantId, accountScope } = {}) {
  * keeps registration and older middleware compatible during the migration.
  */
 function toStoredUserRole(role) {
-  return role === CanonicalRoles.INSTITUTION_ADMIN
-    ? INSTITUTION_ADMIN_ROLE
-    : SystemRoles.USER;
+  return role === CanonicalRoles.INSTITUTION_ADMIN ? INSTITUTION_ADMIN_ROLE : SystemRoles.USER;
 }
 
 function isPlatformRole(role) {
@@ -68,20 +66,6 @@ function isPlatformRole(role) {
 
 function isInstitutionRole(role) {
   return role === CanonicalRoles.INSTITUTION_ADMIN || role === INSTITUTION_ADMIN_ROLE;
-}
-
-function assertTenantScope({ effectiveRole, actorTenantId, targetTenantId }) {
-  if (effectiveRole === CanonicalRoles.PLATFORM_SUPERADMIN) return;
-  if (effectiveRole !== CanonicalRoles.INSTITUTION_ADMIN) {
-    const error = new Error('Institution administrator privileges required');
-    error.statusCode = 403;
-    throw error;
-  }
-  if (!actorTenantId || actorTenantId !== targetTenantId) {
-    const error = new Error('Institution administrator access is limited to the current institution');
-    error.statusCode = 403;
-    throw error;
-  }
 }
 
 module.exports = {

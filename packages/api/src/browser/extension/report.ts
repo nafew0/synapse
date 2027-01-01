@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { Types } from 'mongoose';
 import { logger } from '@librechat/data-schemas';
-import type { Response } from 'express';
 import type { BrowserExtensionMethods } from '@librechat/data-schemas';
+import type { Response } from 'express';
 import type { ExtensionRequest } from './auth';
 
 /**

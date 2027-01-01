@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
-import type { ZitadelUser } from './zitadel';
 import type { ZitadelUserReader } from './migrate';
+import type { ZitadelUser } from './zitadel';
 import { MEMBER_EXPORT_FORMAT, exportMembersForBdren } from './export';
 
 const ISSUER = 'https://auth.bdren.test';

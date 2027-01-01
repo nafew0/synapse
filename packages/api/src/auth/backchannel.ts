@@ -1,8 +1,8 @@
 import jwt from 'jsonwebtoken';
 import jwksRsa from 'jwks-rsa';
 import { logger, runAsSystem } from '@librechat/data-schemas';
-import type { Algorithm, JwtHeader, JwtPayload } from 'jsonwebtoken';
 import type { OpenIdEndedSession, UserMethods } from '@librechat/data-schemas';
+import type { Algorithm, JwtHeader, JwtPayload } from 'jsonwebtoken';
 import type { Request, Response, RequestHandler } from 'express';
 import { findOpenIDUser, normalizeOpenIdIssuer } from './openid';
 

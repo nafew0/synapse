@@ -1,6 +1,6 @@
 import { randomBytes, randomInt } from 'crypto';
-import type { Types } from 'mongoose';
 import type { BrowserExtensionMethods, IBrowserExtensionCredential } from '@librechat/data-schemas';
+import type { Types } from 'mongoose';
 
 export const CODE_TTL_MS: number = 10 * 60 * 1000;
 export const TOKEN_TTL_MS: number = 30 * 24 * 60 * 60 * 1000;

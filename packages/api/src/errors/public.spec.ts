@@ -3,7 +3,6 @@ import { AxiosError } from 'axios';
 import { logger, tenantStorage, setErrorLogHook } from '@librechat/data-schemas';
 import { ErrorTypes, ViolationTypes, PublicErrorCodes } from 'librechat-data-provider';
 import type { TErrorSummary } from './public';
-import { logAxiosError } from '~/utils/axios';
 import {
   toChatError,
   toPublicError,
@@ -12,6 +11,7 @@ import {
   toChatErrorText,
   toPublicErrorBody,
 } from './public';
+import { logAxiosError } from '~/utils/axios';
 
 const PROVIDER_MESSAGE = '429 Rate limit reached for gpt-x in organization org-abc';
 const SECRETS = ['gpt-x', 'org-abc', 'rag_api', 'http://', '8000'];

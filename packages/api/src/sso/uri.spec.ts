@@ -1,5 +1,5 @@
-import { withDatabase } from './uri';
 import { isProductionDbName } from './migrate';
+import { withDatabase } from './uri';
 
 describe('withDatabase', () => {
   it('replaces the database of a single-host string and keeps the options', () => {

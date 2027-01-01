@@ -1,10 +1,10 @@
 import { Schema } from 'mongoose';
+import type { IInstitutionInvite } from '~/types';
 import {
   InstitutionInviteAccountScopes,
   InstitutionInviteSources,
   InstitutionInviteStatuses,
 } from '~/common';
-import type { IInstitutionInvite } from '~/types';
 
 const institutionInviteSchema: Schema<IInstitutionInvite> = new Schema<IInstitutionInvite>(
   {

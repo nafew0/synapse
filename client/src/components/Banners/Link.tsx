@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
+import type { ReactNode } from 'react';
 
 interface BannerLinkProps {
   url: string;

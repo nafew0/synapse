@@ -1,7 +1,7 @@
 import { truncateToolResultContent } from '@librechat/agents';
 import { citationCode, snippetOf, READER_FIRST_TURN } from '../citations';
-import { citePages } from './citations';
 import { PAGE_SEPARATOR } from './batch';
+import { citePages } from './citations';
 
 const page = (title: string | null, url: string, body: string): string =>
   [title ? `# ${title}` : null, `URL: ${url}`, '', body].filter((line) => line !== null).join('\n');

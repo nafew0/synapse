@@ -1,6 +1,5 @@
-import { buildQuotaModelRows } from './quota';
-
 import type { QuotaModelBucket } from './quota';
+import { buildQuotaModelRows } from './quota';
 
 function bucket(scopeKey: string, overrides: Partial<QuotaModelBucket> = {}): QuotaModelBucket {
   return {

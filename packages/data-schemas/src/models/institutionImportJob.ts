@@ -1,6 +1,6 @@
 import { Model } from 'mongoose';
-import institutionImportJobSchema from '~/schema/institutionImportJob';
 import type { IInstitutionImportJob } from '~/types';
+import institutionImportJobSchema from '~/schema/institutionImportJob';
 
 export function createInstitutionImportJobModel(
   mongoose: typeof import('mongoose'),

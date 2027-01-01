@@ -8,7 +8,12 @@ const db = require('~/models');
 const { applyAgentSync, previewAgentSync } = require('@librechat/api');
 const { invalidateConfigCaches } = require('~/server/services/Config');
 const { grantPermission, hasPublicPermission } = require('~/server/services/PermissionService');
-const { AccessRoleIds, PrincipalType, ResourceType, PermissionBits } = require('librechat-data-provider');
+const {
+  AccessRoleIds,
+  PrincipalType,
+  ResourceType,
+  PermissionBits,
+} = require('librechat-data-provider');
 
 const router = express.Router();
 router.use(requireJwtAuth, requirePlatformSuperadmin);
@@ -52,14 +57,16 @@ function toCatalogAgent(agent, published = false) {
 }
 
 async function toCatalogAgents(agents) {
-  return Promise.all(agents.map(async (agent) => ({
-    ...toCatalogAgent(agent),
-    published: await hasPublicPermission({
-      resourceType: ResourceType.AGENT,
-      resourceId: agent._id,
-      requiredPermissions: PermissionBits.VIEW,
-    }),
-  })));
+  return Promise.all(
+    agents.map(async (agent) => ({
+      ...toCatalogAgent(agent),
+      published: await hasPublicPermission({
+        resourceType: ResourceType.AGENT,
+        resourceId: agent._id,
+        requiredPermissions: PermissionBits.VIEW,
+      }),
+    })),
+  );
 }
 
 function toAgentWrite(agent) {
@@ -97,7 +104,11 @@ function loadOfficeManifest() {
   // for specialists while retaining the master's handoff edges.
   return {
     master: { ...manifest.master, published: true, directSelection: true },
-    specialists: manifest.specialists.map((agent) => ({ ...agent, published: true, directSelection: true })),
+    specialists: manifest.specialists.map((agent) => ({
+      ...agent,
+      published: true,
+      directSelection: true,
+    })),
   };
 }
 
@@ -116,7 +127,9 @@ router.get('/office-manifest', (_req, res, next) => {
 
 router.post('/preview', async (req, res) => {
   const existing = await db.getAgents({});
-  return res.json(previewAgentSync(manifestFromBody(req.body || {}), await toCatalogAgents(existing)));
+  return res.json(
+    previewAgentSync(manifestFromBody(req.body || {}), await toCatalogAgents(existing)),
+  );
 });
 
 router.patch('/:id', async (req, res, next) => {
@@ -124,17 +137,45 @@ router.patch('/:id', async (req, res, next) => {
     const current = await db.getAgent({ id: req.params.id });
     if (!current) return res.status(404).json({ error: 'Agent not found' });
     const allowed = [
-      'name', 'description', 'instructions', 'provider', 'model', 'model_parameters', 'tools',
-      'capabilities', 'icon', 'displayOrder', 'conversation_starters', 'tool_kwargs', 'actions',
-      'artifacts', 'access_level', 'recursion_limit', 'hide_sequential_outputs', 'end_after_tools',
-      'stateful_code_sessions', 'tool_resources', 'tool_options', 'memory_scope', 'category',
-      'support_contact', 'orchestrationOnly', 'directSelection', 'subagents', 'skills_enabled', 'skills',
+      'name',
+      'description',
+      'instructions',
+      'provider',
+      'model',
+      'model_parameters',
+      'tools',
+      'capabilities',
+      'icon',
+      'displayOrder',
+      'conversation_starters',
+      'tool_kwargs',
+      'actions',
+      'artifacts',
+      'access_level',
+      'recursion_limit',
+      'hide_sequential_outputs',
+      'end_after_tools',
+      'stateful_code_sessions',
+      'tool_resources',
+      'tool_options',
+      'memory_scope',
+      'category',
+      'support_contact',
+      'orchestrationOnly',
+      'directSelection',
+      'subagents',
+      'skills_enabled',
+      'skills',
     ];
-    const patch = Object.fromEntries(Object.entries(req.body || {}).filter(([key]) => allowed.includes(key)));
+    const patch = Object.fromEntries(
+      Object.entries(req.body || {}).filter(([key]) => allowed.includes(key)),
+    );
     if (Object.hasOwn(patch, 'id') || Object.hasOwn(patch, '_id')) {
       return res.status(400).json({ error: 'Stable agent id cannot be changed' });
     }
-    const updated = await db.updateAgent({ id: req.params.id }, patch, { updatingUserId: req.user._id });
+    const updated = await db.updateAgent({ id: req.params.id }, patch, {
+      updatingUserId: req.user._id,
+    });
     if (Object.hasOwn(req.body || {}, 'published')) {
       await setPublished(updated || current, req.body.published === true, req.user._id);
     }
@@ -153,19 +194,33 @@ router.post('/apply', async (req, res, next) => {
   try {
     const result = await applyAgentSync(manifestFromBody(req.body || {}), {
       list: async () => toCatalogAgents(await db.getAgents({})),
-      create: async (agent) => toCatalogAgent(await db.createAgent({ ...toAgentWrite(agent), author: req.user._id })),
-      update: async (id, patch) => toCatalogAgent(await db.updateAgent({ id }, toAgentWrite(patch), { updatingUserId: req.user._id })),
-      setEdges: async (id, edges) => { await db.updateAgent({ id }, { edges }, { updatingUserId: req.user._id }); },
+      create: async (agent) =>
+        toCatalogAgent(await db.createAgent({ ...toAgentWrite(agent), author: req.user._id })),
+      update: async (id, patch) =>
+        toCatalogAgent(
+          await db.updateAgent({ id }, toAgentWrite(patch), { updatingUserId: req.user._id }),
+        ),
+      setEdges: async (id, edges) => {
+        await db.updateAgent({ id }, { edges }, { updatingUserId: req.user._id });
+      },
       invalidate: async () => invalidateConfigCaches(),
-      audit: async ({ operation, id, changedFields }) => db.recordAuditEntry({
-        category: 'platform',
-        action: 'platform.agent_catalog_synced',
-        actor: { type: 'user', id: req.user?._id?.toString(), name: req.user?.name || req.user?.email || 'platform-superadmin' },
-        target: { type: 'agent', id },
-        metadata: { operation, changedFields: changedFields || [] },
-        outcome: 'success',
-        severity: 'info',
-      }, { failClosed: true }),
+      audit: async ({ operation, id, changedFields }) =>
+        db.recordAuditEntry(
+          {
+            category: 'platform',
+            action: 'platform.agent_catalog_synced',
+            actor: {
+              type: 'user',
+              id: req.user?._id?.toString(),
+              name: req.user?.name || req.user?.email || 'platform-superadmin',
+            },
+            target: { type: 'agent', id },
+            metadata: { operation, changedFields: changedFields || [] },
+            outcome: 'success',
+            severity: 'info',
+          },
+          { failClosed: true },
+        ),
     });
     if (!result.valid) return res.status(400).json(result);
     const refreshed = await toCatalogAgents(await db.getAgents({}));

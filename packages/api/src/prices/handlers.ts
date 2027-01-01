@@ -398,7 +398,7 @@ export function createPriceHandlers(deps: PriceHandlerDeps): PriceHandlers {
       const updated = await ModelPriceChange.findOneAndUpdate(
         { _id: id, seenAt: null },
         { $set: { seenAt: new Date(), seenBy: actorOf(req).id ?? actorOf(req).name } },
-        { new: true },
+        { returnDocument: 'after' },
       ).lean<IModelPriceChange>();
       if (!updated) {
         const exists = await ModelPriceChange.exists({ _id: id });

@@ -1,7 +1,7 @@
 import { logger } from '@librechat/data-schemas';
+import type { BrowserExtensionMethods } from '@librechat/data-schemas';
 import type { Response } from 'express';
 import type { Types } from 'mongoose';
-import type { BrowserExtensionMethods } from '@librechat/data-schemas';
 import type { ExtensionConfig } from './config';
 import type { ExtensionRequest } from './auth';
 
@@ -76,7 +76,13 @@ export function prepareBody(body: ChatBody, config: ExtensionConfig): ChatBody {
 /** The fields the endpoint refused to pass on, for the log. */
 export function droppedFields(body: ChatBody): string[] {
   // The endpoint sets these itself, so they are replaced rather than refused.
-  const SERVER_SET = new Set(['model', 'max_tokens', 'max_completion_tokens', 'stream_options', 'usage']);
+  const SERVER_SET = new Set([
+    'model',
+    'max_tokens',
+    'max_completion_tokens',
+    'stream_options',
+    'usage',
+  ]);
   return Object.keys(body).filter((key) => !ALLOWED_FIELDS.has(key) && !SERVER_SET.has(key));
 }
 
@@ -89,21 +95,19 @@ export function estimateInputTokens(body: ChatBody): number {
 
 /** What a request is made of, by role and kind, so the cost of a step can be seen rather than guessed. */
 function logShape(body: ChatBody): void {
-  const messages = Array.isArray(body.messages) ? (body.messages as Array<Record<string, unknown>>) : [];
+  const messages = Array.isArray(body.messages)
+    ? (body.messages as Array<Record<string, unknown>>)
+    : [];
   const parts: string[] = [];
   let images = 0;
   for (const message of messages) {
     const content = message.content;
-    const text =
-      typeof content === 'string'
-        ? content.length
-        : Array.isArray(content)
-          ? content.reduce((sum: number, piece) => {
-              const p = piece as { type?: string; text?: string };
-              if (p.type === 'image_url' || p.type === 'image') images++;
-              return sum + (p.text?.length ?? 0);
-            }, 0)
-          : 0;
+    let text = typeof content === 'string' ? content.length : 0;
+    for (const piece of Array.isArray(content) ? content : []) {
+      const p = piece as { type?: string; text?: string };
+      if (p.type === 'image_url' || p.type === 'image') images++;
+      text += p.text?.length ?? 0;
+    }
     parts.push(`${String(message.role)}:${Math.round(text / 4)}`);
   }
   const toolList = Array.isArray(body.tools) ? (body.tools as unknown[]) : [];
@@ -199,7 +203,8 @@ export function createModelHandlers(deps: {
     }
     const body = prepareBody((req.body ?? {}) as ChatBody, config);
     const refused = droppedFields((req.body ?? {}) as ChatBody);
-    if (refused.length) logger.warn(`[browserExtension] fields not passed on: ${refused.join(', ')}`);
+    if (refused.length)
+      logger.warn(`[browserExtension] fields not passed on: ${refused.join(', ')}`);
     const estimate = estimateInputTokens(body);
     // Where the size of a step goes, for tuning. Off unless asked for: it counts nothing but shapes and lengths.
     if (process.env.BROWSER_EXTENSION_MEASURE === '1') logShape(body);
@@ -236,10 +241,15 @@ export function createModelHandlers(deps: {
     }
     if (!upstream.ok || !upstream.body) {
       const detail = await upstream.text().catch(() => '');
-      logger.warn(`[browserExtension] provider answered ${upstream.status}: ${detail.slice(0, 500)}`);
+      logger.warn(
+        `[browserExtension] provider answered ${upstream.status}: ${detail.slice(0, 500)}`,
+      );
       // The provider's own words can describe Synapse's account, so the user gets ours instead.
       res.status(upstream.status >= 500 ? 502 : 503).json({
-        error: { code: 'model_unavailable', message: 'The model service refused this request. Try again later.' },
+        error: {
+          code: 'model_unavailable',
+          message: 'The model service refused this request. Try again later.',
+        },
       });
       return;
     }

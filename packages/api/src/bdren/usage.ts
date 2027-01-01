@@ -382,7 +382,7 @@ async function acquireLease(now: Date): Promise<{ lastDay?: string } | null> {
   const job = await UsageJob.findOneAndUpdate(
     { name: JOB_NAME, $or: [{ lockedUntil: { $exists: false } }, { lockedUntil: { $lt: now } }] },
     { $set: { lockedUntil: new Date(now.getTime() + LEASE_MS) } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean<{ lastDay?: string }>();
   return job ? { lastDay: job.lastDay } : null;
 }

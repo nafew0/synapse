@@ -4,15 +4,15 @@ import { randomUUID } from 'crypto';
 import { unlink, writeFile } from 'fs/promises';
 import { logger } from '@librechat/data-schemas';
 import { inferMimeType } from 'librechat-data-provider';
-import type { Response } from 'express';
 import type { BrowserExtensionMethods, IInstitution, IMongoFile } from '@librechat/data-schemas';
-import type { ExtensionConfig } from './config';
+import type { Response } from 'express';
 import type { CredentialStore } from './credentials';
+import type { ExtensionConfig } from './config';
 import type { ExtensionRequest } from './auth';
 import { exchangeCode, issueCode } from './credentials';
-import { parseText } from '~/files/text';
-import { DeliveryMethod } from '~/files/prepare';
 import { parseDocument } from '~/files/documents/crud';
+import { DeliveryMethod } from '~/files/prepare';
+import { parseText } from '~/files/text';
 
 /** Documents the extension may send to be read: the formats tax and VAT papers arrive in. */
 const DOCUMENT_TYPES = /\.(pdf|docx?|xlsx?|odt|ods|rtf|csv|pptx?)$/i;

@@ -1,7 +1,7 @@
-import { render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { RecoilRoot } from 'recoil';
 import { ToastProvider } from '@librechat/client';
+import userEvent from '@testing-library/user-event';
+import { render, screen, waitFor } from '@testing-library/react';
 import type { ExtendedFile } from '~/common';
 import BrowserTaskButton from '../BrowserTaskButton';
 

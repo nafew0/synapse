@@ -10,17 +10,17 @@ import type { WebpageReaderSettings } from './settings';
 import type { WebReaderConfig } from './reader';
 import type { WebReaderStore } from './store';
 import type { ImageSaver } from './images';
-import { getWebpageReaderSettings, hasFirecrawlFallback } from './settings';
 import { WEBPAGE_READER_TOOL_NAME, webpageReaderDefinitionFor } from './definitions';
+import { getWebpageReaderSettings, hasFirecrawlFallback } from './settings';
 import { SAVED_FILES_ARTIFACT_KEY } from '~/files/authoring/definitions';
-import { downloadImages, MAX_IMAGES_PER_TURN } from './images';
 import { refusalFor, reporterFor } from '~/tools/firecrawl/ledger';
+import { downloadImages, MAX_IMAGES_PER_TURN } from './images';
 import { getFirecrawlConfig } from '~/tools/firecrawl/client';
 import { reserveCall } from '~/tools/firecrawl/budget';
-import { getWebReaderConfig } from './reader';
-import { getWebReaderStore } from './store';
 import { readWebPages, PAGE_SEPARATOR } from './batch';
 import { READER_FIRST_TURN } from '../citations';
+import { getWebReaderConfig } from './reader';
+import { getWebReaderStore } from './store';
 import { citePages } from './citations';
 
 interface ToolRunConfig {

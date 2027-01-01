@@ -1,5 +1,4 @@
 import type { Model, Types } from 'mongoose';
-import { USAGE_ACCOUNT_NAMES } from '~/types/usagePackage';
 import type {
   IInstitution,
   IUsageAccount,
@@ -9,6 +8,7 @@ import type {
   UsagePricingFields,
   InstitutionUsagePackage,
 } from '~/types';
+import { USAGE_ACCOUNT_NAMES } from '~/types/usagePackage';
 
 type ActorId = Types.ObjectId | string | null | undefined;
 
@@ -70,13 +70,13 @@ export function createUsagePackageMethods(
       return Institution.findOneAndUpdate(
         { tenantId },
         { $set: { usagePackage } },
-        { new: true },
+        { returnDocument: 'after' },
       ).lean<IInstitution>();
     }
     return UsageAccount.findOneAndUpdate(
       { tenantId },
       { $set: { usagePackage }, $setOnInsert: { name: USAGE_ACCOUNT_NAMES[tenantId] } },
-      { new: true, upsert: true, setDefaultsOnInsert: true },
+      { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true },
     ).lean<IUsageAccount>();
   }
 
@@ -113,7 +113,7 @@ export function createUsagePackageMethods(
       .UsagePackage.findOneAndUpdate(
         { key },
         { $set: { ...updates, updatedBy: actorId ?? null } },
-        { new: true, runValidators: true },
+        { returnDocument: 'after', runValidators: true },
       )
       .lean<IUsagePackage>();
   }
@@ -130,7 +130,7 @@ export function createUsagePackageMethods(
       .UsagePricing.findOneAndUpdate(
         { key: PRICING_KEY },
         { $set: { ...fields, updatedBy: actorId ?? null }, $setOnInsert: { key: PRICING_KEY } },
-        { new: true, upsert: true, runValidators: true },
+        { returnDocument: 'after', upsert: true, runValidators: true },
       )
       .lean<IUsagePricing>();
     return saved as IUsagePricing;

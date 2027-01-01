@@ -253,7 +253,7 @@ async function acquireLease(now: Date): Promise<{ watermark?: Types.ObjectId } |
   const job = await UsageJob.findOneAndUpdate(
     { name: JOB_NAME, $or: [{ lockedUntil: { $exists: false } }, { lockedUntil: { $lt: now } }] },
     { $set: { lockedUntil: new Date(now.getTime() + LEASE_MS) } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean<{ watermark?: Types.ObjectId }>();
   return job ? { watermark: job.watermark } : null;
 }

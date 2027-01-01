@@ -1,7 +1,6 @@
 import * as XLSX from 'xlsx';
-import { buildMemberWorkbook } from './members';
-
 import type { ExportableMember } from './members';
+import { buildMemberWorkbook } from './members';
 
 const DHAKA = 'Asia/Dhaka';
 

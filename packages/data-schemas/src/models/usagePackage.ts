@@ -1,8 +1,8 @@
 import { Model } from 'mongoose';
+import type { IUsageAccount, IUsagePackage, IUsagePricing } from '~/types';
 import usagePackageSchema from '~/schema/usagePackage';
 import usageAccountSchema from '~/schema/usageAccount';
 import usagePricingSchema from '~/schema/usagePricing';
-import type { IUsageAccount, IUsagePackage, IUsagePricing } from '~/types';
 
 export function createUsagePackageModel(mongoose: typeof import('mongoose')): Model<IUsagePackage> {
   return (

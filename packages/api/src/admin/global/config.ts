@@ -1,10 +1,9 @@
-import { BASE_CONFIG_PRINCIPAL_ID, logger } from '@librechat/data-schemas';
 import { PrincipalModel, PrincipalType } from 'librechat-data-provider';
+import { BASE_CONFIG_PRINCIPAL_ID, logger } from '@librechat/data-schemas';
 import type { IConfig, RecordAuditEntryInput } from '@librechat/data-schemas';
 import type { TCustomConfig } from 'librechat-data-provider';
 import type { Response } from 'express';
 import type { ServerRequest } from '~/types/http';
-import { buildAuditContext } from '../context';
 import {
   encryptConfigSecrets,
   encryptConfigSecretFields,
@@ -15,6 +14,7 @@ import {
   redactConfigSecrets,
 } from '../secrets';
 import { getTopLevelSection, isValidFieldPath } from '../config';
+import { buildAuditContext } from '../context';
 
 const DEFAULT_PRIORITY = 10;
 const MAX_PATCH_ENTRIES = 100;
@@ -64,10 +64,7 @@ export interface GlobalConfigDeps {
     principalId: string,
     fieldPath: string,
   ) => Promise<IConfig | null>;
-  deleteConfig: (
-    principalType: PrincipalType,
-    principalId: string,
-  ) => Promise<IConfig | null>;
+  deleteConfig: (principalType: PrincipalType, principalId: string) => Promise<IConfig | null>;
   getAppConfig?: (options?: { baseOnly?: boolean }) => Promise<Record<string, unknown>>;
   invalidateConfigCaches?: () => Promise<void>;
   recordAuditEntry?: (
@@ -97,7 +94,9 @@ function versionOf(config: IConfig | null): number {
 }
 
 function sections(config: IConfig | null): string {
-  return Object.keys(config?.overrides ?? {}).join(',').slice(0, 500);
+  return Object.keys(config?.overrides ?? {})
+    .join(',')
+    .slice(0, 500);
 }
 
 function expectedVersion(body: Record<string, unknown>): number | null {
@@ -118,7 +117,13 @@ export function createGlobalConfigHandlers(deps: GlobalConfigDeps): {
       includeInactive: true,
     });
 
-  async function audit(req: ServerRequest, action: RecordAuditEntryInput['action'], before: IConfig | null, after: IConfig | null, operation: string) {
+  async function audit(
+    req: ServerRequest,
+    action: RecordAuditEntryInput['action'],
+    before: IConfig | null,
+    after: IConfig | null,
+    operation: string,
+  ) {
     const actor = caller(req);
     if (!actor || !deps.recordAuditEntry) return;
     await deps.recordAuditEntry(
@@ -140,14 +145,24 @@ export function createGlobalConfigHandlers(deps: GlobalConfigDeps): {
     );
   }
 
-  async function checkVersion(req: ServerRequest, res: Response, current: IConfig | null): Promise<boolean> {
+  async function checkVersion(
+    req: ServerRequest,
+    res: Response,
+    current: IConfig | null,
+  ): Promise<boolean> {
     const expected = expectedVersion((req.body ?? {}) as Record<string, unknown>);
     if (expected === null) {
-      res.status(400).json({ code: 'EXPECTED_VERSION_REQUIRED', error: 'expectedVersion is required' });
+      res
+        .status(400)
+        .json({ code: 'EXPECTED_VERSION_REQUIRED', error: 'expectedVersion is required' });
       return false;
     }
     if (expected !== versionOf(current)) {
-      res.status(409).json({ code: 'CONFIG_VERSION_CONFLICT', error: 'Global configuration changed; reload and retry', configVersion: versionOf(current) });
+      res.status(409).json({
+        code: 'CONFIG_VERSION_CONFLICT',
+        error: 'Global configuration changed; reload and retry',
+        configVersion: versionOf(current),
+      });
       return false;
     }
     return true;
@@ -167,12 +182,25 @@ export function createGlobalConfigHandlers(deps: GlobalConfigDeps): {
   async function replace(req: ServerRequest, res: Response): Promise<Response> {
     try {
       const body = req.body as { overrides?: Partial<TCustomConfig>; priority?: number };
-      if (!body?.overrides || typeof body.overrides !== 'object' || Array.isArray(body.overrides)) return res.status(400).json({ error: 'overrides must be a plain object' });
+      if (!body?.overrides || typeof body.overrides !== 'object' || Array.isArray(body.overrides))
+        return res.status(400).json({ error: 'overrides must be a plain object' });
       const current = await base();
       if (!(await checkVersion(req, res, current))) return res;
       const encrypted = encryptConfigSecrets(body.overrides);
-      const after = await deps.upsertConfig(PrincipalType.ROLE, BASE_CONFIG_PRINCIPAL_ID, PrincipalModel.ROLE, preserveConfigSecrets(encrypted, current?.overrides), body.priority ?? current?.priority ?? DEFAULT_PRIORITY);
-      await audit(req, req.path.endsWith('/import') ? 'config.global_imported' : 'config.global_replaced', current, after, req.path.endsWith('/import') ? 'import' : 'replace');
+      const after = await deps.upsertConfig(
+        PrincipalType.ROLE,
+        BASE_CONFIG_PRINCIPAL_ID,
+        PrincipalModel.ROLE,
+        preserveConfigSecrets(encrypted, current?.overrides),
+        body.priority ?? current?.priority ?? DEFAULT_PRIORITY,
+      );
+      await audit(
+        req,
+        req.path.endsWith('/import') ? 'config.global_imported' : 'config.global_replaced',
+        current,
+        after,
+        req.path.endsWith('/import') ? 'import' : 'replace',
+      );
       await deps.invalidateConfigCaches?.();
       return res.status(200).json({
         config: safeConfig(after),
@@ -187,18 +215,38 @@ export function createGlobalConfigHandlers(deps: GlobalConfigDeps): {
   async function patch(req: ServerRequest, res: Response): Promise<Response> {
     try {
       const body = req.body as { entries?: Array<{ fieldPath: string; value: unknown }> };
-      if (!Array.isArray(body?.entries) || body.entries.length === 0 || body.entries.length > MAX_PATCH_ENTRIES) return res.status(400).json({ error: `entries must contain 1-${MAX_PATCH_ENTRIES} items` });
+      if (
+        !Array.isArray(body?.entries) ||
+        body.entries.length === 0 ||
+        body.entries.length > MAX_PATCH_ENTRIES
+      )
+        return res.status(400).json({ error: `entries must contain 1-${MAX_PATCH_ENTRIES} items` });
       const fields: Record<string, unknown> = {};
       for (const entry of body.entries) {
-        if (!isValidFieldPath(entry.fieldPath) || isConfigSecretDescendantPath(entry.fieldPath)) return res.status(400).json({ error: `Invalid or protected field path: ${entry.fieldPath}` });
+        if (!isValidFieldPath(entry.fieldPath) || isConfigSecretDescendantPath(entry.fieldPath))
+          return res
+            .status(400)
+            .json({ error: `Invalid or protected field path: ${entry.fieldPath}` });
         const secretError = getConfigSecretInputError(entry.fieldPath, entry.value);
         if (secretError) return res.status(400).json({ error: secretError });
         fields[entry.fieldPath] = entry.value;
       }
       const current = await base();
       if (!(await checkVersion(req, res, current))) return res;
-      const after = await deps.patchConfigFields(PrincipalType.ROLE, BASE_CONFIG_PRINCIPAL_ID, PrincipalModel.ROLE, encryptConfigSecretFields(fields), current?.priority ?? DEFAULT_PRIORITY);
-      await audit(req, 'config.global_patched', current, after, `patch:${Object.keys(fields).map(getTopLevelSection).join(',')}`);
+      const after = await deps.patchConfigFields(
+        PrincipalType.ROLE,
+        BASE_CONFIG_PRINCIPAL_ID,
+        PrincipalModel.ROLE,
+        encryptConfigSecretFields(fields),
+        current?.priority ?? DEFAULT_PRIORITY,
+      );
+      await audit(
+        req,
+        'config.global_patched',
+        current,
+        after,
+        `patch:${Object.keys(fields).map(getTopLevelSection).join(',')}`,
+      );
       await deps.invalidateConfigCaches?.();
       return res.status(200).json({
         config: safeConfig(after),
@@ -213,11 +261,13 @@ export function createGlobalConfigHandlers(deps: GlobalConfigDeps): {
   async function resetField(req: ServerRequest, res: Response): Promise<Response> {
     try {
       const fieldPath = String((req.query as Record<string, unknown>).fieldPath ?? '');
-      if (!isValidFieldPath(fieldPath) || isConfigSecretDescendantPath(fieldPath)) return res.status(400).json({ error: 'Invalid or protected field path' });
+      if (!isValidFieldPath(fieldPath) || isConfigSecretDescendantPath(fieldPath))
+        return res.status(400).json({ error: 'Invalid or protected field path' });
       const current = await base();
       if (!(await checkVersion(req, res, current))) return res;
       let after: IConfig | null = current;
-      for (const path of getConfigSecretMutationPaths(fieldPath)) after = await deps.unsetConfigField(PrincipalType.ROLE, BASE_CONFIG_PRINCIPAL_ID, path);
+      for (const path of getConfigSecretMutationPaths(fieldPath))
+        after = await deps.unsetConfigField(PrincipalType.ROLE, BASE_CONFIG_PRINCIPAL_ID, path);
       await audit(req, 'config.global_field_reset', current, after, `reset:${fieldPath}`);
       await deps.invalidateConfigCaches?.();
       return res.status(200).json({

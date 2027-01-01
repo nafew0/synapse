@@ -5,8 +5,8 @@ import type {
   IBrowserExtensionUsage,
 } from '~/types';
 import browserExtensionCredentialSchema from '~/schema/browserExtensionCredential';
-import browserExtensionUsageSchema from '~/schema/browserExtensionUsage';
 import browserExtensionReportSchema from '~/schema/browserExtensionReport';
+import browserExtensionUsageSchema from '~/schema/browserExtensionUsage';
 
 /** Not tenant-isolated: a token is looked up before its tenant is known, and every record carries its tenantId. */
 export function createBrowserExtensionCredentialModel(

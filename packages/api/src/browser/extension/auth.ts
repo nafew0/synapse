@@ -1,9 +1,14 @@
-import { InstitutionMembershipStatuses, logger, runAsSystem, tenantStorage } from '@librechat/data-schemas';
-import type { NextFunction, Response } from 'express';
+import {
+  InstitutionMembershipStatuses,
+  logger,
+  runAsSystem,
+  tenantStorage,
+} from '@librechat/data-schemas';
 import type { IInstitution, IUser } from '@librechat/data-schemas';
+import type { NextFunction, Response } from 'express';
 import type { Types } from 'mongoose';
-import type { ServerRequest } from '~/types';
 import type { CredentialStore } from './credentials';
+import type { ServerRequest } from '~/types';
 import { findToken } from './credentials';
 
 export type ExtensionMiddleware = (

@@ -6,8 +6,7 @@ export const InstitutionStatuses = {
   CLOSED: 'closed',
 } as const;
 
-export type InstitutionStatus =
-  (typeof InstitutionStatuses)[keyof typeof InstitutionStatuses];
+export type InstitutionStatus = (typeof InstitutionStatuses)[keyof typeof InstitutionStatuses];
 
 export const InstitutionMembershipStatuses = {
   ACTIVE: 'active',
