@@ -5,6 +5,7 @@ import { BirthdayIcon, TooltipAnchor, SplitText, useRemScale } from '@librechat/
 import AgentContact, { resolveAgentContact } from '~/components/Agents/AgentContact';
 import Description, { isHtmlDescription } from '~/components/ui/Description';
 import { useGetEndpointsQuery, useGetStartupConfig } from '~/data-provider';
+import { isOfficeAssistantId } from '~/components/OfficeAssistantAvatar';
 import { useLocalize, useAuthContext, useGreeting } from '~/hooks';
 import { getIconEndpoint, getEntity, getModelSpec } from '~/utils';
 import { useChatContext, useAgentsMapContext } from '~/Providers';
@@ -92,6 +93,9 @@ export default function Landing({ centerFormOnLanding }: { centerFormOnLanding: 
   const descriptionIsHTML = isHtmlDescription(description);
   const selectedAgent =
     isAgent && conversation?.agent_id != null ? agentsMap?.[conversation.agent_id] : undefined;
+
+  /** The mascot is not round, so the avatar outline would show as a separate circle around it. */
+  const hasOutline = !(isAgent && isOfficeAssistantId(conversation?.agent_id));
 
   const configuredWelcome = startupConfig?.interface?.customWelcome;
   /* A plain string is taken as written; a map with no usable entry counts as unset. */
@@ -189,7 +193,13 @@ export default function Landing({ centerFormOnLanding }: { centerFormOnLanding: 
               <div
                 className={`relative flex size-10 shrink-0 items-center justify-center ${textHasMultipleLines ? 'mb-2' : ''}`}
               >
-                <div className="avatar-stroke size-full rounded-full dark:after:shadow-none">
+                <div
+                  className={
+                    hasOutline
+                      ? 'avatar-stroke size-full rounded-full dark:after:shadow-none'
+                      : 'flex size-full items-center justify-center'
+                  }
+                >
                   <ConvoIcon
                     agentsMap={agentsMap}
                     conversation={conversation}

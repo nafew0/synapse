@@ -377,3 +377,25 @@ describe('Landing user name placeholder', () => {
     expect(screen.getByText('ask me anything')).toBeInTheDocument();
   });
 });
+
+describe('Landing icon outline', () => {
+  beforeEach(() => {
+    mockInterfaceConfig = {};
+    mockModelSpec = undefined;
+  });
+
+  const showAgent = (id: string) => {
+    mockConversation = { endpoint: 'agents', agent_id: id };
+    mockAgentsMap = { [id]: { id, name: 'Agent' } };
+    renderLanding();
+    return screen.getByTestId('convo-icon').parentElement;
+  };
+
+  it('outlines an ordinary agent icon', () => {
+    expect(showAgent('agent-1')).toHaveClass('avatar-stroke');
+  });
+
+  it('draws no outline around the Office Assistant mascot', () => {
+    expect(showAgent('agent_office_assistant')).not.toHaveClass('avatar-stroke');
+  });
+});
