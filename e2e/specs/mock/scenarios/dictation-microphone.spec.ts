@@ -4,9 +4,8 @@ import en from '../../../../client/src/locales/en/translation.json';
 import { NEW_CHAT_PATH } from '../helpers';
 
 /**
- * A take of external dictation holds the microphone for as long as it runs: once for the
- * recorder, and once more for the live waveform that stands in for the placeholder, which
- * listens unprocessed on purpose. However the take ends, and whatever the user does while the
+ * A take of external dictation holds the microphone for as long as it runs, through the
+ * recorder's capture, which the mic button's voice bars read as well. However the take ends, and whatever the user does while the
  * browser is still granting the microphone, no capture may be left running afterwards: a stray
  * one keeps the browser's recording indicator on behind a composer that offers no way to stop it.
  *
@@ -24,8 +23,7 @@ type Ledger = {
   /** Answers the request a held microphone is still sitting on. */
   grant: () => void;
   /** Ends every track of the first capture, the recorder's, as a browser does when it takes
-   *  the device away: the page never asks for it, and the waveform's own capture is left for
-   *  the page to let go of. */
+   *  the device away: the page never asks for it. */
   endRecorder: () => void;
 };
 
@@ -98,44 +96,18 @@ const button = (page: Page, name: string) =>
 const opened = (page: Page) => page.evaluate(() => window.microphone.opened);
 const live = (page: Page) => page.evaluate(() => window.microphone.live());
 
-/** The tallest bar the waveform has drawn, as a share of its height. A resting trace is a
- *  few pixels; the tone is full scale, so a trace that hears it fills its height. */
-const tallestBar = (page: Page) =>
-  composer(page)
-    .locator('canvas')
-    .evaluate((canvas: HTMLCanvasElement) => {
-      const context = canvas.getContext('2d');
-      if (context == null || canvas.width === 0 || canvas.height === 0) {
-        return 0;
-      }
-      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-      let tallest = 0;
-      for (let x = 0; x < canvas.width; x++) {
-        let top = canvas.height;
-        let bottom = -1;
-        for (let y = 0; y < canvas.height; y++) {
-          if (pixels[(y * canvas.width + x) * 4 + 3] > 0) {
-            top = Math.min(top, y);
-            bottom = Math.max(bottom, y);
-          }
-        }
-        tallest = Math.max(tallest, bottom - top + 1);
-      }
-      return tallest / canvas.height;
-    });
-
-/** Starts a take into the empty composer and waits until the waveform is listening as well as
- *  the recorder, so the release that follows has both captures to let go of. */
+/** Starts a take and waits until the mic's voice bars are live. They read the recorder's own
+ *  capture, so exactly one is running and no waveform is drawn in the field. */
 async function startTake(page: Page) {
   await button(page, en.com_ui_use_micrphone).click();
   await expect(button(page, en.com_ui_stop)).toBeVisible();
-  await expect(composer(page).locator('canvas')).toBeVisible();
-  await expect.poll(() => tallestBar(page)).toBeGreaterThan(0.5);
-  expect(await live(page)).toBeGreaterThan(1);
+  await expect(composer(page).locator('.lc-voice-bars[data-live]')).toBeVisible();
+  await expect(composer(page).locator('canvas')).toHaveCount(0);
+  expect(await live(page)).toBe(1);
 }
 
 test.describe('dictation microphone', () => {
-  test('stopping a take lets go of the recorder and the waveform together @scenario:stopped-dictation-releases-every-microphone-capture', async ({
+  test('stopping a take lets go of the recorder @scenario:stopped-dictation-releases-every-microphone-capture', async ({
     page,
   }) => {
     const uploads = await answerUploads(page, TRANSCRIPT);
@@ -149,7 +121,7 @@ test.describe('dictation microphone', () => {
     await expect.poll(() => live(page)).toBe(0);
   });
 
-  test('cancelling a take lets go of the recorder and the waveform and sends nothing @scenario:cancelled-dictation-releases-every-microphone-capture', async ({
+  test('cancelling a take lets go of the recorder and sends nothing @scenario:cancelled-dictation-releases-every-microphone-capture', async ({
     page,
   }) => {
     const uploads = await answerUploads(page, TRANSCRIPT);
@@ -194,7 +166,6 @@ test.describe('dictation microphone', () => {
     await expect(button(page, en.com_ui_use_micrphone)).toBeVisible();
     await expect(page.getByTestId('text-input')).toHaveValue(TRANSCRIPT);
     expect(uploads).toHaveLength(1);
-    /* The recorder's capture ended on its own, so what is left to count is the waveform's. */
     await expect.poll(() => live(page)).toBe(0);
   });
 
@@ -208,7 +179,6 @@ test.describe('dictation microphone', () => {
     await expect(button(page, en.com_ui_use_micrphone)).toBeVisible();
     await expect(page.getByTestId('text-input')).toHaveValue(TRANSCRIPT);
     await expect.poll(() => live(page)).toBe(0);
-    /* The waveform stands in for the placeholder, so it only shows over an empty composer. */
     await page.getByTestId('text-input').fill('');
 
     await startTake(page);
