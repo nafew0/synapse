@@ -255,7 +255,7 @@ export function createKbMethods(mongoose: typeof import('mongoose')): KbMethods 
           updatedBy: uploadedBy,
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (!document) {
       throw new Error('Knowledge base document not found');
@@ -431,7 +431,11 @@ export function createKbMethods(mongoose: typeof import('mongoose')): KbMethods 
       set.updatedBy = update.updatedBy;
     }
     return (await documents()
-      .findOneAndUpdate({ _id: documentId }, { $set: set }, { new: true, runValidators: true })
+      .findOneAndUpdate(
+        { _id: documentId },
+        { $set: set },
+        { returnDocument: 'after', runValidators: true },
+      )
       .lean()) as IKbDocument | null;
   }
 
@@ -455,7 +459,7 @@ export function createKbMethods(mongoose: typeof import('mongoose')): KbMethods 
         $set: { status: KbIngestJobStatuses.PROCESSING, lockedAt: now },
         $inc: { attempts: 1 },
       },
-      { new: true, sort: { availableAt: 1 } },
+      { returnDocument: 'after', sort: { availableAt: 1 } },
     );
     if (!job) {
       return null;
@@ -496,7 +500,7 @@ export function createKbMethods(mongoose: typeof import('mongoose')): KbMethods 
     const job = await jobs().findOneAndUpdate(
       { _id: input.jobId, status: KbIngestJobStatuses.PROCESSING },
       { $set: { status: KbIngestJobStatuses.DONE, error: null, lockedAt: null } },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (!job) {
       throw new Error('Ingest job is not being processed');
@@ -523,7 +527,7 @@ export function createKbMethods(mongoose: typeof import('mongoose')): KbMethods 
           parsedBytes: input.parsedBytes ?? null,
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (!document) {
       return { prunedFileRefs: [] };
@@ -608,7 +612,7 @@ export function createKbMethods(mongoose: typeof import('mongoose')): KbMethods 
       .findOneAndUpdate(
         { _id: document._id },
         { $set: { status: KbDocumentStatuses.QUEUED, error: null } },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .lean()) as IKbDocument | null;
   }

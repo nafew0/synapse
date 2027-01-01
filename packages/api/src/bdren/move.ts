@@ -1236,7 +1236,7 @@ export function createMemberMover(deps: MoverDeps): MemberMover {
       .findOneAndUpdate(
         { _id: record._id, status: 'running', leaseId: record.leaseId },
         { $set: { status: 'failed', refusal: cause, leaseId: null, leaseUntil: null } },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .lean<Held>()
       .exec();
@@ -1283,7 +1283,7 @@ export function createMemberMover(deps: MoverDeps): MemberMover {
           $or: [{ leaseUntil: null }, { leaseUntil: { $lte: now() } }],
         },
         { $set: { leaseId, leaseUntil: leaseUntil() }, $inc: { attempts: 1 } },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .lean<Held>()
       .exec();
@@ -1632,7 +1632,7 @@ export function createMemberMover(deps: MoverDeps): MemberMover {
             lateSweptAt: null,
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .lean<Held>()
       .exec();
@@ -1735,7 +1735,7 @@ export function createMemberMover(deps: MoverDeps): MemberMover {
           },
           $inc: moved,
         },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .lean<Held>()
       .exec();
@@ -1865,7 +1865,7 @@ export function createMemberMover(deps: MoverDeps): MemberMover {
       .findOneAndUpdate(
         { _id: record._id, leaseId: record.leaseId, status: 'running' },
         { $set: { leaseUntil: now() } },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .lean<Held>()
       .exec();
@@ -1890,7 +1890,7 @@ export function createMemberMover(deps: MoverDeps): MemberMover {
       .findOneAndUpdate(
         { _id: id, status: 'done', lateSweptAt: null, lateSweepAt: { $lte: now() } },
         { $set: { lateSweptAt: now() } },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .lean<Held>()
       .exec();

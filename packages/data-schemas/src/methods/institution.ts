@@ -124,7 +124,7 @@ export function createInstitutionMethods(mongoose: typeof import('mongoose')): I
             ...(typeof safeUpdates.slug === 'string' ? { slug: safeUpdates.slug.trim() } : null),
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .lean<IInstitution | null>()
       .exec();
@@ -144,7 +144,7 @@ export function createInstitutionMethods(mongoose: typeof import('mongoose')): I
             ...(options?.suspendedBy ? { suspendedBy: options.suspendedBy } : null),
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .lean<IInstitution | null>()
       .exec();
@@ -161,7 +161,7 @@ export function createInstitutionMethods(mongoose: typeof import('mongoose')): I
             suspendedBy: null,
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .lean<IInstitution | null>()
       .exec();
@@ -185,7 +185,7 @@ export function createInstitutionMethods(mongoose: typeof import('mongoose')): I
             },
           },
         },
-        { new: true, runValidators: true },
+        { returnDocument: 'after', runValidators: true },
       )
       .lean<IInstitution | null>()
       .exec();
@@ -196,7 +196,7 @@ export function createInstitutionMethods(mongoose: typeof import('mongoose')): I
       .findOneAndUpdate(
         { tenantId: tenantId.trim(), status: { $ne: InstitutionStatuses.CLOSED } },
         { $set: { status: InstitutionStatuses.CLOSED } },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .lean<IInstitution | null>()
       .exec();

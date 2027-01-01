@@ -1,3 +1,4 @@
+import { resolveAppUrl } from 'librechat-data-provider';
 import { motion, useReducedMotion } from 'framer-motion';
 import type { Agent } from 'librechat-data-provider';
 
@@ -24,7 +25,7 @@ export default function OfficeAssistantAvatar({
 
   return (
     <motion.img
-      src="/assets/synapse_192x192.png"
+      src={resolveAppUrl('/assets/synapse_192x192.png')}
       alt="Office Assistant"
       width={size}
       height={size}

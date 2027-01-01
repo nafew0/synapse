@@ -71,7 +71,7 @@ export function createPlatformAdminMethods(
             ...(data.grantedBy != null ? { grantedBy: data.grantedBy } : null),
           },
         },
-        { upsert: true, new: true },
+        { upsert: true, returnDocument: 'after' },
       )
       .lean<IPlatformAdmin | null>()
       .exec();
@@ -97,7 +97,7 @@ export function createPlatformAdminMethods(
       .findOneAndUpdate(
         { $or: or },
         { $set: { active: false, revokedAt: new Date() } },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .lean<IPlatformAdmin | null>()
       .exec();
