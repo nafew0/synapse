@@ -503,7 +503,9 @@ test.describe('chat interaction loop performance and behavior', () => {
     await expect(page.getByTestId('trace-overview-selection')).toHaveCount(0);
   });
 
-  test('Waveform caches color across frames, recolors on theme/scale changes, throttles under reduced motion, and cleans up captures @scenario:waveform-dictation-cached-color-and-reduced-motion', async ({
+  /** Skipped: the composer no longer draws this waveform; the mic button's voice bars are the
+   *  only recording indicator. The component keeps its unit spec in `packages/chat`. */
+  test.skip('Waveform caches color across frames, recolors on theme/scale changes, throttles under reduced motion, and cleans up captures @scenario:waveform-dictation-cached-color-and-reduced-motion', async ({
     page,
   }) => {
     await page.route('**/api/files/speech/config/get', (route) =>

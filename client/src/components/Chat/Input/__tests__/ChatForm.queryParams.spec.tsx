@@ -815,42 +815,47 @@ describe('ChatForm URL submission', () => {
     }
   });
 
-  /* An empty draft draws the live waveform in place of the placeholder, and the trace
-     listens on a capture of its own beside the recorder's. However the take ends, both
-     have to be let go of together: a capture left running keeps the browser's recording
-     indicator on behind a composer that no longer offers a way to stop it. */
+  /* The mic button's bars are the only recording indicator and read the recorder's own
+     capture, so the field draws no second waveform and opens no second capture. However the
+     take ends, that capture has to be let go of: one left running keeps the browser's
+     recording indicator on behind a composer that no longer offers a way to stop it. */
   it.each([
     ['stopped', async () => fireEvent.click(screen.getByRole('button', { name: 'Stop' }))],
     ['cancelled', async () => fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))],
-  ])('lets go of the recorder and the waveform together when a take is %s', async (_how, end) => {
-    const microphone = installMicrophone();
-    const view = mountComposer(initialConversation, { speechSettingsInitialized: true });
-    try {
-      await act(async () =>
-        fireEvent.click(screen.getByRole('button', { name: 'Use microphone' })),
-      );
-      expect(view.container.querySelector('canvas')).not.toBeNull();
-      expect(microphone.captures.length).toBeGreaterThan(1);
+  ])(
+    'shows recording only at the mic and lets go of the recorder when a take is %s',
+    async (_how, end) => {
+      const microphone = installMicrophone();
+      const view = mountComposer(initialConversation, { speechSettingsInitialized: true });
+      try {
+        await act(async () =>
+          fireEvent.click(screen.getByRole('button', { name: 'Use microphone' })),
+        );
+        expect(view.container.querySelectorAll('.lc-voice-bars')).toHaveLength(1);
+        expect(view.container.querySelector('canvas')).toBeNull();
+        expect(screen.getByTestId('text-input')).not.toHaveAttribute('data-listening');
+        expect(microphone.captures).toHaveLength(1);
 
-      await act(end);
+        await act(end);
 
-      for (const stopped of microphone.captures) {
-        expect(stopped).toHaveBeenCalledTimes(1);
+        for (const stopped of microphone.captures) {
+          expect(stopped).toHaveBeenCalledTimes(1);
+        }
+      } finally {
+        view.unmount();
+        microphone.restore();
       }
-    } finally {
-      view.unmount();
-      microphone.restore();
-    }
-  });
+    },
+  );
 
-  it('lets go of the recorder and the waveform together when the composer is left mid-take', async () => {
+  it('lets go of the recorder when the composer is left mid-take', async () => {
     const microphone = installMicrophone();
     const view = mountComposer(initialConversation, { speechSettingsInitialized: true });
     try {
       await act(async () =>
         fireEvent.click(screen.getByRole('button', { name: 'Use microphone' })),
       );
-      expect(microphone.captures.length).toBeGreaterThan(1);
+      expect(microphone.captures).toHaveLength(1);
 
       view.unmount();
 

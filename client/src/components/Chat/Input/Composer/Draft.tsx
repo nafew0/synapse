@@ -35,9 +35,9 @@ export function DraftField({
     <ComposerField
       {...props}
       value={text}
-      /* The waveform stands in for the placeholder until words arrive, and is then the only
-         thing drawn on that line. */
-      listening={props.dictationActive && text.trim() === ''}
+      /* The mic button's voice bars are the only recording indicator, so the field keeps its
+         placeholder instead of drawing a second waveform. */
+      listening={false}
       textareaProps={{ ...textareaProps, dir }}
     />
   );

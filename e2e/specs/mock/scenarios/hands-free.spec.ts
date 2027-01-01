@@ -79,7 +79,7 @@ async function openChat(page: Page, engine: Engine, handsFree = true) {
         localStorage.setItem(key, JSON.stringify(value));
       }
 
-      /* One voice in the room: the recorder and the waveform each open a capture of their own. */
+      /* One voice in the room, shared by every capture the page opens. */
       let voice: GainNode | undefined;
       Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
         configurable: true,
