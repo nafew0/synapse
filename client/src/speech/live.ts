@@ -1,5 +1,5 @@
-import { SAMPLE_RATE } from './engine';
 import type { SpeechLanguage, SpeechReader, Word } from './engine';
+import { SAMPLE_RATE } from './engine';
 
 /** Shortest stretch of new audio worth reading the phrase again for. */
 const REFRESH_SECONDS = 0.5;
