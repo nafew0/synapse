@@ -12,8 +12,8 @@ export interface Word {
 /** What live typing needs from a recogniser; {@link Engine} is the real one. */
 export interface SpeechReader {
   read(audio: Float32Array, language: SpeechLanguage): Word[];
-  /** `null` when there is no speech to tell it from. */
-  detect(audio: Float32Array): SpeechLanguage | null;
+  /** How much likelier English is than Bangla, as a log ratio: above zero leans to English. */
+  leaning(audio: Float32Array): number;
 }
 
 interface TinyAsrExports {
@@ -40,15 +40,15 @@ interface TinyAsrExports {
   tinyasr_file_finish(file: number): void;
   tinyasr_file_free(file: number): void;
   tinylid_load(model: number, bytes: number): number;
-  tinylid_set_vad(detector: number, vad: number, bytes: number): number;
-  tinylid_detect(
+  tinylid_num_languages(detector: number): number;
+  tinylid_language(detector: number, index: number): number;
+  tinylid_predict(
     detector: number,
     audio: number,
     samples: number,
-    candidates: number,
+    rate: number,
+    exact: number,
     out: number,
-    outBytes: number,
-    probability: number,
   ): number;
 }
 
@@ -56,19 +56,15 @@ type Region = [pointer: number, bytes: number];
 
 export const SAMPLE_RATE = 16000;
 
-/**
- * English is chosen only from this confidence up. The English model turns Bangla into nonsense
- * (about 95% of characters wrong) while the Bangla model still writes usable English (9%), so a
- * doubtful phrase is read as Bangla.
- */
-export const MIN_ENGLISH_CONFIDENCE = 0.25;
 const ERROR_BYTES = 512;
+const MIN_ODDS = 1e-4;
 
 /** TinyASR's WebAssembly build. Runs in a worker: every call blocks until it is done. */
 export class Engine implements SpeechReader {
   private readonly wasm: TinyAsrExports;
   private readonly vad: Region;
   private readonly detector: number;
+  private readonly languages: string[];
   private readonly models = new Map<SpeechLanguage, number>();
 
   constructor(module: WebAssembly.Module, vad: Uint8Array, detector: Uint8Array) {
@@ -79,9 +75,13 @@ export class Engine implements SpeechReader {
     const bytes = this.copy(detector);
     this.detector = this.wasm.tinylid_load(...bytes);
     this.release(bytes);
-    if (!this.detector || this.wasm.tinylid_set_vad(this.detector, ...this.vad) !== 0) {
+    if (!this.detector) {
       throw new Error('The language detector could not be loaded');
     }
+    this.languages = Array.from(
+      { length: this.wasm.tinylid_num_languages(this.detector) },
+      (_, index) => this.text(this.wasm.tinylid_language(this.detector, index)),
+    );
   }
 
   load(language: SpeechLanguage, model: Uint8Array): void {
@@ -97,26 +97,16 @@ export class Engine implements SpeechReader {
     this.models.set(language, loaded);
   }
 
-  detect(audio: Float32Array): SpeechLanguage | null {
+  leaning(audio: Float32Array): number {
     const input = this.copyAudio(audio);
-    const candidates = this.copyText('bn,en');
-    const out = this.copy(new Uint8Array(32));
-    const probability = this.copy(new Uint8Array(4));
-    const found = this.wasm.tinylid_detect(
-      this.detector,
-      input[0],
-      audio.length,
-      candidates[0],
-      ...out,
-      probability[0],
-    );
-    const code = this.text(out[0]);
-    const [confidence] = new Float32Array(this.wasm.memory.buffer, probability[0], 1);
-    [input, candidates, out, probability].forEach((region) => this.release(region));
-    if (found !== 1) {
-      return null;
-    }
-    return code === 'en' && confidence >= MIN_ENGLISH_CONFIDENCE ? 'en' : 'bn';
+    const out = this.copy(new Uint8Array(this.languages.length * 4));
+    this.wasm.tinylid_predict(this.detector, input[0], audio.length, SAMPLE_RATE, 0, out[0]);
+    const odds = new Float32Array(this.wasm.memory.buffer, out[0], this.languages.length);
+    const [english, bangla] = [this.languages.indexOf('en'), this.languages.indexOf('bn')];
+    const leaning = Math.log((odds[english] + MIN_ODDS) / (odds[bangla] + MIN_ODDS));
+    this.release(input);
+    this.release(out);
+    return leaning;
   }
 
   read(audio: Float32Array, language: SpeechLanguage): Word[] {

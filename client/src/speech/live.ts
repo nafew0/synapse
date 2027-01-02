@@ -1,4 +1,5 @@
 import type { SpeechLanguage, SpeechReader, Word } from './engine';
+import { isCommonEnglish, isMostlyLatin } from './language';
 import { SAMPLE_RATE } from './engine';
 
 /** Shortest stretch of new audio worth reading the phrase again for. */
@@ -16,9 +17,12 @@ const MAX_PHRASE_SECONDS = 15;
 const OPEN_SECONDS = 3;
 /** Audio with no words in it is dropped, apart from this much, where a word may be starting. */
 const LEAD_SECONDS = 1;
-const MIN_DETECT_SECONDS = 1.5;
 /** A phrase's language is settled once this much of it has been heard. */
 const SETTLED_SECONDS = 5;
+/** Up to this many words the Bangla model may spell English in Bangla letters ("থ্যাংক ইউ"). */
+const SHORT_WORDS = 6;
+/** How far the detector must lean to English before a short phrase is tried as English. */
+const MIN_LEANING = 1.5;
 
 export function joinWords(words: Word[]): string {
   return words.reduce((text, word) => text + (text && !word.join ? ' ' : '') + word.text, '');
@@ -49,7 +53,7 @@ export class LiveTake {
   private audio = new Float32Array(SAMPLE_RATE * (MAX_PHRASE_SECONDS + 5));
   private length = 0;
   private readLength = 0;
-  private detectedLength = 0;
+  private settled = false;
   private cost = 0;
   private language: SpeechLanguage;
   private finished: string[] = [];
@@ -88,15 +92,16 @@ export class LiveTake {
       return false;
     }
     const started = this.now();
-    const words = this.read();
-    this.cost = this.now() - started;
+    const words = this.read(this.settled);
+    this.settled = this.length >= SETTLED_SECONDS * SAMPLE_RATE;
     this.keep(words);
+    this.cost = this.now() - started;
     return true;
   }
 
   finish(): string {
     if (this.length > this.readLength) {
-      this.open = joinWords(this.read());
+      this.open = joinWords(this.read(false));
     }
     return this.join(this.open);
   }
@@ -105,26 +110,38 @@ export class LiveTake {
     return [...this.finished, open].filter(Boolean).join(' ');
   }
 
-  private read(): Word[] {
+  private read(settled: boolean): Word[] {
     const phrase = this.audio.subarray(0, this.length);
-    this.chooseLanguage(phrase);
     this.readLength = this.length;
-    return this.reader.read(phrase, this.language);
-  }
-
-  /** A phrase too short to tell keeps the language of the one before it. */
-  private chooseLanguage(phrase: Float32Array): void {
-    const seconds = phrase.length / SAMPLE_RATE;
-    const settled = this.detectedLength >= SETTLED_SECONDS * SAMPLE_RATE;
-    if (this.chosen || settled || seconds < MIN_DETECT_SECONDS) {
-      return;
+    if (this.chosen || (settled && this.language === 'en')) {
+      return this.reader.read(phrase, this.language);
     }
-    this.detectedLength = phrase.length;
-    this.language = this.reader.detect(phrase) ?? this.language;
+    const bangla = this.reader.read(phrase, 'bn');
+    const english = this.readEnglish(phrase, bangla);
+    this.language = english ? 'en' : 'bn';
+    return english ?? bangla;
   }
 
-  private keep(words: Word[]): void {
+  /** The phrase in English, or `null` when it was spoken in Bangla. */
+  private readEnglish(phrase: Float32Array, bangla: Word[]): Word[] | null {
+    if (isMostlyLatin(bangla)) {
+      const words = this.reader.read(phrase, 'en');
+      return words.length > 0 ? words : null;
+    }
+    const short = bangla.length > 0 && bangla.length <= SHORT_WORDS;
+    if (!short || this.reader.leaning(phrase) < MIN_LEANING) {
+      return null;
+    }
+    const words = this.reader.read(phrase, 'en');
+    return isCommonEnglish(words) ? words : null;
+  }
+
+  private keep(heard: Word[]): void {
     const seconds = this.length / SAMPLE_RATE;
+    const ends = heard.length > 0 && seconds - heard[heard.length - 1].end >= PAUSE_SECONDS;
+    const long = seconds > MAX_PHRASE_SECONDS;
+    /** A long English phrase may have gone on in Bangla: it is checked once more before it is kept. */
+    const words = this.language === 'en' && (ends || long) ? this.read(false) : heard;
     const last = words.at(-1);
     if (!last) {
       this.open = '';
@@ -137,7 +154,7 @@ export class LiveTake {
       this.drop(last.end + TAIL_SECONDS);
       return;
     }
-    const index = seconds > MAX_PHRASE_SECONDS ? splitIndex(words, seconds) : 0;
+    const index = long ? splitIndex(words, seconds) : 0;
     if (index > 0) {
       this.finished.push(joinWords(words.slice(0, index)));
       this.drop((words[index - 1].end + words[index].start) / 2);
@@ -151,7 +168,7 @@ export class LiveTake {
     this.length -= samples;
     this.readLength = Math.max(0, this.readLength - samples);
     if (samples > 0) {
-      this.detectedLength = 0;
+      this.settled = false;
     }
   }
 }
