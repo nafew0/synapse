@@ -182,4 +182,24 @@ describe('ConvoIcon', () => {
       '/assets/synapse_192x192.png',
     );
   });
+
+  it('shows the Office Assistant avatar before the agents list has loaded', () => {
+    const { container } = render(
+      <ConvoIcon
+        conversation={
+          {
+            endpoint: EModelEndpoint.agents,
+            agent_id: 'agent_office_assistant',
+          } as TConversation
+        }
+        endpointsConfig={endpointsConfig}
+        agentsMap={undefined}
+        context="landing"
+        size={41}
+      />,
+    );
+
+    expect(screen.getByAltText('Office Assistant')).toBeInTheDocument();
+    expect(container.querySelector('.lucide-feather')).toBeNull();
+  });
 });

@@ -1,7 +1,7 @@
 import { getEndpointField, isAgentsEndpoint } from 'librechat-data-provider';
 import type { TPreset, TConversation, TAgentsMap, TEndpointsConfig } from 'librechat-data-provider';
 import { getModelBrand, ModelIcon } from '~/components/Chat/Menus/Endpoints/components/ModelIcon';
-import OfficeAssistantAvatar, { isOfficeAssistant } from '~/components/OfficeAssistantAvatar';
+import OfficeAssistantAvatar, { isOfficeAssistantId } from '~/components/OfficeAssistantAvatar';
 import ConvoIconURL from '~/components/Endpoints/ConvoIconURL';
 import { getAgentAvatarUrl, getIconEndpoint } from '~/utils';
 import MinimalIcon from '~/components/Endpoints/MinimalIcon';
@@ -37,13 +37,14 @@ export default function EndpointIcon({
   const endpointIconURL = getEndpointField(endpointsConfig, endpoint, 'iconURL');
   const { provider } = resolveProviderIcon({ endpoint, endpointsConfig });
 
-  const agent = isAgentsEndpoint(endpoint) ? agentsMap?.[conversation?.agent_id ?? ''] : null;
+  const isAgent = isAgentsEndpoint(endpoint);
+  const agent = isAgent ? agentsMap?.[conversation?.agent_id ?? ''] : null;
   const agentAvatar = getAgentAvatarUrl(agent) ?? '';
   const agentName = agent?.name ?? '';
   const hasCustomIcon =
     isImageURL(convoIconURL) || (convoIconURL !== '' && convoIconURL !== originalEndpoint);
 
-  if (!hasCustomIcon && isOfficeAssistant(agent)) {
+  if (!hasCustomIcon && isAgent && isOfficeAssistantId(conversation?.agent_id)) {
     return <OfficeAssistantAvatar size={size} className={className} animated={animated} />;
   }
 

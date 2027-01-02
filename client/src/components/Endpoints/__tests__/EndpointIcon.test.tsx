@@ -130,4 +130,29 @@ describe('EndpointIcon', () => {
       EModelEndpoint.google,
     );
   });
+
+  it('shows the Office Assistant avatar before the agents list has loaded', () => {
+    const conversation = {
+      endpoint: EModelEndpoint.agents,
+      agent_id: 'agent_office_assistant',
+      iconURL: EModelEndpoint.agents,
+    } as TConversation;
+
+    render(<EndpointIcon conversation={conversation} endpointsConfig={endpointsConfig} />);
+
+    expect(screen.getByAltText('Office Assistant')).toBeInTheDocument();
+    expect(screen.queryByTestId('minimal-icon')).not.toBeInTheDocument();
+  });
+
+  it('ignores a leftover Office Assistant id on a conversation that moved to another endpoint', () => {
+    const conversation = {
+      endpoint: EModelEndpoint.google,
+      agent_id: 'agent_office_assistant',
+    } as TConversation;
+
+    render(<EndpointIcon conversation={conversation} endpointsConfig={endpointsConfig} />);
+
+    expect(screen.queryByAltText('Office Assistant')).not.toBeInTheDocument();
+    expect(screen.getByTestId('minimal-icon')).toBeInTheDocument();
+  });
 });

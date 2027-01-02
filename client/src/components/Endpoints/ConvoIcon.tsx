@@ -4,7 +4,7 @@ import { isAgentsEndpoint } from 'librechat-data-provider';
 import { ProviderIcon, useImageLoad } from '@librechat/client';
 import type * as t from 'librechat-data-provider';
 import { getModelBrand, ModelIcon } from '~/components/Chat/Menus/Endpoints/components/ModelIcon';
-import OfficeAssistantAvatar, { isOfficeAssistant } from '~/components/OfficeAssistantAvatar';
+import OfficeAssistantAvatar, { isOfficeAssistantId } from '~/components/OfficeAssistantAvatar';
 import { ResolvedProviderIcon } from '~/components/Endpoints/ResolvedProviderIcon';
 import { useProviderIcon, resolveFallbackProvider } from '~/hooks/Endpoint';
 import ConvoIconURL from '~/components/Endpoints/ConvoIconURL';
@@ -105,8 +105,9 @@ export default function ConvoIcon({
   const landing = context === 'landing';
   const className = landing ? 'h-2/3 w-2/3' : '';
 
-  /** Synapse: the Office Assistant always shows its own animated avatar. */
-  if (isAgent && isOfficeAssistant(agent)) {
+  /** Synapse: the Office Assistant always shows its own animated avatar. Matched by id, so it
+   *  does not fall back to the feather while the agents list is still loading. */
+  if (isAgent && isOfficeAssistantId(conversation?.agent_id)) {
     return <OfficeAssistantAvatar size={size ?? 30} className={className} />;
   }
 
