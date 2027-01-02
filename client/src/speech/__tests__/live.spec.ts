@@ -4,14 +4,18 @@ import { SAMPLE_RATE } from '../engine';
 
 const seconds = (length: number) => new Float32Array(Math.round(length * SAMPLE_RATE));
 
-/** Speech of one word a second in the given stretches, read from wherever the phrase begins. */
-class Speaker implements SpeechReader {
-  dropped = 0;
-  reads: { length: number; language: SpeechLanguage }[] = [];
-  language: SpeechLanguage | null = 'bn';
-  words: Word[];
+type Spoken = Word & { bangla?: string; english?: string };
 
-  constructor(words: Word[]) {
+/**
+ * Speech given as words with their times, read from wherever the phrase begins. Like the real
+ * models, the Bangla one may spell a word its own way, and so may the English one.
+ */
+class Speaker implements SpeechReader {
+  reads: { length: number; language: SpeechLanguage }[] = [];
+  lean = 0;
+  words: Spoken[];
+
+  constructor(words: Spoken[]) {
     this.words = words;
   }
 
@@ -19,12 +23,16 @@ class Speaker implements SpeechReader {
     const length = audio.length / SAMPLE_RATE;
     this.reads.push({ length, language });
     return this.words
-      .map((word) => ({ ...word, start: word.start - audio[0], end: word.end - audio[0] }))
+      .map(({ bangla, english, ...word }) => ({
+        text: (language === 'bn' ? bangla : english) ?? word.text,
+        start: word.start - audio[0],
+        end: word.end - audio[0],
+      }))
       .filter((word) => word.start >= 0 && word.end <= length);
   }
 
-  detect(): SpeechLanguage | null {
-    return this.language;
+  leaning(): number {
+    return this.lean;
   }
 }
 
@@ -87,29 +95,60 @@ describe('LiveTake', () => {
     expect(slow.reads.length).toBeLessThan(8);
   });
 
-  it('chooses the language again for each phrase, and keeps it when it cannot tell', () => {
+  it('writes English as the English model hears it, phrase by phrase', () => {
     const speaker = new Speaker([
-      word('hello', 0.1, 1.8),
-      word('ভালো', 4, 5.8),
-      word('হ্যাঁ', 8, 8.3),
+      { ...word('fans', 0.1, 0.9), bangla: 'fencer', english: 'fans' },
+      { ...word('ভালো', 4, 4.8), english: 'Yellow' },
+      { ...word('roof', 8, 8.8), bangla: 'ruf', english: 'roof' },
     ]);
     const take = new LiveTake(speaker, undefined, () => 0);
-    speaker.language = 'en';
-    speak(take, 3);
-    expect(speaker.reads[speaker.reads.length - 1].language).toBe('en');
-
-    speaker.language = 'bn';
-    speak(take, 7, 3);
-    speaker.language = null;
-    speak(take, 9, 7);
-    expect(speaker.reads[speaker.reads.length - 1].language).toBe('bn');
+    speak(take, 11);
+    expect(take.finish()).toBe('fans ভালো roof');
   });
 
-  it('never detects when a language was chosen', () => {
+  it('keeps a Bangla phrase with English words in it in Bangla', () => {
+    const speaker = new Speaker([
+      { ...word('আমার', 0.1, 0.5), english: 'Ammar' },
+      word('laptop', 0.6, 1.1),
+      { ...word('নষ্ট', 1.2, 1.6), english: 'nose to' },
+    ]);
+    const take = new LiveTake(speaker, undefined, () => 0);
+    speak(take, 2);
+    expect(take.finish()).toBe('আমার laptop নষ্ট');
+  });
+
+  it.each([
+    ['How are you', 'হাওরে ইউ', 2, 'How are you'],
+    ['How are you', 'হাওরে ইউ', 0, 'হাওরে ইউ'],
+    ['Came on the chin', 'কেমন আছেন', 2, 'কেমন আছেন'],
+  ])(
+    'tries a short phrase as English only when it sounds and reads like it: "%s" or "%s"',
+    (english, bangla, lean, expected) => {
+      const speaker = new Speaker([{ ...word('', 0.1, 0.9), bangla, english }]);
+      speaker.lean = lean;
+      const take = new LiveTake(speaker, undefined, () => 0);
+      speak(take, 1.5);
+      expect(take.finish()).toBe(expected);
+    },
+  );
+
+  it('notices when a long English phrase goes on in Bangla without a pause', () => {
+    const english = Array.from({ length: 5 }, (_, i) => word(`w${i}`, i + 0.1, i + 0.9));
+    const bangla = Array.from({ length: 8 }, (_, i) => ({
+      ...word('বাংলা', i + 5.1, i + 5.9),
+      english: 'bang',
+    }));
+    const take = new LiveTake(new Speaker([...english, ...bangla]), undefined, () => 0);
+    speak(take, 15);
+    expect(take.finish()).not.toContain('bang');
+  });
+
+  it('reads only with the chosen language', () => {
     const speaker = new Speaker([word('hello', 0.1, 1.8)]);
-    const detect = jest.spyOn(speaker, 'detect');
+    const leaning = jest.spyOn(speaker, 'leaning');
     speak(new LiveTake(speaker, 'en', () => 0), 4);
-    expect(detect).not.toHaveBeenCalled();
+    expect(leaning).not.toHaveBeenCalled();
+    expect(new Set(speaker.reads.map(({ language }) => language))).toEqual(new Set(['en']));
   });
 
   it('holds on to little audio while nobody speaks', () => {
