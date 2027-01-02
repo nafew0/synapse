@@ -59,7 +59,7 @@ describe('getCustomConfigSpeech', () => {
     },
   );
 
-  it.each(['browser', 'external'])('preserves the runtime STT engine "%s"', async (engineSTT) => {
+  it.each(['browser', 'external', 'device'])('preserves the runtime STT engine "%s"', async (engineSTT) => {
     const req = {
       config: {
         speech: {

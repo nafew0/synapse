@@ -4297,8 +4297,11 @@ const speechTab = z
       .optional()
       .or(
         z.object({
-          /** Provider names remain valid for backward compatibility and are normalized for clients. */
-          engineSTT: z.enum(['browser', 'external', 'openai', 'azureOpenAI']).optional(),
+          /**
+           * `device` recognises Bangla and English on the user's own device; the mic's audio is never
+           * sent. Provider names remain valid for backward compatibility and are normalized for clients.
+           */
+          engineSTT: z.enum(['browser', 'external', 'device', 'openai', 'azureOpenAI']).optional(),
           languageSTT: z.string().optional(),
           autoTranscribeAudio: z.boolean().optional(),
           decibelValue: z.number().optional(),

@@ -394,10 +394,11 @@ speech:
   speechTab:
     conversationMode: true
     advancedMode: false
-    # The mic records in the browser's format (webm, mp4 or ogg) and the server transcribes it.
-    # No languageSTT on purpose: without a language hint the model detects it per recording.
+    # The mic is transcribed on the user's own device (TinyASR, Bangla and English): its audio is
+    # never sent. Each browser downloads the models once, about 78 MB. "external" goes back to `stt`.
+    # No languageSTT on purpose: without one the language is detected phrase by phrase.
     speechToText:
-      engineSTT: "external"
+      engineSTT: "device"
       # Press to talk: recording runs until the user stops it, with no auto-stop after 3 s of silence.
       autoTranscribeAudio: false
       decibelValue: -45

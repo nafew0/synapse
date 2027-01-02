@@ -1,0 +1,41 @@
+{
+  "version": "92e3cd22-e708d115",
+  "files": {
+    "relaxed": {
+      "name": "tinyasr-relaxed.wasm",
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/e708d1154b5da759ca9badf4d0a34d5949860fa0/web/tinyasr-relaxed.wasm",
+      "sha256": "6e5703984f7df7751ee7a5e937fe02cfc422d8df75a2dde40fbc4f4ad2548e15",
+      "bytes": 1082719
+    },
+    "simd": {
+      "name": "tinyasr.wasm",
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/e708d1154b5da759ca9badf4d0a34d5949860fa0/web/tinyasr.wasm",
+      "sha256": "5affc51b68e54fbfe0038413557565fa387c620930b450ea6370bdfc7f7953a7",
+      "bytes": 1087561
+    },
+    "vad": {
+      "name": "vad.bin",
+      "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/92e3cd22052e233b2eec70f91f5fafb6ceda338b/models/silero_vad.onnx.gz",
+      "sha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+      "bytes": 1936861
+    },
+    "detector": {
+      "name": "detector.bin",
+      "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/92e3cd22052e233b2eec70f91f5fafb6ceda338b/models/tinylid.bin.gz",
+      "sha256": "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
+      "bytes": 3877996
+    },
+    "bn": {
+      "name": "bn.bin",
+      "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/92e3cd22052e233b2eec70f91f5fafb6ceda338b/models/bn.tzf.gz",
+      "sha256": "acf676cdf33b97072f83224a5af7af105f1a4d86d7e448b6a4afc5d387cba791",
+      "bytes": 35834382
+    },
+    "en": {
+      "name": "en.bin",
+      "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/92e3cd22052e233b2eec70f91f5fafb6ceda338b/models/en.tzf.gz",
+      "sha256": "90099a89382206519d84202a902d818cac6779187932e2b1f4571c48ba314574",
+      "bytes": 35370459
+    }
+  }
+}
