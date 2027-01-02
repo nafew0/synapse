@@ -35,6 +35,18 @@ jest.mock('./useSpeechToTextExternal', () => ({
   }),
 }));
 
+const mockStartSpeechRecordingDevice = jest.fn();
+jest.mock('./useSpeechToTextDevice', () => ({
+  __esModule: true,
+  default: () => ({
+    isListening: false,
+    isLoading: false,
+    startRecording: mockStartSpeechRecordingDevice,
+    stopRecording: jest.fn(),
+    abortRecording: jest.fn(),
+  }),
+}));
+
 describe('useSpeechToText', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -77,5 +89,16 @@ describe('useSpeechToText', () => {
     expect(mockStopSpeechRecordingExternal).toHaveBeenCalledTimes(1);
     expect(mockStartSpeechRecordingExternal).not.toHaveBeenCalled();
     expect(mockStopSpeechRecordingBrowser).not.toHaveBeenCalled();
+  });
+
+  it('selects the on-device engine, and never the one that uploads', () => {
+    mockSpeechToTextEndpoint = 'device';
+    const { result } = renderHook(() => useSpeechToText(jest.fn(), jest.fn(), jest.fn(), -1));
+
+    act(() => result.current.startRecording());
+
+    expect(mockStartSpeechRecordingDevice).toHaveBeenCalledTimes(1);
+    expect(mockStartSpeechRecordingExternal).not.toHaveBeenCalled();
+    expect(mockStartSpeechRecordingBrowser).not.toHaveBeenCalled();
   });
 });

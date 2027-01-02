@@ -1,7 +1,9 @@
 import type { RefObject } from 'react';
 import useSpeechToTextExternal from './useSpeechToTextExternal';
 import useSpeechToTextBrowser from './useSpeechToTextBrowser';
+import useSpeechToTextDevice from './useSpeechToTextDevice';
 import useGetAudioSettings from './useGetAudioSettings';
+import { STTEndpoints } from '~/common';
 
 const useSpeechToText = (
   setText: (text: string, takeId?: number) => void,
@@ -12,7 +14,7 @@ const useSpeechToText = (
 ): {
   isLoading?: boolean;
   isListening?: boolean;
-  /** Live analyser for the take; only the external engine records a stream it can measure. */
+  /** Live analyser for the take; the browser's own engine has no stream to measure. */
   analyserRef?: RefObject<AnalyserNode | null>;
   stopRecording: () => void | Promise<void>;
   startRecording: (takeId?: number) => void | Promise<void>;
@@ -52,6 +54,13 @@ const useSpeechToText = (
     autoSendText,
   );
 
+  const device = useSpeechToTextDevice(
+    setText,
+    onTranscriptionComplete,
+    onTranscriptionSettled,
+    autoSendText,
+  );
+
   const isListening = externalSpeechToText ? speechIsListeningExternal : speechIsListeningBrowser;
   const isLoading = externalSpeechToText ? speechIsLoadingExternal : speechIsLoadingBrowser;
 
@@ -65,6 +74,10 @@ const useSpeechToText = (
   const abortRecording = externalSpeechToText
     ? abortSpeechRecordingExternal
     : abortSpeechRecordingBrowser;
+
+  if (speechToTextEndpoint === STTEndpoints.device) {
+    return device;
+  }
 
   return {
     isLoading,

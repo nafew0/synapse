@@ -24,6 +24,7 @@ export function isEphemeralAgent(agentId: string | null | undefined): boolean {
 export enum STTEndpoints {
   browser = 'browser',
   external = 'external',
+  device = 'device',
 }
 
 export enum TTSEndpoints {

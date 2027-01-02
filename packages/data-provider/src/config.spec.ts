@@ -2438,7 +2438,7 @@ describe('speech.tts.prefetchChunks', () => {
 });
 
 describe('speechTab schema', () => {
-  it.each(['browser', 'external', 'openai', 'azureOpenAI'])(
+  it.each(['browser', 'external', 'device', 'openai', 'azureOpenAI'])(
     'accepts the speech-to-text engine "%s"',
     (engineSTT) => {
       const result = configSchema.safeParse({
