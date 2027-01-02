@@ -127,7 +127,7 @@ const useSpeechToTextDevice = (
       return;
     }
     downloadingRef.current = true;
-    const size = String(DOWNLOAD_MB);
+    const info = localize('com_ui_speech_downloading_info', { size: String(DOWNLOAD_MB) });
     let shown = -1;
     const show = (percent: number) => {
       if (percent === shown) {
@@ -137,8 +137,7 @@ const useSpeechToTextDevice = (
       showToast({
         id: DOWNLOAD_TOAST,
         status: 'loading',
-        message: localize('com_ui_speech_downloading', { percent: String(percent) }),
-        description: localize('com_ui_speech_downloading_info', { size }),
+        message: `${localize('com_ui_speech_downloading', { percent: String(percent) })} ${info}`,
       });
     };
     show(0);

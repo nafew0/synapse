@@ -59,21 +59,24 @@ describe('getCustomConfigSpeech', () => {
     },
   );
 
-  it.each(['browser', 'external', 'device'])('preserves the runtime STT engine "%s"', async (engineSTT) => {
-    const req = {
-      config: {
-        speech: {
-          stt: { openai: {} },
-          speechTab: { speechToText: { engineSTT } },
+  it.each(['browser', 'external', 'device'])(
+    'preserves the runtime STT engine "%s"',
+    async (engineSTT) => {
+      const req = {
+        config: {
+          speech: {
+            stt: { openai: {} },
+            speechTab: { speechToText: { engineSTT } },
+          },
         },
-      },
-    };
-    const res = createResponse();
+      };
+      const res = createResponse();
 
-    await getCustomConfigSpeech(req, res);
+      await getCustomConfigSpeech(req, res);
 
-    expect(res.send).toHaveBeenCalledWith(expect.objectContaining({ engineSTT }));
-  });
+      expect(res.send).toHaveBeenCalledWith(expect.objectContaining({ engineSTT }));
+    },
+  );
 
   it.each(['openai', 'azureOpenAI', 'elevenlabs', 'localai'])(
     'normalizes the legacy TTS provider "%s" to the external engine',

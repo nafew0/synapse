@@ -1,5 +1,5 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
 import { RecoilRoot } from 'recoil';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { MutableSnapshot } from 'recoil';
 import useSpeechToTextDevice, { chosenLanguage } from '../useSpeechToTextDevice';
 import { isMicrophoneFree } from '../microphone';
@@ -71,7 +71,10 @@ describe('useSpeechToTextDevice', () => {
     expect(openCapture).not.toHaveBeenCalled();
     expect(settled).toHaveBeenCalledWith(1);
     expect(mockShowToast).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'loading', message: 'com_ui_speech_downloading' }),
+      expect.objectContaining({
+        status: 'loading',
+        message: expect.stringContaining('com_ui_speech_downloading'),
+      }),
     );
     await waitFor(() =>
       expect(mockShowToast).toHaveBeenLastCalledWith(
