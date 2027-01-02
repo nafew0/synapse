@@ -1,7 +1,8 @@
 import React from 'react';
 import '@testing-library/jest-dom';
 import { render, screen } from '@testing-library/react';
-import type { TConversation, TEndpointsConfig, EModelEndpoint } from 'librechat-data-provider';
+import { EModelEndpoint } from 'librechat-data-provider';
+import type { TConversation, TEndpointsConfig } from 'librechat-data-provider';
 import ConvoIcon from '../ConvoIcon';
 
 jest.mock('~/components/Endpoints/ConvoIconURL', () => ({
@@ -54,5 +55,26 @@ describe('ConvoIcon', () => {
     );
 
     expect(screen.getByAltText('custom icon')).toHaveAttribute('src', conversation.iconURL);
+  });
+
+  it('shows the Office Assistant avatar before the agents list has loaded', () => {
+    const { container } = render(
+      <ConvoIcon
+        conversation={
+          {
+            endpoint: EModelEndpoint.agents,
+            agent_id: 'agent_office_assistant',
+          } as TConversation
+        }
+        endpointsConfig={endpointsConfig}
+        agentsMap={undefined}
+        assistantMap={undefined}
+        context="landing"
+        size={41}
+      />,
+    );
+
+    expect(screen.getByAltText('Office Assistant')).toBeInTheDocument();
+    expect(container.querySelector('.lucide-feather')).toBeNull();
   });
 });

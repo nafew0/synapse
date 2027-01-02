@@ -9,7 +9,7 @@ import type {
 import ConvoIconURL from '~/components/Endpoints/ConvoIconURL';
 import MinimalIcon from '~/components/Endpoints/MinimalIcon';
 import { getAgentAvatarUrl, getIconEndpoint } from '~/utils';
-import OfficeAssistantAvatar, { isOfficeAssistant } from '~/components/OfficeAssistantAvatar';
+import OfficeAssistantAvatar, { isOfficeAssistantId } from '~/components/OfficeAssistantAvatar';
 import { getModelBrand, ModelIcon } from '~/components/Chat/Menus/Endpoints/components/ModelIcon';
 import { isImageURL } from '~/utils/icons';
 
@@ -43,7 +43,8 @@ export default function EndpointIcon({
   const endpointType = getEndpointField(endpointsConfig, endpoint, 'type');
   const endpointIconURL = getEndpointField(endpointsConfig, endpoint, 'iconURL');
 
-  const agent = isAgentsEndpoint(endpoint) ? agentsMap?.[conversation?.agent_id ?? ''] : null;
+  const isAgent = isAgentsEndpoint(endpoint);
+  const agent = isAgent ? agentsMap?.[conversation?.agent_id ?? ''] : null;
   const assistant = isAssistantsEndpoint(endpoint)
     ? assistantMap?.[endpoint]?.[conversation?.assistant_id ?? '']
     : null;
@@ -56,7 +57,7 @@ export default function EndpointIcon({
   const hasCustomIcon =
     isImageURL(convoIconURL) || (convoIconURL !== '' && convoIconURL !== originalEndpoint);
 
-  if (!hasCustomIcon && isOfficeAssistant(agent)) {
+  if (!hasCustomIcon && isAgent && isOfficeAssistantId(conversation?.agent_id)) {
     return <OfficeAssistantAvatar size={size} className={className} animated={animated} />;
   }
 

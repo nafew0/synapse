@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { getEndpointField } from 'librechat-data-provider';
 import type * as t from 'librechat-data-provider';
 import { getModelBrand, ModelIcon } from '~/components/Chat/Menus/Endpoints/components/ModelIcon';
-import OfficeAssistantAvatar, { isOfficeAssistant } from '~/components/OfficeAssistantAvatar';
+import OfficeAssistantAvatar, { isOfficeAssistantId } from '~/components/OfficeAssistantAvatar';
 import { getIconKey, getEntity, getIconEndpoint } from '~/utils';
 import ConvoIconURL from '~/components/Endpoints/ConvoIconURL';
 import { icons } from '~/hooks/Endpoint/Icons';
@@ -52,7 +52,8 @@ export default function ConvoIcon({
   const iconKey = getIconKey({ endpoint, endpointsConfig, endpointIconURL });
   const Icon = icons[iconKey] ?? null;
 
-  if (isAgent && isOfficeAssistant(entity as t.Agent | undefined) && !isImageURL(iconURL)) {
+  /** Matched by id, so it does not fall back to the feather while the agents list is loading. */
+  if (isAgent && isOfficeAssistantId(conversation?.agent_id) && !isImageURL(iconURL)) {
     return <OfficeAssistantAvatar size={size ?? 30} className={className} />;
   }
 
